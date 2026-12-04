@@ -3,13 +3,11 @@ import { useTranslation } from 'react-i18next';
 import type { SettingsTheme } from '../shared';
 import Button from '../../ui/Button';
 import SettingsMessage from '../SettingsMessage';
-import type { useGDriveSettings } from '../hooks/useGDriveSettings';
+import type { GDriveSettingsModel } from '../hooks/useGDriveSettings';
 
 // Presentational Google Drive settings card: bring-your-own OAuth client,
 // sign-in status, music-folder picker and manual sync. All state lives in
 // useGDriveSettings; this component only renders it.
-
-type GDriveSettingsModel = ReturnType<typeof useGDriveSettings>;
 
 interface GDriveSectionProps {
   theme: SettingsTheme;

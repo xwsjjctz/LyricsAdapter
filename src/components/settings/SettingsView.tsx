@@ -44,8 +44,9 @@ export default function SettingsView({ initialSection = 'general', onClose, useP
   const themeUtils = useSettingsTheme(useCurrentTheme());
   const webdav = useWebdavSettings();
   const gdrive = useGDriveSettings();
-  // The WebDAV draft is kept while the sheet is open; the dot shows it is waiting.
-  const unsaved: Partial<Record<SettingsSectionId, boolean>> = { cloud: webdav.isDirty };
+  // The cloud drafts (WebDAV + Google Drive) are kept while the sheet is open;
+  // the dot shows one is waiting.
+  const unsaved: Partial<Record<SettingsSectionId, boolean>> = { cloud: webdav.isDirty || gdrive.isDirty };
   const sheetRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const { active, scrollTo } = useSectionScroll(contentRef, SECTION_IDS, initialSection);

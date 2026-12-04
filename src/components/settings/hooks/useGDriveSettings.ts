@@ -295,3 +295,6 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
     syncNow,
   };
 }
+
+/** Shape the settings card renders; exported so the card needs no hook import. */
+export type GDriveSettingsModel = ReturnType<typeof useGDriveSettings>;
