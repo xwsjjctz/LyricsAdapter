@@ -3,7 +3,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 // 与 IPC handler / save-cover-thumbnail 共用同一份封面 id 逻辑。本进程被 fork() 拉起，
 // 不能 import electron，故只引入零 electron 依赖的 webdavCoverId 模块。
-import { sanitizeTrackId, computeWebdavCoverId } from './utils/webdavCoverId';
+import { sanitizeTrackId, computeWebdavCoverId, computeGDriveCoverId } from './utils/webdavCoverId';
 
 const COVER_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 const THUMBNAIL_CACHE_DIR = '.thumbnails';
@@ -104,9 +104,11 @@ function runCleanup(userDataPath: string, activeTrackIds: string[]): void {
   const activeSet = new Set<string>();
   for (const id of activeTrackIds) {
     activeSet.add(sanitizeTrackId(id));
-    // WebDAV 封面文件名含 pathHash 前缀，也加入匹配集
-    const coverId = computeWebdavCoverId(id);
-    if (coverId) activeSet.add(coverId);
+    // WebDAV / Google Drive 封面文件名含 hash 前缀，也加入匹配集防止启动清理误删
+    const webdavCover = computeWebdavCoverId(id);
+    if (webdavCover) activeSet.add(webdavCover);
+    const gdriveCover = computeGDriveCoverId(id);
+    if (gdriveCover) activeSet.add(gdriveCover);
   }
   const coversDir = path.join(userDataPath, 'covers');
 

@@ -9,7 +9,9 @@ import {
 import { registerCoverProtocol } from './protocols/coverProtocol';
 import { registerAudioProtocol } from './protocols/audioProtocol';
 import { registerStreamProtocol } from './protocols/streamProtocol';
+import { registerGDriveProtocol } from './protocols/gdriveProtocol';
 import { registerAllSchemes, registerAppProtocolHandler } from './protocols/appProtocol';
+import { gdriveAuth } from './services/gdriveAuth';
 import { registerFileHandlers } from './ipc/fileHandlers';
 import { registerCoverHandlers } from './ipc/coverHandlers';
 import { registerWindowControls } from './ipc/windowHandlers';
@@ -70,7 +72,7 @@ if (process.platform === 'win32') {
 // Appending this switch explicitly is belt-and-braces: it guarantees the
 // renderer sees `app,cover,audio,stream` in its secure-schemes list
 // regardless of how Electron relays the privileged-scheme registration.
-app.commandLine.appendSwitch('secure-schemes', 'app,cover,audio,stream');
+app.commandLine.appendSwitch('secure-schemes', 'app,cover,audio,stream,gdrive');
 
 // Register all custom schemes in one call (Electron only honours the first call).
 registerAllSchemes();
@@ -130,6 +132,7 @@ app.whenReady().then(async () => {
   registerAudioProtocol();
   registerMusicPluginHandlers();
   registerStreamProtocol();
+  registerGDriveProtocol();
 
   // Register ALL IPC handlers BEFORE creating the window,
   // so the renderer can call settings:getAll and other IPC
@@ -199,6 +202,7 @@ app.on('second-instance', () => {
 });
 
 app.once('will-quit', () => {
+  gdriveAuth.cancelPendingAuth();
   systemLyricsCoordinator.stop();
   userStateRepository.close();
 });

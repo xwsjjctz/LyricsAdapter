@@ -4,6 +4,7 @@ import { createHash } from "crypto";
 import { app } from "electron";
 import { logger } from "../logger";
 import { sanitizeTrackId, coverExtFromMime } from "../utils/fileUtils";
+import { computeWebdavCoverId, computeGDriveCoverId } from "../utils/webdavCoverId";
 import {
   invalidateCoverThumbnails,
   invalidateCoverThumbnailsAsync,
@@ -60,17 +61,23 @@ export function registerCoverHandlers(): void {
 
       const userDataPath = app.getPath('userData');
       const coverDir = path.join(userDataPath, 'covers');
-      const safeId = sanitizeTrackId(trackId);
+      const candidateIds = new Set<string>([sanitizeTrackId(trackId)]);
+      const webdavCover = computeWebdavCoverId(trackId);
+      if (webdavCover) candidateIds.add(webdavCover);
+      const gdriveCover = computeGDriveCoverId(trackId);
+      if (gdriveCover) candidateIds.add(gdriveCover);
       const exts = ['jpg', 'jpeg', 'png', 'webp'];
       let deleted = false;
 
-      for (const ext of exts) {
-        const coverPath = path.join(coverDir, `${safeId}.${ext}`);
-        // Also remove stale derived files when the source has already gone.
-        invalidateCoverThumbnails(coverPath);
-        if (fs.existsSync(coverPath)) {
-          fs.unlinkSync(coverPath);
-          deleted = true;
+      for (const safeId of candidateIds) {
+        for (const ext of exts) {
+          const coverPath = path.join(coverDir, `${safeId}.${ext}`);
+          // Also remove stale derived files when the source has already gone.
+          invalidateCoverThumbnails(coverPath);
+          if (fs.existsSync(coverPath)) {
+            fs.unlinkSync(coverPath);
+            deleted = true;
+          }
         }
       }
 
