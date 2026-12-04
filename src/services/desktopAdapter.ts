@@ -38,7 +38,6 @@ import type {
   GDriveScanResult,
   GDriveStatus,
 } from '../shared/gdrive';
-import type { CloudSourceFilterValue, CloudSourceMenuRequest } from '../shared/cloudSources';
 
 declare global {
   interface Window {
@@ -91,6 +90,8 @@ export interface DesktopAPI {
   validateAllPaths: Bridge['validateAllPaths'];
   saveCoverThumbnail?: Bridge['saveCoverThumbnail'];
   deleteCoverThumbnail?: Bridge['deleteCoverThumbnail'];
+  /** Whether a stored cover file still exists (self-heals dead cover URLs). */
+  coverExists: (id: string) => Promise<boolean>;
   getAppDataPath: () => Promise<string | null>;
   loadMetadataCache: () => Promise<{ entries: Record<string, unknown> }>;
   saveMetadataCache: (cache: { entries: Record<string, unknown> }) => Promise<{ success: boolean; error?: string }>;
@@ -136,9 +137,8 @@ export interface DesktopAPI {
   gdriveCancelScan: () => Promise<boolean>;
   gdriveGetRange: (fileId: string, start: number, end: number) => Promise<{ success: boolean; data?: ArrayBuffer; error?: string }>;
   gdriveGetText: (fileId: string) => Promise<{ success: boolean; text?: string; error?: string }>;
-  /** macOS: native radio menu for the cloud source filter; null when dismissed. */
-  showCloudSourceMenu: (request: CloudSourceMenuRequest) => Promise<CloudSourceFilterValue | null>;
-  runStartupCleanup?: Bridge['runStartupCleanup'];
+  /** Tracks whose cached rows may be removed, and the cover files those rows use. */
+  runStartupCleanup: (activeTrackIds: string[], activeCoverIds?: string[]) => Promise<{ success: boolean; message?: string; error?: string }>;
   // Auto-updater APIs
   checkForUpdates?: Bridge['checkForUpdates'];
   quitAndInstall?: Bridge['quitAndInstall'];
@@ -262,6 +262,12 @@ class ElectronAdapter implements FullDesktopAPI {
       return this.api.deleteCoverThumbnail(trackId);
     }
     return { success: false, error: 'deleteCoverThumbnail not available' };
+  }
+
+  async coverExists(id: string): Promise<boolean> {
+    if (typeof this.api.coverExists !== 'function') return false;
+    const result = unwrapIpcResult(await this.api.coverExists({ id }), 'cover-exists failed');
+    return result.exists;
   }
 
   async getAppDataPath(): Promise<string | null> {
@@ -490,18 +496,9 @@ class ElectronAdapter implements FullDesktopAPI {
     return result.ok ? { success: true, text: result.data.text } : { success: false, error: result.error };
   }
 
-  /** macOS: real radio menu under the collection title. Null when dismissed. */
-  async showCloudSourceMenu(request: CloudSourceMenuRequest): Promise<CloudSourceFilterValue | null> {
-    const data = unwrapIpcResult(
-      await this.typed('ui', 'showCloudSourceMenu').showCloudSourceMenu(request),
-      'ui.showCloudSourceMenu failed',
-    );
-    return data.selected;
-  }
-
-  async runStartupCleanup(activeTrackIds: string[]): Promise<{ success: boolean; message?: string; error?: string }> {
+  async runStartupCleanup(activeTrackIds: string[], activeCoverIds?: string[]): Promise<{ success: boolean; message?: string; error?: string }> {
     if (typeof this.api.runStartupCleanup === 'function') {
-      return this.api.runStartupCleanup(activeTrackIds);
+      return this.api.runStartupCleanup(activeTrackIds, activeCoverIds);
     }
     logger.warn('[DesktopAPI] runStartupCleanup not available');
     return { success: false, error: 'Not available' };

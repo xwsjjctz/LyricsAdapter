@@ -10,7 +10,6 @@ import type { IpcInvoker } from '../shared/ipcContract';
 import type { AudioPathScan } from '../shared/audioFormats';
 import type { LyricsMatchQuery } from '../domain/lyricsMatch';
 import type { OnlineLyricsResult } from '../shared/onlineMusic';
-import type { CloudSourceFilterValue, CloudSourceMenuRequest } from '../shared/cloudSources';
 
 export type IpcResult<T> =
   | { ok: true; data: T }
@@ -73,10 +72,6 @@ export interface TypedElectronIPC {
   };
   contextMenu?: {
     popup: (request: NativeContextMenuRequest) => Promise<IpcResult<string | null>>;
-  };
-  /** Native cloud-source menu (macOS); other platforms use the in-app dropdown. */
-  ui?: {
-    showCloudSourceMenu: (request: CloudSourceMenuRequest) => Promise<IpcResult<{ selected: CloudSourceFilterValue | null }>>;
   };
   playerControlbar?: {
     start: () => Promise<IpcResult<boolean>>;

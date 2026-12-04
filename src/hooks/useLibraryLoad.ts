@@ -9,7 +9,7 @@ import { metadataCacheService } from '../services/storage/metadataCacheService';
 import { buildLibraryIndexDataForSlots, buildMinimalTracks } from '../services/storage/librarySerializer';
 import { logger } from '../services/logger';
 import { addLibraryFlushListener } from '../services/libraryFlushEvent';
-import { sanitizePersistedCoverUrl } from '../services/covers/coverUrl';
+import { sanitizePersistedCoverUrl, coverFileIdFromUrl } from '../services/covers/coverUrl';
 import { appStorage } from '../services/storage/appStorage';
 import { webdavClient } from '../services/webdav/webdavClient';
 import { cloudSources } from '../services/cloud/cloudSources';
@@ -469,13 +469,22 @@ export function useLibraryLoad({
 
     const desktopAPI = await getDesktopAPIAsync();
     if (desktopAPI?.runStartupCleanup) {
-      const ids = [
-        ...loadedTracks.map(t => t.id),
-        ...restoredCloudTracks.map(t => t.id),
-        ...restoredOnlineTracks.map(t => t.id),
-        ...restoredPlaylistTracks.map(t => t.id),
+      const restoredTracks = [
+        ...loadedTracks,
+        ...restoredCloudTracks,
+        ...restoredOnlineTracks,
+        ...restoredPlaylistTracks,
       ];
-      desktopAPI.runStartupCleanup(ids).catch(err => {
+      const ids = restoredTracks.map(t => t.id);
+      // The persisted cover ids are what the rows actually point at; passing
+      // them keeps a cover alive even if its name came from an older scheme
+      // whose hash cleanup would no longer recompute.
+      const coverIds = [...new Set(
+        restoredTracks
+          .map(track => coverFileIdFromUrl(track.coverUrl))
+          .filter((coverId): coverId is string => coverId !== null),
+      )];
+      desktopAPI.runStartupCleanup(ids, coverIds).catch(err => {
         logger.warn('[LibraryLoad] Startup cleanup failed:', err);
       });
     }

@@ -2,6 +2,7 @@ import type { Track } from '../../types';
 import { getDesktopAPI, type DesktopAPI } from '../desktopAdapter';
 import { logger } from '../logger';
 import { indexedDBStorage } from '../storage/indexedDBStorage';
+import { coverFileIdFromUrl } from '../covers/coverUrl';
 import type { GDriveAudioFile, GDriveStatus } from '../../shared/gdrive';
 import { readGDriveMetadata } from './gdriveMetadataReader';
 import {
@@ -32,6 +33,8 @@ import type { GDriveCachedMetadata } from './types';
 const PARSE_CONCURRENCY = 3;
 /** Minimum gap between progressive cloud-slot updates during a long parse. */
 const PROGRESS_APPLY_INTERVAL_MS = 750;
+/** Cover-existence checks are one local stat each; keep them bounded. */
+const COVER_CHECK_CONCURRENCY = 6;
 
 export interface GDriveSyncSummary {
   total: number;
@@ -303,6 +306,23 @@ export class GDriveSyncService {
       ...diff.added.map(file => file.id),
       ...diff.changed.map(file => file.id),
     ]);
+
+    // A cached cover whose file vanished (an older startup cleanup could treat a
+    // live cover as an orphan) must be rebuilt from the audio header: unchanged
+    // tracks otherwise keep a dead `cover://` URL after every restart.
+    const healCandidates = files.flatMap(file => {
+      if (needsParse.has(file.id)) return [];
+      const coverId = coverFileIdFromUrl(cachedMetadata[file.id]?.coverUrl);
+      return coverId ? [{ fileId: file.id, coverId }] : [];
+    });
+    if (healCandidates.length > 0) {
+      const missingCoverFileIds = await this.findMissingCoverFiles(runId, healCandidates);
+      for (const fileId of missingCoverFileIds) needsParse.add(fileId);
+      if (missingCoverFileIds.size > 0) {
+        logger.info(`[GDriveSync] ${missingCoverFileIds.size} cached cover file(s) missing; re-reading their metadata`);
+      }
+    }
+
     const toParse: GDriveAudioFile[] = [];
     let loaded = 0;
 
@@ -376,6 +396,33 @@ export class GDriveSyncService {
     });
 
     return orderedTracks();
+  }
+
+  /**
+   * Cached cover ids whose file is gone from disk. Each check is one local stat
+   * in the main process; an IPC failure is treated as "present" so a hiccup
+   * cannot trigger a full re-parse storm.
+   */
+  private async findMissingCoverFiles(
+    runId: number,
+    entries: readonly { fileId: string; coverId: string }[],
+  ): Promise<Set<string>> {
+    const api = getDesktopAPI();
+    const missing = new Set<string>();
+    if (!api?.coverExists) return missing;
+
+    for (let index = 0; index < entries.length; index += COVER_CHECK_CONCURRENCY) {
+      this.assertCurrentRun(runId);
+      const batch = entries.slice(index, index + COVER_CHECK_CONCURRENCY);
+      const results = await Promise.all(batch.map(async entry => ({
+        fileId: entry.fileId,
+        exists: await api.coverExists(entry.coverId).catch(() => true),
+      })));
+      for (const result of results) {
+        if (!result.exists) missing.add(result.fileId);
+      }
+    }
+    return missing;
   }
 }
 

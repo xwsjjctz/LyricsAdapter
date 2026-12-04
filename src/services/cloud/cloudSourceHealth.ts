@@ -1,5 +1,5 @@
 import type { CloudSourceId, CloudSourceReadiness } from '../../shared/cloudSources';
-import { CLOUD_SOURCE_IDS, isCloudSourceId, type CloudSourceFilterValue } from '../../shared/cloudSources';
+import { CLOUD_SOURCE_IDS, isCloudSourceId } from '../../shared/cloudSources';
 import { logger } from '../logger';
 import { appStorage } from '../storage/appStorage';
 
@@ -156,13 +156,11 @@ export function getHiddenCloudSources(
  */
 export function selectVisibleCloudTracks<T extends { source?: string | undefined }>(
   tracks: readonly T[],
-  options: { hiddenSources: ReadonlySet<CloudSourceId>; filter?: CloudSourceFilterValue | undefined },
+  options: { hiddenSources: ReadonlySet<CloudSourceId> },
 ): T[] {
-  const filter = options.filter ?? 'all';
-  return tracks.filter(track => {
-    if (isCloudSourceId(track.source) && options.hiddenSources.has(track.source)) return false;
-    return filter === 'all' || track.source === filter;
-  });
+  return tracks.filter(track => (
+    !(isCloudSourceId(track.source) && options.hiddenSources.has(track.source))
+  ));
 }
 
 type CloudSourceHealthListener = (state: CloudSourceHealthMap) => void;

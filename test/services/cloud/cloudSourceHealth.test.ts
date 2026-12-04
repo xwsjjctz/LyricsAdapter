@@ -162,17 +162,9 @@ describe('selectVisibleCloudTracks (cloud totals and rows)', () => {
     expect(visible).toHaveLength(2);
   });
 
-  it('applies the source filter on top of the hidden set', () => {
-    const hidden = getHiddenCloudSources(webdavUnreachable, readiness);
-
-    expect(selectVisibleCloudTracks(tracks, { hiddenSources: hidden, filter: 'gdrive' })).toHaveLength(2);
-    // Selecting the hidden provider yields nothing; the shell resets to "all".
-    expect(selectVisibleCloudTracks(tracks, { hiddenSources: hidden, filter: 'webdav' })).toHaveLength(0);
-  });
-
   it('keeps a provider whose cached rows are still visible', () => {
     const hidden = getHiddenCloudSources(webdavUnreachable, readiness);
-    const all = selectVisibleCloudTracks(tracks, { hiddenSources: hidden, filter: 'all' });
+    const all = selectVisibleCloudTracks(tracks, { hiddenSources: hidden });
 
     expect(all.some(track => track.source === 'webdav')).toBe(false);
     expect(all.filter(track => track.source === 'gdrive')).toHaveLength(2);

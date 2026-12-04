@@ -1,4 +1,4 @@
-import React, { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { type ReactElement, useCallback, useMemo, useState } from 'react';
 import { SlotId, ViewMode } from '../types';
 import { useLibraryState } from '../stores/libraryState';
 import type { PlaylistInfo } from '../services/online/onlineMusicProvider';
@@ -14,12 +14,9 @@ import WelcomePreview from './wall/WelcomePreview';
 import SettingsSurface, { NativeSettingsPrewarm } from './settings/SettingsSurface';
 import CommandPalette from './palette/CommandPalette';
 import PlaylistSwitcher from './playlist-switcher/PlaylistSwitcher';
-import type { CloudSourceFilterValue, CloudSourceId } from '../shared/cloudSources';
-import { CLOUD_SOURCE_IDS } from '../shared/cloudSources';
+import type { CloudSourceId } from '../shared/cloudSources';
 import { getHiddenCloudSources, selectVisibleCloudTracks } from '../services/cloud/cloudSourceHealth';
 import { useCloudSourceHealthState } from '../hooks/useCloudSourceHealth';
-import { getDesktopAPI } from '../services/desktopAdapter';
-import { logger } from '../services/logger';
 import type { PlaylistSwitchItem } from './playlist-switcher/types';
 import type { PaletteLibrarySources } from './palette/usePaletteItems';
 import { useAppCommands, type AppCommandHandlers } from '../commands/useAppCommands';
@@ -123,36 +120,18 @@ const AppShell: React.FC<AppShellProps> = ({
 
   // ---- Cloud sources ------------------------------------------------------
   // The cloud slot mixes WebDAV and Google Drive rows. Providers that are
-  // unreachable (or no longer configured) keep their cached rows hidden, and a
-  // source menu on the collection title switches between what is available.
-  // Every selection still resolves to the slot's real index.
+  // unreachable (or no longer configured) keep their cached rows hidden, and
+  // every user-facing count is derived from the rows that remain visible.
   const cloudHealth = useCloudSourceHealthState();
   const hiddenCloudSources = useMemo<ReadonlySet<CloudSourceId>>(
     () => getHiddenCloudSources(cloudHealth, cloud.sources),
     [cloud.sources, cloudHealth],
   );
-  const availableCloudSources = useMemo<CloudSourceId[]>(() => (
-    CLOUD_SOURCE_IDS.filter(source => (
-      !hiddenCloudSources.has(source)
-      && (source === 'webdav' ? cloud.sources.webdavConfigured : cloud.sources.driveReady)
-    ))
-  ), [cloud.sources.driveReady, cloud.sources.webdavConfigured, hiddenCloudSources]);
-  const [cloudSourceFilter, setCloudSourceFilter] = useState<CloudSourceFilterValue>('all');
-
-  // A filter on a provider that just went offline falls back to every source.
-  useEffect(() => {
-    if (cloudSourceFilter !== 'all' && !availableCloudSources.includes(cloudSourceFilter)) {
-      setCloudSourceFilter('all');
-    }
-  }, [availableCloudSources, cloudSourceFilter]);
 
   const viewTracks = useMemo(() => {
     if (viewSlot !== 'cloud') return shownTracks;
-    return selectVisibleCloudTracks(shownTracks, {
-      hiddenSources: hiddenCloudSources,
-      filter: cloudSourceFilter,
-    });
-  }, [cloudSourceFilter, hiddenCloudSources, shownTracks, viewSlot]);
+    return selectVisibleCloudTracks(shownTracks, { hiddenSources: hiddenCloudSources });
+  }, [hiddenCloudSources, shownTracks, viewSlot]);
   // Every user-facing cloud count uses the same visible subset, so rows hidden
   // for an unreachable provider never leak into totals or badges.
   const visibleCloudTrackCount = useMemo(
@@ -181,34 +160,6 @@ const AppShell: React.FC<AppShellProps> = ({
   }, [playShownTrack, viewIndexById, viewTracks]);
   const openDriveSettings = useCallback(() => openSettings('cloud', 'gdrive'), [openSettings]);
   const openWebdavSettings = useCallback(() => openSettings('cloud', 'webdav'), [openSettings]);
-
-  // macOS opens the real NSMenu; elsewhere the title renders an in-app dropdown.
-  const openNativeCloudSourceMenu = useCallback((position: { x: number; y: number }) => {
-    const api = getDesktopAPI();
-    if (!api?.showCloudSourceMenu) return;
-    void api.showCloudSourceMenu({
-      x: position.x,
-      y: position.y,
-      current: cloudSourceFilter,
-      labels: {
-        all: t('cloud.filterAll'),
-        gdrive: t('cloud.filterDrive'),
-        webdav: t('cloud.filterWebdav'),
-      },
-    }).then(selected => {
-      if (selected) setCloudSourceFilter(selected);
-    }).catch(error => {
-      logger.warn('[Cloud] Native cloud source menu failed:', error);
-    });
-  }, [cloudSourceFilter, t]);
-  const cloudSourceMenu = useMemo(() => ({
-    value: cloudSourceFilter,
-    availableSources: availableCloudSources,
-    onSelect: setCloudSourceFilter,
-    ...(getDesktopAPI()?.platform === 'darwin'
-      ? { onOpenNativeMenu: openNativeCloudSourceMenu }
-      : {}),
-  }), [availableCloudSources, cloudSourceFilter, openNativeCloudSourceMenu]);
 
   const refreshCloudTracks = cloud.refresh;
   const refreshCloud = useCallback(() => {
@@ -245,8 +196,6 @@ const AppShell: React.FC<AppShellProps> = ({
   const currentTrackId = player.currentTrack?.id;
   const locateCurrentTrack = useCallback(() => {
     if (!currentTrackId) return;
-    // A source filter could hide the playing row; show everything first.
-    setCloudSourceFilter('all');
     if (viewMode !== ViewMode.WALL) handleNavigate(ViewMode.WALL);
     if (shownTracks.some(track => track.id === currentTrackId)) requestLocate();
     else if (activeSlotId !== viewSlot) void switchViewSlot(activeSlotId, { locateCurrentTrack: true });
@@ -398,7 +347,6 @@ const AppShell: React.FC<AppShellProps> = ({
                     cloudConfigured={cloud.hasConfiguredSource}
                     onConfigureDrive={openDriveSettings}
                     onConfigureWebdav={openWebdavSettings}
-                    {...(viewSlot === 'cloud' ? { cloudSourceMenu } : {})}
                     {...(viewSlot === 'playlist' ? { onLoadMorePlaylist: playlist.loadMore } : {})}
                     playlistLoading={viewSlot === 'playlist' && playlistState.isLoading}
                     playlistHasMore={viewSlot === 'playlist' && playlistState.hasMore}

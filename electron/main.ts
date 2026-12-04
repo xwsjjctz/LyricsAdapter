@@ -34,7 +34,6 @@ import { registerNativeSettingsHandlers } from './ipc/nativeSettingsHandlers';
 import { settingsStore } from './services/persistence/settingsStore';
 import { filterRendererVisibleSettings, isMainProcessOnlySettingKey } from '../src/shared/persistencePolicy';
 import { registerContextMenuHandlers } from './ipc/contextMenuHandlers';
-import { registerCloudSourceMenuHandlers } from './ipc/cloudSourceMenuHandlers';
 import { initUpdater, scheduleStartupCheck, registerVersionIpc } from './updater';
 import { userStateRepository } from './services/persistence/userStateRepository';
 import { SystemLyricsCoordinator } from './services/system-lyrics/systemLyricsCoordinator';
@@ -169,7 +168,6 @@ app.whenReady().then(async () => {
   registerPlaylistSwitcherHandlers();
   registerNativeSettingsHandlers();
   registerContextMenuHandlers();
-  registerCloudSourceMenuHandlers();
 
   await createWindow();
   registerApplicationMenu(getWindow);

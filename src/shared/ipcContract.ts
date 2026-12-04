@@ -47,7 +47,6 @@ import type { OnlineLyricsResult } from './onlineMusic';
 import type { QQCredential } from './qqCredential';
 import type { UpdaterState } from './updater';
 import type { WindowChromeAppearance } from './windowsChrome';
-import type { CloudSourceFilterValue, CloudSourceMenuRequest } from './cloudSources';
 import type {
   GDriveDisconnectOptions,
   GDriveFolderItem,
@@ -134,11 +133,6 @@ export interface IpcInvokeContract {
   'ipc:nativeSettings:update': [[state: NativeSettingsState], IpcResult<void>];
   'ipc:nativeSettings:stop': [[], IpcResult<void>];
   'ipc:contextMenu:popup': [[request: NativeContextMenuRequest], IpcResult<string | null>];
-  /** Native cloud-source radio menu (macOS); null when dismissed. */
-  'ipc:ui:showCloudSourceMenu': [
-    [request: CloudSourceMenuRequest],
-    IpcResult<{ selected: CloudSourceFilterValue | null }>,
-  ];
   'ipc:playerControlbar:start': [[], IpcResult<boolean>];
   'ipc:playerControlbar:update': [[state: PlayerControlbarState], IpcResult<void>];
   'ipc:playerControlbar:artwork': [[url: string | null], IpcResult<void>];
@@ -214,7 +208,10 @@ export interface IpcInvokeContract {
   ];
   'fetch-cover-base64': [[url: string], OperationResult & { dataUrl?: string }];
   'set-online-cookie': [[source: string, cookie: string], void];
-  'run-startup-cleanup': [[activeTrackIds: string[]], OperationResult & { message?: string; exitCode?: number | null }];
+  'run-startup-cleanup': [
+    [activeTrackIds: string[], activeCoverIds?: string[]],
+    OperationResult & { message?: string; exitCode?: number | null },
+  ];
   'notification:show': [[payload: AppNotificationPayload], { ok: boolean; reason?: string }];
   'updater:state': [[], UpdaterState];
   'updater:check': [[], { ok: boolean; reason?: string }];
@@ -223,6 +220,8 @@ export interface IpcInvokeContract {
   'cover-cache:info': [[], CoverCacheInfo];
   /** Empties the cache and reports what is left. */
   'cover-cache:clear': [[], CoverCacheInfo];
+  /** Whether a stored cover file still exists (used to self-heal dead cover URLs). */
+  'cover-exists': [[payload: { id: string }], IpcResult<{ exists: boolean }>];
 
   // ---- Plugin host ----
   'plugin-host-info': [[], PluginHostInfo];

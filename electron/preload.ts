@@ -73,9 +73,6 @@ const typedIpc = {
   contextMenu: {
     popup: invoker('ipc:contextMenu:popup'),
   },
-  ui: {
-    showCloudSourceMenu: invoker('ipc:ui:showCloudSourceMenu'),
-  },
   playerControlbar: {
     start: invoker('ipc:playerControlbar:start'),
     update: invoker('ipc:playerControlbar:update'),
@@ -179,6 +176,7 @@ const bridge = {
   validateAllPaths: invoker('validate-all-paths'),
   saveCoverThumbnail: invoker('save-cover-thumbnail'),
   deleteCoverThumbnail: invoker('delete-cover-thumbnail'),
+  coverExists: invoker('cover-exists'),
 
   minimizeWindow: invoker('window-minimize'),
   maximizeWindow: invoker('window-maximize'),
