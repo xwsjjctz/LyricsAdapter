@@ -15,8 +15,8 @@ import SettingsSurface, { NativeSettingsPrewarm } from './settings/SettingsSurfa
 import CommandPalette from './palette/CommandPalette';
 import PlaylistSwitcher from './playlist-switcher/PlaylistSwitcher';
 import type { CloudSourceFilterValue, CloudSourceId } from '../shared/cloudSources';
-import { CLOUD_SOURCE_IDS, isCloudSourceId } from '../shared/cloudSources';
-import { getHiddenCloudSources } from '../services/cloud/cloudSourceHealth';
+import { CLOUD_SOURCE_IDS } from '../shared/cloudSources';
+import { getHiddenCloudSources, selectVisibleCloudTracks } from '../services/cloud/cloudSourceHealth';
 import { useCloudSourceHealthState } from '../hooks/useCloudSourceHealth';
 import { getDesktopAPI } from '../services/desktopAdapter';
 import { logger } from '../services/logger';
@@ -148,12 +148,17 @@ const AppShell: React.FC<AppShellProps> = ({
 
   const viewTracks = useMemo(() => {
     if (viewSlot !== 'cloud') return shownTracks;
-    const visible = shownTracks.filter(track => (
-      !(isCloudSourceId(track.source) && hiddenCloudSources.has(track.source))
-    ));
-    if (cloudSourceFilter === 'all') return visible;
-    return visible.filter(track => track.source === cloudSourceFilter);
+    return selectVisibleCloudTracks(shownTracks, {
+      hiddenSources: hiddenCloudSources,
+      filter: cloudSourceFilter,
+    });
   }, [cloudSourceFilter, hiddenCloudSources, shownTracks, viewSlot]);
+  // Every user-facing cloud count uses the same visible subset, so rows hidden
+  // for an unreachable provider never leak into totals or badges.
+  const visibleCloudTrackCount = useMemo(
+    () => selectVisibleCloudTracks(slots.cloud.tracks, { hiddenSources: hiddenCloudSources }).length,
+    [hiddenCloudSources, slots.cloud.tracks],
+  );
   // When the rendered rows differ from the slot, map a rendered index back to
   // the slot index so playback and selection still target the right track.
   const viewIndexById = useMemo(() => {
@@ -265,7 +270,7 @@ const AppShell: React.FC<AppShellProps> = ({
     [activeTracks],
   );
   const commandHandlers = useMemo<AppCommandHandlers>(() => ({
-    trackCounts: { local: slots.local.tracks.length, cloud: slots.cloud.tracks.length, online: slots.online.tracks.length },
+    trackCounts: { local: slots.local.tracks.length, cloud: visibleCloudTrackCount, online: slots.online.tracks.length },
     switchSource,
     openPlaylist: openPlaylistInfo,
     importFiles: importVm.importClick,
@@ -287,7 +292,7 @@ const AppShell: React.FC<AppShellProps> = ({
   }), [
     canManageShown, currentTrackId, hasUnavailableTracks, locateCurrentTrack, importVm.importClick, importVm.importFolderClick, importVm.importDisabled, importVm.reloadFiles,
     libraryLayout, openPlaylistInfo, openSettings, switchLibraryLayout, playShownTrack, player, refreshCloud, selectTracks,
-    shownTracks.length, slots.cloud.tracks.length, slots.local.tracks.length, slots.online.tracks.length,
+    shownTracks.length, slots.local.tracks.length, slots.online.tracks.length, visibleCloudTrackCount,
     switchSource, toggleFocusMode, viewSlot,
   ]);
   const { commands, visiblePlaylists } = useAppCommands(commandHandlers);
@@ -296,7 +301,10 @@ const AppShell: React.FC<AppShellProps> = ({
     ...(['local', 'cloud', 'online'] as const).filter(slot => slot !== 'cloud' || cloudConfigured).map(slot => ({
       id: `source:${slot}`,
       name: t(`sidebar.${slot}`),
-      detail: t('playlistSwitcher.count', { count: slots[slot].tracks.length }),
+      detail: t('playlistSwitcher.count', {
+        // The cloud badge follows the visible subset, not the raw slot.
+        count: slot === 'cloud' ? visibleCloudTrackCount : slots[slot].tracks.length,
+      }),
       icon: slot === 'local' ? 'hard_drive' : slot === 'cloud' ? 'cloud' : 'history',
       run: () => switchSource(slot),
     })),
@@ -308,21 +316,23 @@ const AppShell: React.FC<AppShellProps> = ({
       coverUrl: item.coverUrl,
       run: () => openPlaylistInfo(item),
     })),
-  ], [cloudConfigured, openPlaylistInfo, slots.local.tracks.length, slots.cloud.tracks.length,
-    slots.online.tracks.length, switchSource, t, visiblePlaylists]);
+  ], [cloudConfigured, openPlaylistInfo, slots.local.tracks.length, slots.online.tracks.length,
+    switchSource, t, visibleCloudTrackCount, visiblePlaylists]);
   // The list's Apple Music-style header: the browsed playlist, or the shown source.
+  // The count (and the artwork below) come from the rendered rows, so a hidden
+  // provider's cache never inflates the cloud total.
   const listCollection = useMemo<LibraryCollection>(() => {
     if (viewSlot !== 'playlist') {
-      return { title: t(`sidebar.${viewSlot}`), coverUrl: null, trackCount: shownTracks.length };
+      return { title: t(`sidebar.${viewSlot}`), coverUrl: null, trackCount: viewTracks.length };
     }
     const shownPlaylist = visiblePlaylists.find(entry => entry.id === playlistState.playlistId && entry.source === playlistState.source);
     return {
       title: playlistState.title ?? shownPlaylist?.name ?? t('playlists.title'),
       coverUrl: shownPlaylist?.coverUrl ? toCoverThumb(shownPlaylist.coverUrl, 400) ?? null : null,
-      trackCount: Math.max(playlistState.totalTrackCount ?? 0, shownTracks.length),
+      trackCount: Math.max(playlistState.totalTrackCount ?? 0, viewTracks.length),
     };
   }, [playlistState.playlistId, playlistState.source, playlistState.title, playlistState.totalTrackCount,
-    shownTracks.length, t, viewSlot, visiblePlaylists]);
+    t, viewSlot, viewTracks.length, visiblePlaylists]);
   const paletteLibrary = useMemo<PaletteLibrarySources>(() => ({
     localTracks: slots.local.tracks,
     cloudTracks: slots.cloud.tracks,

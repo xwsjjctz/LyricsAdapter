@@ -689,7 +689,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
         // The collection and the column labels stay put; only the songs scroll.
         // Wide lists put the collection in a column beside the songs.
         <div className="library-body">
-        {collection && (tracks.length > 0 || (cloudSourceMenu?.availableSources.length ?? 0) >= 2) && (
+        {collection && (tracks.length > 0 || (cloudSourceMenu?.availableSources.length ?? 0) >= 1) && (
           <LibraryCollectionHeader
             collection={collection}
             tracks={tracks}

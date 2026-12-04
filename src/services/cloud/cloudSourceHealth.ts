@@ -1,5 +1,5 @@
 import type { CloudSourceId, CloudSourceReadiness } from '../../shared/cloudSources';
-import { CLOUD_SOURCE_IDS } from '../../shared/cloudSources';
+import { CLOUD_SOURCE_IDS, isCloudSourceId, type CloudSourceFilterValue } from '../../shared/cloudSources';
 import { logger } from '../logger';
 import { appStorage } from '../storage/appStorage';
 
@@ -146,6 +146,23 @@ export function getHiddenCloudSources(
     else if (readiness.initialized && !ready) hidden.add(source);
   }
   return hidden;
+}
+
+/**
+ * The cloud rows a user may see: rows of hidden providers are excluded first,
+ * then the optional source filter narrows to one provider. Every user-facing
+ * cloud number (header total, switcher badge, play-all/shuffle pool, header
+ * artwork) must come from this list, never from the raw slot.
+ */
+export function selectVisibleCloudTracks<T extends { source?: string | undefined }>(
+  tracks: readonly T[],
+  options: { hiddenSources: ReadonlySet<CloudSourceId>; filter?: CloudSourceFilterValue | undefined },
+): T[] {
+  const filter = options.filter ?? 'all';
+  return tracks.filter(track => {
+    if (isCloudSourceId(track.source) && options.hiddenSources.has(track.source)) return false;
+    return filter === 'all' || track.source === filter;
+  });
 }
 
 type CloudSourceHealthListener = (state: CloudSourceHealthMap) => void;

@@ -10,6 +10,7 @@ import {
   markCloudSourceConnected,
   markCloudSourceUnreachable,
   parseCloudSourceHealth,
+  selectVisibleCloudTracks,
   serializeCloudSourceHealth,
   type CloudSourceHealth,
   type CloudSourceHealthMap,
@@ -138,6 +139,57 @@ describe('getHiddenCloudSources (offline hiding)', () => {
   it('hides nothing when every provider is reachable and configured', () => {
     expect([...getHiddenCloudSources(connected, readiness)]).toEqual([]);
     expect([...getHiddenCloudSources(createUnknownCloudSourceHealthMap(), readiness)]).toEqual([]);
+  });
+});
+
+describe('selectVisibleCloudTracks (cloud totals and rows)', () => {
+  const readiness = { webdavConfigured: true, driveReady: true, initialized: true };
+  const tracks = [
+    ...Array.from({ length: 240 }, (_, index) => ({ id: `webdav-${index}`, source: 'webdav' as const })),
+    { id: 'gdrive-1', source: 'gdrive' as const },
+    { id: 'gdrive-2', source: 'gdrive' as const },
+  ];
+  const webdavUnreachable: CloudSourceHealthMap = {
+    webdav: health({ status: 'unreachable', unreachableSince: NOW - DAY, lastConnectedAt: NOW - 4 * DAY }),
+    gdrive: health({ status: 'connected', lastConnectedAt: NOW }),
+  };
+
+  it('drops the unreachable provider from the rows and from the count', () => {
+    const hidden = getHiddenCloudSources(webdavUnreachable, readiness);
+    const visible = selectVisibleCloudTracks(tracks, { hiddenSources: hidden });
+
+    expect(visible.map(track => track.id)).toEqual(['gdrive-1', 'gdrive-2']);
+    expect(visible).toHaveLength(2);
+  });
+
+  it('applies the source filter on top of the hidden set', () => {
+    const hidden = getHiddenCloudSources(webdavUnreachable, readiness);
+
+    expect(selectVisibleCloudTracks(tracks, { hiddenSources: hidden, filter: 'gdrive' })).toHaveLength(2);
+    // Selecting the hidden provider yields nothing; the shell resets to "all".
+    expect(selectVisibleCloudTracks(tracks, { hiddenSources: hidden, filter: 'webdav' })).toHaveLength(0);
+  });
+
+  it('keeps a provider whose cached rows are still visible', () => {
+    const hidden = getHiddenCloudSources(webdavUnreachable, readiness);
+    const all = selectVisibleCloudTracks(tracks, { hiddenSources: hidden, filter: 'all' });
+
+    expect(all.some(track => track.source === 'webdav')).toBe(false);
+    expect(all.filter(track => track.source === 'gdrive')).toHaveLength(2);
+  });
+
+  it('hides a provider that is no longer configured, leaving only visible rows', () => {
+    const hidden = getHiddenCloudSources(createUnknownCloudSourceHealthMap(), { ...readiness, driveReady: false });
+    const visible = selectVisibleCloudTracks(tracks, { hiddenSources: hidden });
+
+    expect(visible.every(track => track.source === 'webdav')).toBe(true);
+    expect(visible).toHaveLength(240);
+  });
+
+  it('returns an empty list when every provider is hidden', () => {
+    const hidden = getHiddenCloudSources(webdavUnreachable, { ...readiness, driveReady: false });
+
+    expect(selectVisibleCloudTracks(tracks, { hiddenSources: hidden })).toHaveLength(0);
   });
 });
 

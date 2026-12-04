@@ -974,40 +974,50 @@ textarea:focus-visible {
 /* Cloud source switcher: a chevron beside the collection title opens a small
    radio menu (macOS uses the native NSMenu instead of this in-app dropdown). */
 .library-collection-header__title-row {
-  position: relative;
   display: flex;
   align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
 }
+/* The chevron lives beside the clamped title (inside it, -webkit-line-clamp
+   could clip the button), and is never squeezed by a long title. */
 .library-collection-header__source-toggle {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin-left: 6px;
+  width: 26px;
+  height: 26px;
+  margin-top: 2px;
   padding: 0;
-  border: none;
+  /* A resting chip keeps the switcher discoverable instead of hiding it as
+     bare text; contrast follows the active theme through --library tokens. */
+  border: 1px solid color-mix(in srgb, var(--library-text) 16%, transparent);
   border-radius: 9999px;
-  background: transparent;
+  background: color-mix(in srgb, var(--library-text) 8%, transparent);
   color: var(--library-text-secondary);
-  vertical-align: middle;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 .library-collection-header__source-toggle:hover,
 .library-collection-header__source-toggle:focus-visible {
+  border-color: color-mix(in srgb, var(--library-text) 28%, transparent);
   background: var(--library-hover);
   color: var(--library-text);
 }
 .library-collection-header__source-toggle .material-symbols-rounded {
   font-size: 20px;
 }
+/* Rendered in a portal with fixed coordinates so list overflow, virtualized
+   rows and stacking contexts can never clip or hide it. */
 .cloud-source-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 40;
+  position: fixed;
+  /* Above the list and floating controls, below the palette (300). */
+  z-index: 250;
   min-width: 180px;
+  max-width: 260px;
+  max-height: 60vh;
+  overflow-y: auto;
   padding: 6px;
   border: 1px solid var(--theme-border-light);
   border-radius: var(--theme-card-radius);
