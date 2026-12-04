@@ -138,6 +138,7 @@ export interface TypedElectronIPC {
     disconnect: IpcInvoker<'ipc:gdrive:disconnect'>;
     listFolders: IpcInvoker<'ipc:gdrive:listFolders'>;
     scanFolder: IpcInvoker<'ipc:gdrive:scanFolder'>;
+    cancelScan: IpcInvoker<'ipc:gdrive:cancelScan'>;
     getRange: IpcInvoker<'ipc:gdrive:getRange'>;
     getText: IpcInvoker<'ipc:gdrive:getText'>;
   };

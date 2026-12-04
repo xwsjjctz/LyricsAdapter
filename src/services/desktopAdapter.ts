@@ -32,10 +32,10 @@ import type { AudioPathScan } from '../shared/audioFormats';
 import type { LyricsMatchQuery } from '../domain/lyricsMatch';
 import type { OnlineLyricsResult } from '../shared/onlineMusic';
 import type {
-  GDriveAudioFile,
   GDriveDisconnectOptions,
   GDriveFolderItem,
   GDriveSaveConfigPayload,
+  GDriveScanResult,
   GDriveStatus,
 } from '../shared/gdrive';
 
@@ -130,7 +130,9 @@ export interface DesktopAPI {
   gdriveAuthorize: () => Promise<GDriveStatus>;
   gdriveDisconnect: (options?: GDriveDisconnectOptions) => Promise<GDriveStatus>;
   gdriveListFolders: (parentId?: string) => Promise<GDriveFolderItem[]>;
-  gdriveScanFolder: (folderId?: string) => Promise<GDriveAudioFile[]>;
+  gdriveScanFolder: (folderId?: string) => Promise<GDriveScanResult>;
+  /** Aborts the Drive folder scan currently running in the main process. */
+  gdriveCancelScan: () => Promise<boolean>;
   gdriveGetRange: (fileId: string, start: number, end: number) => Promise<{ success: boolean; data?: ArrayBuffer; error?: string }>;
   gdriveGetText: (fileId: string) => Promise<{ success: boolean; text?: string; error?: string }>;
   runStartupCleanup?: Bridge['runStartupCleanup'];
@@ -460,12 +462,19 @@ class ElectronAdapter implements FullDesktopAPI {
     return data.folders;
   }
 
-  async gdriveScanFolder(folderId?: string): Promise<GDriveAudioFile[]> {
-    const data = unwrapIpcResult(
+  async gdriveScanFolder(folderId?: string): Promise<GDriveScanResult> {
+    return unwrapIpcResult(
       await this.typed('gdrive', 'scanFolder').scanFolder(folderId ? { folderId } : undefined),
       'gdrive.scanFolder failed',
     );
-    return data.files;
+  }
+
+  async gdriveCancelScan(): Promise<boolean> {
+    const data = unwrapIpcResult(
+      await this.typed('gdrive', 'cancelScan').cancelScan(),
+      'gdrive.cancelScan failed',
+    );
+    return data.cancelled;
   }
 
   async gdriveGetRange(fileId: string, start: number, end: number): Promise<{ success: boolean; data?: ArrayBuffer; error?: string }> {

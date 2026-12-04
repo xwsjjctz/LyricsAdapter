@@ -257,6 +257,10 @@ export function useLibrarySlots(store: LibraryStateStore) {
    * slot survive untouched, so the two providers can never delete each other's
    * tracks. A Drive row that disappears while it is still playing is kept and
    * marked unavailable instead of vanishing mid-track.
+   *
+   * Callers must pass a COMPLETE scan. A truncated or cancelled listing is not
+   * a membership baseline and must never reach this writer: it would look like
+   * every track in an unvisited folder had been deleted.
    */
   const replaceGDriveCloudTracks = useCallback((tracks: Track[]) => {
     setSlots(prev => {

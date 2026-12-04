@@ -132,6 +132,7 @@ const typedIpc = {
     disconnect: invoker('ipc:gdrive:disconnect'),
     listFolders: invoker('ipc:gdrive:listFolders'),
     scanFolder: invoker('ipc:gdrive:scanFolder'),
+    cancelScan: invoker('ipc:gdrive:cancelScan'),
     getRange: invoker('ipc:gdrive:getRange'),
     getText: invoker('ipc:gdrive:getText'),
   },

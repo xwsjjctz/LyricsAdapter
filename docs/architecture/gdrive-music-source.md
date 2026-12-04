@@ -42,7 +42,9 @@ useLibrarySlots.replaceGDriveCloudTracks (唯一写入者)
 | `ipc:gdrive:getStatus` | `{ configured, hasClientSecret, authorized, accountEmail, clientId, folderId, folderName }` |
 | `ipc:gdrive:saveConfig` | 同上（secret 留空保留，`clearClientSecret` 清除） |
 | `ipc:gdrive:authorize` / `disconnect` | 同上 |
-| `ipc:gdrive:listFolders` / `scanFolder` | 目录项 / 音频文件列表 |
+| `ipc:gdrive:listFolders` | 目录项（`{ folders }`） |
+| `ipc:gdrive:scanFolder` | `{ files, truncated, foldersScanned }`；`truncated` 时同步层拒绝应用 |
+| `ipc:gdrive:cancelScan` | `{ cancelled }`：中止主进程在途扫描（配置/目录变更、断开、被新同步取代） |
 | `ipc:gdrive:getRange` / `getText` | 受限 Range 字节 / 旁车 `.lrc` 文本（≤2 MB，IPC 上限 16 MB） |
 
 受 `src/shared/persistencePolicy.ts` 约束：`gdrive-config` 与 `gdrive-oauth-tokens` 是
@@ -64,6 +66,23 @@ useLibrarySlots.replaceGDriveCloudTracks (唯一写入者)
 - `replaceGDriveCloudTracks` 只改 `source === 'gdrive'` 的行，正在播放但已在 Drive 删除的曲目会被
   保留并标记 `available: false`；
 - 两侧共用 `lastModified`（毫秒）作为云端排序键。
+
+## 一致性与并发保护
+
+- **扫描完整性**：递归遍历达到 500 目录上限时，`scanFolder` 返回 `truncated: true`，同步层只在
+  `truncated === false` 时写入快照/元数据并替换 `cloud` 槽内 Drive 成员；截断结果只用于提示，
+  永远不当成“全量基准”，以免把未遍历目录里的曲目当已删除。
+- **分页防护**：`listFolders` 与每个目录的文件分页都维护已用 `pageToken` 集合与 100 页上限，
+  服务端重复 `nextPageToken` 或超页立即报错中止，不会死循环或重复处理。
+- **配额 403**：仅 `rateLimitExceeded` / `userRateLimitExceeded` / `sharingRateLimitExceeded`
+  走指数退避；权限类 403（如 `insufficientFilePermissions`）立即失败。
+- **认证代次**：`gdriveAuth` 维护单调递增的 `authGeneration` 与在途 refresh 的 `AbortController`；
+  `disconnect`、clientId/secret 变更、重新授权都会递增代次并中止 refresh，网络返回后先校验代次与
+  当前凭据再 `writeTokens`，绝不把旧账号的 token 写回。
+- **OAuth 回调**：loopback 回调先校验 `state`，缺失/不匹配只返回 400 且不结算在等待的授权流程；
+  只有 `state` 通过的 `code` 或 `error` 回调才会 resolve/reject。
+- **同步代次**：渲染端每次同步都有自增 `syncRunId`，新同步、配置/目录变更、断开都会取消旧扫描并
+  丢弃过期返回（含快照写入），避免旧目录结果覆盖新状态。
 
 ## 已知限制 / 后续
 

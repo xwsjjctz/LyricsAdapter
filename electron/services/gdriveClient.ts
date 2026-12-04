@@ -6,15 +6,24 @@ import {
   isValidGDriveFileId,
   type GDriveAudioFile,
   type GDriveFolderItem,
+  type GDriveScanResult,
 } from '../../src/shared/gdrive';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3/files';
 const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
 const PAGE_SIZE = 1000;
 const MAX_SCAN_FOLDERS = 500;
+/** Upper bound for one folder listing; a repeated or endless page token aborts it. */
+const MAX_PAGES_PER_LIST = 100;
 const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024; // 2 MB cap for sidecar .lrc
 const API_REQUEST_TIMEOUT_MS = 30_000;
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503]);
+/** Google API 403 reasons that mean "too many requests", not "not allowed". */
+const RATE_LIMIT_403_REASONS = new Set([
+  'rateLimitExceeded',
+  'userRateLimitExceeded',
+  'sharingRateLimitExceeded',
+]);
 const MAX_TRANSIENT_RETRIES = 4;
 
 interface DriveFileResource {
@@ -49,7 +58,7 @@ export interface MediaStreamRequestOptions {
 export interface GDriveDiscoveryStrategy {
   readonly mode: 'drive.readonly' | 'drive.file';
   listFolders(parentId?: string, signal?: AbortSignal): Promise<GDriveFolderItem[]>;
-  scanAudioFiles(folderId: string, signal?: AbortSignal): Promise<GDriveAudioFile[]>;
+  scanAudioFiles(folderId: string, signal?: AbortSignal): Promise<GDriveScanResult>;
 }
 
 function assertValidFileId(fileId: string, label = 'fileId'): string {
@@ -106,6 +115,53 @@ function stripExtensionLower(fileName: string): string {
   return (lastDot > 0 ? fileName.slice(0, lastDot) : fileName).toLowerCase();
 }
 
+/**
+ * Reads the machine reason out of a Drive JSON error body. Google reports the
+ * classic shape through `error.errors[].reason` and the newer one through
+ * `error.status`; a quota 403 carries a rate-limit reason, a permission 403
+ * does not.
+ */
+async function readDriveErrorReason(response: Response): Promise<string | null> {
+  try {
+    const payload = await response.json() as {
+      error?: { status?: unknown; errors?: Array<{ reason?: unknown }> | undefined } | undefined;
+    };
+    const errors = payload?.error?.errors;
+    if (Array.isArray(errors)) {
+      for (const entry of errors) {
+        if (typeof entry?.reason === 'string' && entry.reason) return entry.reason;
+      }
+    }
+    const status = payload?.error?.status;
+    return typeof status === 'string' && status ? status : null;
+  } catch {
+    // Non-JSON or truncated error body: treat it as an unclassified failure.
+    return null;
+  }
+}
+
+/**
+ * Returns the next page token or aborts the listing. A token the server has
+ * already handed out once would loop forever, and an unbounded number of pages
+ * would hang the scan; both are treated as hard failures instead.
+ */
+function nextPageTokenGuarded(
+  data: DriveListResponse,
+  usedPageTokens: Set<string>,
+  pagesFetched: number,
+  context: string,
+): string | undefined {
+  const next = data.nextPageToken;
+  if (!next) return undefined;
+  if (usedPageTokens.has(next)) {
+    throw new Error(`Google Drive ${context} listing repeated a page token; the scan was aborted`);
+  }
+  if (pagesFetched >= MAX_PAGES_PER_LIST) {
+    throw new Error(`Google Drive ${context} listing exceeded ${MAX_PAGES_PER_LIST} pages; the scan was aborted`);
+  }
+  return next;
+}
+
 // ---- Layer A: Authenticated Transport, Range & Media Stream ----------------
 
 /**
@@ -148,7 +204,9 @@ async function fetchDriveAuthorized(
 }
 
 /**
- * Authenticated Drive API JSON fetch with exponential backoff on 429/500/502/503.
+ * Authenticated Drive API JSON fetch with exponential backoff on 429/500/502/503
+ * and on quota-style 403s (`rateLimitExceeded` / `userRateLimitExceeded` /
+ * `sharingRateLimitExceeded`). Permission 403s fail immediately.
  */
 async function fetchDriveJsonWithRetry<T>(url: string, signal?: AbortSignal): Promise<T> {
   let lastStatus = 0;
@@ -170,6 +228,21 @@ async function fetchDriveJsonWithRetry<T>(url: string, signal?: AbortSignal): Pr
     }
 
     lastStatus = response.status;
+
+    // Google reports request-rate limits as 403 with a machine-readable reason.
+    // Only those are retried; `insufficientFilePermissions` and friends are final.
+    if (response.status === 403) {
+      const retryAfter = response.headers.get('retry-after');
+      const reason = await readDriveErrorReason(response);
+      if (reason && RATE_LIMIT_403_REASONS.has(reason) && attempt < MAX_TRANSIENT_RETRIES) {
+        const delayMs = computeRetryDelayMs(attempt, retryAfter);
+        logger.warn(`[GDriveClient] Rate-limited (${reason}), retrying in ${delayMs}ms (attempt ${attempt + 1}/${MAX_TRANSIENT_RETRIES})`);
+        await sleepWithAbort(delayMs, signal);
+        continue;
+      }
+      throw new Error(`Google Drive API request was denied${reason ? ` (${reason})` : ''}`);
+    }
+
     if (RETRYABLE_STATUSES.has(response.status) && attempt < MAX_TRANSIENT_RETRIES) {
       const retryAfter = response.headers.get('retry-after');
       await response.body?.cancel().catch(() => {});
@@ -267,12 +340,15 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
   async listFolders(parentId = 'root', signal?: AbortSignal): Promise<GDriveFolderItem[]> {
     const safeParentId = assertValidFileId(parentId, 'parentId');
     const folders: GDriveFolderItem[] = [];
+    const usedPageTokens = new Set<string>();
+    let pagesFetched = 0;
     let pageToken: string | undefined;
 
     do {
       if (signal?.aborted) {
         throw new DOMException('The operation was aborted.', 'AbortError');
       }
+      if (pageToken) usedPageTokens.add(pageToken);
       const query = `'${safeParentId}' in parents and mimeType = '${FOLDER_MIME_TYPE}' and trashed = false`;
       const url = new URL(DRIVE_API_BASE);
       url.searchParams.set('q', query);
@@ -291,17 +367,20 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
           folders.push({ id: item.id, name: item.name });
         }
       }
-      pageToken = data.nextPageToken;
+      pagesFetched += 1;
+      pageToken = nextPageTokenGuarded(data, usedPageTokens, pagesFetched, 'folder');
     } while (pageToken);
 
     return folders;
   }
 
-  async scanAudioFiles(folderId: string, signal?: AbortSignal): Promise<GDriveAudioFile[]> {
+  async scanAudioFiles(folderId: string, signal?: AbortSignal): Promise<GDriveScanResult> {
     const rootId = assertValidFileId(folderId, 'folderId');
     const visited = new Set<string>([rootId]);
     const queue: string[] = [rootId];
     const discovered: GDriveAudioFile[] = [];
+    // Set when the folder cap stops the walk before every sub-folder is listed.
+    let truncated = false;
 
     while (queue.length > 0) {
       if (signal?.aborted) {
@@ -310,12 +389,15 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
       const currentFolderId = queue.shift()!;
       const folderAudio: GDriveAudioFile[] = [];
       const lrcByStem = new Map<string, string>();
+      const usedPageTokens = new Set<string>();
+      let pagesFetched = 0;
       let pageToken: string | undefined;
 
       do {
         if (signal?.aborted) {
           throw new DOMException('The operation was aborted.', 'AbortError');
         }
+        if (pageToken) usedPageTokens.add(pageToken);
         const query = `'${currentFolderId}' in parents and trashed = false`;
         const url = new URL(DRIVE_API_BASE);
         url.searchParams.set('q', query);
@@ -332,10 +414,15 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
           if (!item.id || !item.name || !isValidGDriveFileId(item.id)) continue;
 
           if (item.mimeType === FOLDER_MIME_TYPE) {
-            if (!visited.has(item.id) && visited.size < MAX_SCAN_FOLDERS) {
-              visited.add(item.id);
-              queue.push(item.id);
+            if (visited.has(item.id)) continue;
+            if (visited.size >= MAX_SCAN_FOLDERS) {
+              // Never present a partial walk as a complete listing: the caller
+              // would treat every unvisited sub-folder as deleted.
+              truncated = true;
+              continue;
             }
+            visited.add(item.id);
+            queue.push(item.id);
             continue;
           }
 
@@ -361,7 +448,8 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
             });
           }
         }
-        pageToken = data.nextPageToken;
+        pagesFetched += 1;
+        pageToken = nextPageTokenGuarded(data, usedPageTokens, pagesFetched, 'file');
       } while (pageToken);
 
       // Attach same-directory sidecar .lrc files matched by base filename.
@@ -374,25 +462,57 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
       }
     }
 
-    if (visited.size >= MAX_SCAN_FOLDERS) {
-      logger.warn(`[GDriveClient] Folder scan reached limit of ${MAX_SCAN_FOLDERS} folders`);
+    if (truncated) {
+      logger.warn(`[GDriveClient] Folder scan stopped at the ${MAX_SCAN_FOLDERS}-folder limit; the listing is incomplete`);
     }
-    logger.info(`[GDriveClient] Scanned ${visited.size} folders, found ${discovered.length} audio files`);
-    return discovered;
+    logger.info(
+      `[GDriveClient] Scanned ${visited.size} folders, found ${discovered.length} audio files`
+      + (truncated ? ' (truncated)' : ''),
+    );
+    return { files: discovered, truncated, foldersScanned: visited.size };
   }
 }
 
 export class GDriveClient {
+  /** The folder scan currently running in the main process, if any. */
+  private activeScan: { controller: AbortController } | null = null;
+
   constructor(
     private readonly discovery: GDriveDiscoveryStrategy = new RecursiveFolderDiscoveryStrategy(),
   ) {}
+
+  /**
+   * Aborts the in-flight folder scan. Returns whether there was one, so the
+   * renderer can report a real cancellation without guessing.
+   */
+  cancelScan(): boolean {
+    const active = this.activeScan;
+    if (!active) return false;
+    this.activeScan = null;
+    active.controller.abort();
+    logger.info('[GDriveClient] Folder scan cancelled');
+    return true;
+  }
 
   listFolders(parentId?: string, signal?: AbortSignal): Promise<GDriveFolderItem[]> {
     return this.discovery.listFolders(parentId, signal);
   }
 
-  scanAudioFiles(folderId: string, signal?: AbortSignal): Promise<GDriveAudioFile[]> {
-    return this.discovery.scanAudioFiles(folderId, signal);
+  /**
+   * Recursively lists the audio files under a folder. Starting a scan aborts any
+   * previous one (a newer listing supersedes an older one), and `cancelScan()`
+   * aborts it from outside, e.g. when the account or music folder changes.
+   */
+  async scanAudioFiles(folderId: string, signal?: AbortSignal): Promise<GDriveScanResult> {
+    this.cancelScan();
+    const controller = new AbortController();
+    this.activeScan = { controller };
+    const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+    try {
+      return await this.discovery.scanAudioFiles(folderId, combined);
+    } finally {
+      if (this.activeScan?.controller === controller) this.activeScan = null;
+    }
   }
 
   getRange(fileId: string, start: number, end: number, signal?: AbortSignal): Promise<ArrayBuffer> {

@@ -124,3 +124,18 @@ export interface GDriveAudioFile {
   parentId: string;
   lrcFileId?: string | undefined;
 }
+
+/**
+ * Result of a recursive Drive folder scan.
+ *
+ * A scan that had to stop early (folder cap) reports `truncated`, and callers
+ * must treat that listing as incomplete: applying it would delete every track
+ * that lives in a folder the walk never reached.
+ */
+export interface GDriveScanResult {
+  files: GDriveAudioFile[];
+  /** True when the folder limit stopped the walk before every sub-folder was read. */
+  truncated: boolean;
+  /** Folders actually listed (the root included). */
+  foldersScanned: number;
+}

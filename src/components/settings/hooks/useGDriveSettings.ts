@@ -154,7 +154,13 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
         ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
         ...(clearStoredSecret ? { clearClientSecret: true } : {}),
       });
+      const credentialsChanged = savedClientId !== next.clientId
+        || clientSecret.trim().length > 0
+        || clearStoredSecret
+        || Boolean(status?.hasClientSecret) !== next.hasClientSecret;
       applyStatus(next);
+      // The tokens and any listing in flight belong to the previous client.
+      if (credentialsChanged) gdriveSyncService.cancelSync();
       showMessage(t('settingsDialog.gdriveConfigSaved'), 'success');
     } catch (error) {
       logger.warn('[GDriveSettings] Saving OAuth client failed:', error);
@@ -162,11 +168,14 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
     } finally {
       setIsSaving(false);
     }
-  }, [api, applyStatus, clearMessage, clearStoredSecret, clientId, clientSecret, showMessage, t]);
+  }, [api, applyStatus, clearMessage, clearStoredSecret, clientId, clientSecret, savedClientId, showMessage, status?.hasClientSecret, t]);
 
   const authorize = useCallback(async () => {
     if (!api?.gdriveAuthorize || !api.gdriveSaveConfig) return;
     clearMessage();
+    // A sign-in replaces the credentials, so any listing running with the old
+    // token loses its meaning immediately.
+    gdriveSyncService.cancelSync();
     // Unsaved client edits must be stored first: the loopback flow reads them
     // from the main-process configuration, not from this form.
     if (isDirty) {
@@ -205,6 +214,9 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
   const disconnect = useCallback(async () => {
     if (!api?.gdriveDisconnect) return;
     clearMessage();
+    // Stop the listing before its credentials are revoked and its results
+    // become unusable.
+    gdriveSyncService.cancelSync();
     try {
       const next = await api.gdriveDisconnect({ clearConfig: false });
       applyStatus(next);
@@ -243,6 +255,8 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
     if (!api?.gdriveSaveConfig) return;
     const current = crumbs[crumbs.length - 1] ?? ROOT_CRUMB;
     clearMessage();
+    // Pointing the library at another folder invalidates a listing of the old one.
+    if (folder.id !== current.id) gdriveSyncService.cancelSync();
     try {
       const next = await api.gdriveSaveConfig({ folderId: current.id, folderName: current.name });
       applyStatus(next);
@@ -253,11 +267,13 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
       logger.warn('[GDriveSettings] Saving music folder failed:', error);
       showMessage(messageForError(error), 'error');
     }
-  }, [api, applyStatus, clearMessage, crumbs, showMessage, t]);
+  }, [api, applyStatus, clearMessage, crumbs, folder.id, showMessage, t]);
 
   const syncNow = useCallback(async () => {
     clearMessage();
     const next = await gdriveSyncService.syncNow();
+    // A newer run superseded this one; it owns the final message.
+    if (next.status === 'syncing') return;
     if (next.status === 'error') {
       showMessage(next.message || t('settingsDialog.gdriveSyncFailed'), 'error');
       return;

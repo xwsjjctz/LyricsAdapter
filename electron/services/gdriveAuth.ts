@@ -166,7 +166,16 @@ function sanitizeOAuthError(payload: GoogleTokenResponse | null, status: number)
  */
 export class GDriveAuthService {
   private refreshInFlight: Promise<string> | null = null;
+  /** Aborts the refresh request whose result must be discarded. */
+  private refreshAbort: AbortController | null = null;
   private activeAuthCancel: (() => void) | null = null;
+  /**
+   * Monotonic credential epoch. Bumped whenever the stored tokens no longer
+   * match the configuration they were issued for (client id/secret change,
+   * disconnect, a new sign-in); a refresh started under an older epoch must
+   * never write its result back.
+   */
+  private authGeneration = 0;
 
   private readConfig(): StoredGDriveConfig | null {
     const raw = settingsStore.get(GDRIVE_CONFIG_SETTING_KEY);
@@ -243,6 +252,31 @@ export class GDriveAuthService {
     settingsStore.delete(GDRIVE_OAUTH_TOKENS_SETTING_KEY);
   }
 
+  /**
+   * Starts a new credential epoch: aborts any in-flight refresh and makes every
+   * older refresh promise discard its result instead of writing it back.
+   */
+  private beginAuthGeneration(): number {
+    this.authGeneration += 1;
+    this.abortInFlightRefresh();
+    return this.authGeneration;
+  }
+
+  /** Aborts and forgets the in-flight refresh; its awaiters reject as cancelled. */
+  private abortInFlightRefresh(): void {
+    const controller = this.refreshAbort;
+    this.refreshAbort = null;
+    this.refreshInFlight = null;
+    controller?.abort();
+  }
+
+  /** Throws when the credentials changed after `generation` was captured. */
+  private assertAuthGeneration(generation: number): void {
+    if (generation !== this.authGeneration) {
+      throw new GDriveAuthError('AUTH_CANCELLED', 'Google Drive credentials changed during the operation');
+    }
+  }
+
   getStatus(): GDriveStatus {
     const config = this.readConfig();
     const tokens = this.readTokens();
@@ -291,6 +325,9 @@ export class GDriveAuthService {
     }
 
     const clientChanged = Boolean(existing?.clientId && nextClientId && existing.clientId !== nextClientId);
+    // A secret change invalidates the tokens just as a client-id change does.
+    const credentialsChanged = (existing?.clientId ?? '') !== nextClientId
+      || (existing?.clientSecret ?? '') !== (nextSecret ?? '');
 
     this.writeConfig({
       clientId: nextClientId,
@@ -299,10 +336,17 @@ export class GDriveAuthService {
       ...(nextFolderName !== undefined ? { folderName: nextFolderName } : {}),
     });
 
-    // Tokens issued to a previous OAuth client cannot be refreshed by a different clientId.
-    if (clientChanged) {
+    // Tokens issued to a previous OAuth client cannot be refreshed by a different
+    // clientId, and a token refresh that started before this save must not write
+    // its result back over the new credentials.
+    if (credentialsChanged) {
+      this.beginAuthGeneration();
       this.clearTokens();
-      logger.info('[GDriveAuth] Client ID changed; cleared previous OAuth tokens');
+      if (clientChanged) {
+        logger.info('[GDriveAuth] Client ID changed; cleared previous OAuth tokens');
+      } else {
+        logger.info('[GDriveAuth] OAuth credentials changed; cleared previous tokens');
+      }
     }
 
     return this.getStatus();
@@ -328,6 +372,8 @@ export class GDriveAuthService {
 
     // Cancel any stale pending sign-in flow before opening a new loopback server.
     this.cancelPendingAuth();
+    // A new sign-in supersedes any token refresh still running for old tokens.
+    const generation = this.beginAuthGeneration();
 
     const { verifier, challenge } = createPkcePair();
     const expectedState = crypto.randomBytes(24).toString('hex');
@@ -378,6 +424,13 @@ export class GDriveAuthService {
       ?? await fetchAccountEmail(tokenJson.access_token)
       ?? existingTokens?.accountEmail;
 
+    // Disconnect/saveConfig during the sign-in must keep their state: drop this
+    // token set instead of reviving an account the user just replaced.
+    this.assertAuthGeneration(generation);
+    // Claim a fresh epoch for the new tokens, so any refresh that started while
+    // the browser was open is stale from here on.
+    this.beginAuthGeneration();
+
     this.writeTokens({
       accessToken: tokenJson.access_token,
       refreshToken,
@@ -421,6 +474,15 @@ export class GDriveAuthService {
         const stateParam = requestUrl.searchParams.get('state');
         const codeParam = requestUrl.searchParams.get('code');
 
+        // `state` is verified before either the success or the error path: an
+        // unauthenticated local request must not be able to settle (or DoS) the
+        // sign-in that is still waiting for the browser.
+        if (!stateParam || stateParam !== expectedState) {
+          logger.warn('[GDriveAuth] Ignored an OAuth callback with a missing or mismatched state');
+          sendHtml(400, 'Invalid Authorization Response', 'State verification failed. You may close this browser tab and retry.', false);
+          return;
+        }
+
         if (errorParam) {
           const isCancelled = errorParam === 'access_denied';
           sendHtml(
@@ -440,9 +502,9 @@ export class GDriveAuthService {
           return;
         }
 
-        if (!stateParam || stateParam !== expectedState || !codeParam) {
-          sendHtml(400, 'Invalid Authorization Response', 'State verification failed. You may close this browser tab and retry.', false);
-          finishWithError(new GDriveAuthError('AUTH_FAILED', 'Invalid OAuth callback state or missing code'));
+        if (!codeParam) {
+          sendHtml(400, 'Invalid Authorization Response', 'The callback carried no authorization code. You may close this browser tab and retry.', false);
+          finishWithError(new GDriveAuthError('AUTH_FAILED', 'OAuth callback had no authorization code'));
           return;
         }
 
@@ -554,7 +616,8 @@ export class GDriveAuthService {
       return this.refreshInFlight;
     }
 
-    const run = this.executeTokenRefresh().finally(() => {
+    const generation = this.authGeneration;
+    const run = this.executeTokenRefresh(generation).finally(() => {
       if (this.refreshInFlight === run) {
         this.refreshInFlight = null;
       }
@@ -563,7 +626,15 @@ export class GDriveAuthService {
     return run;
   }
 
-  private async executeTokenRefresh(): Promise<string> {
+  /**
+   * Refreshes the access token for one credential epoch.
+   *
+   * The epoch is captured by the caller; after the network round-trip nothing
+   * is written unless it still matches, so a refresh that raced a disconnect or
+   * a client-id change can never revive the old account.
+   */
+  private async executeTokenRefresh(generation: number): Promise<string> {
+    this.assertAuthGeneration(generation);
     const config = this.readConfig();
     const tokens = this.readTokens();
 
@@ -584,12 +655,28 @@ export class GDriveAuthService {
       body.set('client_secret', config.clientSecret);
     }
 
-    const response = await fetch(GOOGLE_TOKEN_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString(),
-      signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
-    });
+    const controller = new AbortController();
+    this.refreshAbort = controller;
+    let response: Response | null = null;
+    try {
+      response = await fetch(GOOGLE_TOKEN_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString(),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS)]),
+      });
+    } catch (error) {
+      if (generation !== this.authGeneration) {
+        throw new GDriveAuthError('AUTH_CANCELLED', 'Google Drive credentials changed during token refresh');
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      throw new GDriveAuthError('AUTH_FAILED', `Google Drive token refresh failed (${message})`);
+    } finally {
+      if (this.refreshAbort === controller) this.refreshAbort = null;
+    }
+    if (!response) {
+      throw new GDriveAuthError('AUTH_FAILED', 'Google Drive token refresh returned no response');
+    }
 
     let tokenJson: GoogleTokenResponse | null = null;
     try {
@@ -597,6 +684,9 @@ export class GDriveAuthService {
     } catch {
       tokenJson = null;
     }
+
+    // From here on every branch mutates credentials, so a stale epoch must stop.
+    this.assertAuthGeneration(generation);
 
     if (!response.ok || !tokenJson?.access_token) {
       const oauthError = typeof tokenJson?.error === 'string' ? tokenJson.error : '';
@@ -614,6 +704,16 @@ export class GDriveAuthService {
       throw new GDriveAuthError('AUTH_FAILED', `Google Drive token refresh failed (${reason})`);
     }
 
+    // Belt and braces: the epoch covers saveConfig/disconnect, but a direct
+    // settings write must not let a token from another client land either.
+    const currentConfig = this.readConfig();
+    const currentTokens = this.readTokens();
+    if (currentConfig?.clientId !== config.clientId
+      || currentConfig?.clientSecret !== config.clientSecret
+      || currentTokens?.refreshToken !== tokens.refreshToken) {
+      throw new GDriveAuthError('AUTH_CANCELLED', 'Google Drive credentials changed during token refresh');
+    }
+
     const expiresInSec = typeof tokenJson.expires_in === 'number' && tokenJson.expires_in > 0
       ? tokenJson.expires_in
       : 3600;
@@ -625,6 +725,7 @@ export class GDriveAuthService {
       scope: tokenJson.scope || tokens.scope || DRIVE_OAUTH_SCOPE,
       ...(tokens.accountEmail ? { accountEmail: tokens.accountEmail } : {}),
     };
+    this.assertAuthGeneration(generation);
     this.writeTokens(updated);
     logger.debug('[GDriveAuth] Access token refreshed');
     return updated.accessToken;
@@ -636,6 +737,9 @@ export class GDriveAuthService {
    */
   async disconnect(options?: GDriveDisconnectOptions): Promise<GDriveStatus> {
     this.cancelPendingAuth();
+    // Bump first: a refresh already in flight must discard its result instead
+    // of writing the token back after the account was disconnected.
+    this.beginAuthGeneration();
     const tokens = this.readTokens();
     const tokenToRevoke = tokens?.refreshToken || tokens?.accessToken;
 
@@ -656,6 +760,11 @@ export class GDriveAuthService {
     if (options?.clearConfig) {
       settingsStore.delete(GDRIVE_CONFIG_SETTING_KEY);
     }
+
+    // A refresh may have started during the revoke round-trip with the tokens
+    // read above; bump again so its result is discarded instead of resurrecting
+    // the account that was just disconnected.
+    this.beginAuthGeneration();
 
     logger.info('[GDriveAuth] Disconnected Google Drive account');
     return this.getStatus();

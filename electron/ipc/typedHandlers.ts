@@ -222,7 +222,16 @@ export function registerTypedIpcHandlers(): void {
     const parsed = parsePayload(typedIpcSchemas.gdriveSaveConfig, payload);
     if (!parsed.ok) return parsed;
     try {
-      return ok(gdriveAuth.saveConfig(parsed.data));
+      const before = gdriveAuth.getStatus();
+      const status = gdriveAuth.saveConfig(parsed.data);
+      // A scan started for the previous account/folder must not finish and be
+      // applied against the new configuration.
+      if (before.clientId !== status.clientId
+        || before.hasClientSecret !== status.hasClientSecret
+        || before.folderId !== status.folderId) {
+        gdriveClient.cancelScan();
+      }
+      return ok(status);
     } catch (error) {
       return fail(formatGDriveError(error));
     }
@@ -239,6 +248,8 @@ export function registerTypedIpcHandlers(): void {
   handleIpc('ipc:gdrive:disconnect', async (_event, payload: unknown) => {
     const parsed = parsePayload(typedIpcSchemas.gdriveDisconnect, payload);
     if (!parsed.ok) return parsed;
+    // Stop any listing before the credentials it uses are revoked.
+    gdriveClient.cancelScan();
     try {
       return ok(await gdriveAuth.disconnect(parsed.data));
     } catch (error) {
@@ -265,8 +276,16 @@ export function registerTypedIpcHandlers(): void {
       return fail('No Google Drive music folder selected');
     }
     try {
-      const files = await gdriveClient.scanAudioFiles(folderId);
-      return ok({ files });
+      // A new scan supersedes (aborts) the previous one inside the client.
+      return ok(await gdriveClient.scanAudioFiles(folderId));
+    } catch (error) {
+      return fail(formatGDriveError(error));
+    }
+  });
+
+  handleIpc('ipc:gdrive:cancelScan', () => {
+    try {
+      return ok({ cancelled: gdriveClient.cancelScan() });
     } catch (error) {
       return fail(formatGDriveError(error));
     }

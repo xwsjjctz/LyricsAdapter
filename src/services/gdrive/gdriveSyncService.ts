@@ -22,6 +22,11 @@ import type { GDriveCachedMetadata } from './types';
  * whichever slot writer registered itself from the composition root. It never
  * touches WebDAV rows: the two providers share the cloud slot by source, and
  * each sync only replaces its own members.
+ *
+ * Every sync is a numbered run. A newer run (or an explicit cancel because the
+ * account, folder or credentials changed) aborts the main-process scan, bumps
+ * the run counter, and makes the older run drop every late result instead of
+ * patching state or the library.
  */
 
 const PARSE_CONCURRENCY = 3;
@@ -60,15 +65,30 @@ const INITIAL_STATE: GDriveSyncState = {
 type GDriveSyncListener = (state: GDriveSyncState) => void;
 type GDriveTrackApplier = (tracks: Track[]) => void;
 
+/** Thrown inside a run that was superseded so its failure is not reported. */
+class SyncSupersededError extends Error {
+  constructor() {
+    super('Google Drive sync was superseded by a newer request');
+    this.name = 'SyncSupersededError';
+  }
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function truncatedScanMessage(foldersScanned: number): string {
+  return `Google Drive scan stopped after ${foldersScanned} folders (folder limit reached); `
+    + 'the library was left unchanged. Narrow the music folder or split it into smaller ones.';
 }
 
 export class GDriveSyncService {
   private state: GDriveSyncState = INITIAL_STATE;
   private readonly listeners = new Set<GDriveSyncListener>();
   private applier: GDriveTrackApplier | null = null;
-  private inFlight: Promise<GDriveSyncState> | null = null;
+  /** Id of the newest run; every older run is stale and must not patch anything. */
+  private runCounter = 0;
+  private activeRun: { id: number; promise: Promise<GDriveSyncState> } | null = null;
 
   getState(): GDriveSyncState {
     return this.state;
@@ -91,6 +111,16 @@ export class GDriveSyncService {
     for (const listener of this.listeners) listener(this.state);
   }
 
+  /** Applies a patch only while `runId` is still the newest run. */
+  private patchRun(runId: number, patch: Partial<GDriveSyncState>): void {
+    if (runId !== this.runCounter) return;
+    this.patch(patch);
+  }
+
+  private assertCurrentRun(runId: number): void {
+    if (runId !== this.runCounter) throw new SyncSupersededError();
+  }
+
   /** Renderer status of the stored Drive configuration; null in browser mode. */
   async getStatus(): Promise<GDriveStatus | null> {
     const api = getDesktopAPI();
@@ -110,14 +140,41 @@ export class GDriveSyncService {
     return this.syncNow();
   }
 
-  /** Manual sync (settings button, debug command); concurrent calls share one run. */
+  /**
+   * Starts a sync, superseding any run already in flight: the old scan is
+   * aborted and its results are dropped. Concurrent manual triggers therefore
+   * cannot interleave two listings into the cloud slot.
+   */
   syncNow(): Promise<GDriveSyncState> {
-    if (this.inFlight) return this.inFlight;
-    const run = this.run().finally(() => {
-      if (this.inFlight === run) this.inFlight = null;
+    this.cancelSync();
+    const id = ++this.runCounter;
+    const promise = this.run(id).finally(() => {
+      if (this.activeRun?.id === id) this.activeRun = null;
     });
-    this.inFlight = run;
-    return run;
+    this.activeRun = { id, promise };
+    return promise;
+  }
+
+  /**
+   * Invalidates the running sync and stops the main-process folder scan.
+   * Used when the OAuth client, music folder or account changes, and by
+   * "supersede" inside `syncNow()`.
+   */
+  cancelSync(): void {
+    const hadRun = this.activeRun !== null || this.state.status === 'syncing';
+    this.runCounter += 1;
+    this.activeRun = null;
+    if (hadRun) {
+      const api = getDesktopAPI();
+      if (api?.gdriveCancelScan) {
+        void api.gdriveCancelScan().catch(error => {
+          logger.debug('[GDriveSync] Cancelling the Drive scan failed:', error);
+        });
+      }
+    }
+    if (this.state.status === 'syncing') {
+      this.patch({ status: 'idle', message: '', loaded: 0, total: 0 });
+    }
   }
 
   /** Forgets every cached Drive entry; the next sync reparses from scratch. */
@@ -126,23 +183,43 @@ export class GDriveSyncService {
     await indexedDBStorage.clearGDriveFileListSnapshot();
   }
 
-  private async run(): Promise<GDriveSyncState> {
+  private async run(id: number): Promise<GDriveSyncState> {
     const api = getDesktopAPI();
     if (!api) {
-      this.patch({ status: 'error', message: 'Google Drive is available in the desktop app only' });
+      this.patchRun(id, { status: 'error', message: 'Google Drive is available in the desktop app only' });
       return this.state;
     }
 
-    this.patch({ status: 'syncing', message: '', loaded: 0, total: 0 });
+    this.patchRun(id, { status: 'syncing', message: '', loaded: 0, total: 0 });
 
     try {
       const status = await this.requireAuthorized(api);
-      const files = await api.gdriveScanFolder(status.folderId ?? undefined);
+      this.assertCurrentRun(id);
+      const scan = await api.gdriveScanFolder(status.folderId ?? undefined);
+      this.assertCurrentRun(id);
 
+      if (scan.truncated) {
+        // A partial listing is not a membership baseline: applying it would
+        // delete every track that lives in a folder the walk never reached.
+        logger.warn(
+          `[GDriveSync] Scan was truncated after ${scan.foldersScanned} folders; keeping the current library`,
+        );
+        this.patchRun(id, {
+          status: 'error',
+          message: truncatedScanMessage(scan.foldersScanned),
+          loaded: 0,
+          total: 0,
+        });
+        return this.state;
+      }
+
+      const files = scan.files;
       if (files.length === 0) {
+        this.assertCurrentRun(id);
         await this.clearCache();
+        this.assertCurrentRun(id);
         this.applier?.([]);
-        this.patch({
+        this.patchRun(id, {
           status: 'done',
           message: '',
           loaded: 0,
@@ -153,12 +230,15 @@ export class GDriveSyncService {
         return this.state;
       }
 
-      this.patch({ total: files.length });
-      const tracks = await this.buildTracks(files, next => this.applier?.(next));
+      this.patchRun(id, { total: files.length });
+      const tracks = await this.buildTracks(id, files, next => {
+        if (id === this.runCounter) this.applier?.(next);
+      });
+      this.assertCurrentRun(id);
       this.applier?.(tracks);
 
       const summary = this.state.summary;
-      this.patch({ status: 'done', loaded: files.length, lastSyncAt: Date.now(), summary });
+      this.patchRun(id, { status: 'done', loaded: files.length, lastSyncAt: Date.now(), summary });
       logger.info(
         '[GDriveSync] Synced'
         + ` ${files.length} files (added=${summary?.added ?? 0} removed=${summary?.removed ?? 0}`
@@ -166,9 +246,11 @@ export class GDriveSyncService {
       );
       return this.state;
     } catch (error) {
+      // A superseded run reports nothing: the newer run owns the visible state.
+      if (error instanceof SyncSupersededError || id !== this.runCounter) return this.state;
       const message = errorMessage(error);
       logger.warn('[GDriveSync] Sync failed:', message);
-      this.patch({ status: 'error', message });
+      this.patchRun(id, { status: 'error', message });
       return this.state;
     }
   }
@@ -188,16 +270,22 @@ export class GDriveSyncService {
    * files never touch the network: their cached tags, cover and duration are
    * reused as-is. `applyProgress` receives the rows built so far (throttled)
    * so the library can list immediately and fill covers in as they parse.
+   *
+   * A superseded run stops before writing caches, so an old listing can never
+   * become the new snapshot.
    */
   private async buildTracks(
+    runId: number,
     files: readonly GDriveAudioFile[],
     applyProgress: (tracks: Track[]) => void,
   ): Promise<Track[]> {
     await indexedDBStorage.initialize();
+    this.assertCurrentRun(runId);
     const [snapshot, cachedMetadata] = await Promise.all([
       indexedDBStorage.getGDriveFileListSnapshot(),
       indexedDBStorage.getAllGDriveMetadata(),
     ]);
+    this.assertCurrentRun(runId);
 
     const diff = diffGDriveFiles(files, snapshot);
     logger.info(
@@ -231,7 +319,7 @@ export class GDriveSyncService {
         tracksById.set(file.id, fileToGDriveTrack(file));
       }
     }
-    this.patch({ loaded });
+    this.patchRun(runId, { loaded });
     const orderedTracks = (): Track[] => files
       .map(file => tracksById.get(file.id))
       .filter((track): track is Track => track !== undefined);
@@ -240,11 +328,13 @@ export class GDriveSyncService {
     let parsed = 0;
     let lastProgressAt = Date.now();
     for (let index = 0; index < toParse.length; index += PARSE_CONCURRENCY) {
+      this.assertCurrentRun(runId);
       const batch = toParse.slice(index, index + PARSE_CONCURRENCY);
       const results = await Promise.allSettled(batch.map(async file => ({
         file,
         meta: await readGDriveMetadata(file),
       })));
+      this.assertCurrentRun(runId);
 
       for (const [batchIndex, result] of results.entries()) {
         const file = batch[batchIndex];
@@ -264,7 +354,7 @@ export class GDriveSyncService {
       }
 
       loaded += batch.length;
-      this.patch({ loaded: Math.min(loaded, files.length) });
+      this.patchRun(runId, { loaded: Math.min(loaded, files.length) });
       // Covers should appear as they parse, but not one store commit per file.
       if (Date.now() - lastProgressAt >= PROGRESS_APPLY_INTERVAL_MS) {
         lastProgressAt = Date.now();
@@ -272,9 +362,10 @@ export class GDriveSyncService {
       }
     }
 
+    this.assertCurrentRun(runId);
     await indexedDBStorage.replaceAllGDriveMetadata(metadata);
     await indexedDBStorage.setGDriveFileListSnapshot(buildGDriveSnapshot(files));
-    this.patch({
+    this.patchRun(runId, {
       summary: {
         total: files.length,
         added: diff.added.length,

@@ -48,10 +48,10 @@ import type { QQCredential } from './qqCredential';
 import type { UpdaterState } from './updater';
 import type { WindowChromeAppearance } from './windowsChrome';
 import type {
-  GDriveAudioFile,
   GDriveDisconnectOptions,
   GDriveFolderItem,
   GDriveSaveConfigPayload,
+  GDriveScanResult,
   GDriveStatus,
 } from './gdrive';
 
@@ -170,7 +170,9 @@ export interface IpcInvokeContract {
   'ipc:gdrive:authorize': [[], IpcResult<GDriveStatus>];
   'ipc:gdrive:disconnect': [[payload?: GDriveDisconnectOptions], IpcResult<GDriveStatus>];
   'ipc:gdrive:listFolders': [[payload?: { parentId?: string | undefined }], IpcResult<{ folders: GDriveFolderItem[] }>];
-  'ipc:gdrive:scanFolder': [[payload?: { folderId?: string | undefined }], IpcResult<{ files: GDriveAudioFile[] }>];
+  'ipc:gdrive:scanFolder': [[payload?: { folderId?: string | undefined }], IpcResult<GDriveScanResult>];
+  /** Aborts the folder scan running in the main process (config/folder change, supersede). */
+  'ipc:gdrive:cancelScan': [[], IpcResult<{ cancelled: boolean }>];
   'ipc:gdrive:getRange': [[payload: { fileId: string; start: number; end: number }], IpcResult<{ data: ArrayBuffer }>];
   'ipc:gdrive:getText': [[payload: { fileId: string }], IpcResult<{ text: string }>];
   'ipc:settings:get': [[payload: { key: string }], IpcResult<string | undefined>];
