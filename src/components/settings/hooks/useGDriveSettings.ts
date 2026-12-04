@@ -192,6 +192,8 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
       const next = await api.gdriveAuthorize();
       applyStatus(next);
       showMessage(t('settingsDialog.gdriveAuthorized'), 'success');
+      // A previously selected folder can be listed right away.
+      if (next.folderId) void gdriveSyncService.syncNow();
     } catch (error) {
       logger.warn('[GDriveSettings] Authorization failed:', error);
       showMessage(messageForError(error), 'error');
@@ -245,6 +247,8 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
       const next = await api.gdriveSaveConfig({ folderId: current.id, folderName: current.name });
       applyStatus(next);
       showMessage(t('settingsDialog.gdriveFolderSelected'), 'success');
+      // Selecting the music folder is the moment a Drive library becomes useful.
+      if (next.authorized) void gdriveSyncService.syncNow();
     } catch (error) {
       logger.warn('[GDriveSettings] Saving music folder failed:', error);
       showMessage(messageForError(error), 'error');

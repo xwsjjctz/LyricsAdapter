@@ -54,7 +54,7 @@ export function computeWebdavCoverId(trackId: string): string | null {
  * 从 cloud trackId（形如 `gdrive-<fileId>`）复现其封面文件的 id。
  *
  * 封面文件命名 = `gdriveCoverId(fileId)` = `gdrive-${hash}-${fileId}`，
- * 与渲染端 services/gdrive/gdriveService.ts 的 gdriveCoverId 保持同一 hash 算法，
+ * 与渲染端 src/shared/gdrive.ts 的 gdriveCoverId 保持同一 hash 算法，
  * 经 sanitizeTrackId 清洗后落盘（见 save-cover-thumbnail handler）。
  * 保留 `gdrive-` 前缀并加入稳定 hash，既防超长 ID 截断碰撞，也让启动清理可准确识别。
  */
