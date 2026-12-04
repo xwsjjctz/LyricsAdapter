@@ -30,6 +30,7 @@ import { registerNativePaletteHandlers } from './ipc/nativePaletteHandlers';
 import { registerPlaylistSwitcherHandlers } from './ipc/playlistSwitcherHandlers';
 import { registerNativeSettingsHandlers } from './ipc/nativeSettingsHandlers';
 import { settingsStore } from './services/persistence/settingsStore';
+import { filterRendererVisibleSettings, isMainProcessOnlySettingKey } from '../src/shared/persistencePolicy';
 import { registerContextMenuHandlers } from './ipc/contextMenuHandlers';
 import { initUpdater, scheduleStartupCheck, registerVersionIpc } from './updater';
 import { userStateRepository } from './services/persistence/userStateRepository';
@@ -143,9 +144,13 @@ app.whenReady().then(async () => {
   registerCleanupHandlers();
   registerSettingsHandlers((keys, senderId) => {
     if (!keys || keys.some(key => key === 'app-language' || key === 'app-shortcuts')) registerApplicationMenu(getWindow);
-    const entries = keys ? Object.fromEntries(keys.map(key => [key, settingsStore.get(key) ?? null])) : settingsStore.getAll();
+    const visibleKeys = keys ? keys.filter(key => !isMainProcessOnlySettingKey(key)) : null;
+    if (visibleKeys && visibleKeys.length === 0) return;
+    const entries = visibleKeys
+      ? Object.fromEntries(visibleKeys.map(key => [key, settingsStore.get(key) ?? null]))
+      : filterRendererVisibleSettings(settingsStore.getAll());
     for (const window of BrowserWindow.getAllWindows()) {
-      if (window.webContents.id !== senderId) sendIpc(window.webContents, 'settings-changed', entries, keys === null);
+      if (window.webContents.id !== senderId) sendIpc(window.webContents, 'settings-changed', entries, visibleKeys === null);
     }
   });
   registerUserDataHandlers();
