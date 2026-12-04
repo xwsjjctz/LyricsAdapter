@@ -69,7 +69,8 @@ export async function readArrayBufferWithLimit(response: Response, maxBytes?: nu
   if (!response.body) {
     const buffer = await response.arrayBuffer();
     if (buffer.byteLength > maxBytes) {
-      throw new Error(`Response body exceeded limit: ${buffer.byteLength} > ${maxBytes}`);
+      // Keep the historical wording: WebDAV callers and their tests match on it.
+      throw new Error(`Response body exceeded range limit: ${buffer.byteLength} > ${maxBytes}`);
     }
     return buffer;
   }
@@ -86,7 +87,7 @@ export async function readArrayBufferWithLimit(response: Response, maxBytes?: nu
     total += value.byteLength;
     if (total > maxBytes) {
       await reader.cancel();
-      throw new Error(`Response body exceeded limit: ${total} > ${maxBytes}`);
+      throw new Error(`Response body exceeded range limit: ${total} > ${maxBytes}`);
     }
     chunks.push(value);
   }
