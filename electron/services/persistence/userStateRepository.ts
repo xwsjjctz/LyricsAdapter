@@ -40,6 +40,8 @@ export interface UserTrackRecord {
   slotId?: 'local' | 'cloud' | 'online' | 'playlist' | undefined;
   filePath?: string | undefined;
   webdavPath?: string | undefined;
+  gdriveFileId?: string | undefined;
+  gdriveLrcFileId?: string | undefined;
   fileName?: string | undefined;
   fileSize?: number | undefined;
   lastModified?: number | undefined;
@@ -93,7 +95,8 @@ function defaultSnapshot(): UserStateSnapshot {
 function inferSlotId(record: UserTrackRecord): 'local' | 'cloud' | 'online' | 'playlist' {
   if (record.slotId === 'local' || record.slotId === 'cloud'
     || record.slotId === 'online' || record.slotId === 'playlist') return record.slotId;
-  if (record.source === 'webdav') return 'cloud';
+  // Drive shares the cloud slot with WebDAV; both are remote libraries.
+  if (record.source === 'webdav' || record.source === 'gdrive') return 'cloud';
   if (isOnlineTrackSource(record.source)) return 'online';
   return 'local';
 }

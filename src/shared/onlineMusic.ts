@@ -44,9 +44,14 @@ export type OnlineSource = string;
 /** Music-source ids share the plugin id format. */
 export const MUSIC_SOURCE_ID = /^[a-z][a-z0-9-]{0,63}$/;
 
-/** True for tracks streamed from a music-source plugin (not local files or WebDAV). */
+/** True for tracks streamed from a music-source plugin (not local files, WebDAV or Google Drive). */
 export function isOnlineTrackSource(source: string | undefined | null): source is OnlineSource {
-  return typeof source === 'string' && source !== 'local' && source !== 'webdav' && MUSIC_SOURCE_ID.test(source);
+  return typeof source === 'string'
+    && source !== 'local'
+    && source !== 'webdav'
+    // Drive ids also match MUSIC_SOURCE_ID; they are a cloud storage source, not a plugin.
+    && source !== 'gdrive'
+    && MUSIC_SOURCE_ID.test(source);
 }
 
 export interface PlaylistInfo {

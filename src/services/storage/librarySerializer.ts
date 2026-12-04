@@ -30,6 +30,8 @@ function serializeTrack(track: Track): any {
     available: track.available ?? true,
     source: track.source,
     webdavPath: track.webdavPath || '',
+    gdriveFileId: track.gdriveFileId || '',
+    gdriveLrcFileId: track.gdriveLrcFileId || '',
     songmid: track.songmid || '',
   };
 }
@@ -70,6 +72,8 @@ function buildMinimalTrack(track: Track, slotId?: SlotId): UserTrackRecord {
     ...(slotId ? { slotId } : undefined),
     ...(track.filePath ? { filePath: track.filePath } : undefined),
     ...(track.webdavPath ? { webdavPath: track.webdavPath } : undefined),
+    ...(track.gdriveFileId ? { gdriveFileId: track.gdriveFileId } : undefined),
+    ...(track.gdriveLrcFileId ? { gdriveLrcFileId: track.gdriveLrcFileId } : undefined),
     ...(track.fileName ? { fileName: track.fileName } : undefined),
     ...(track.fileSize ? { fileSize: track.fileSize } : undefined),
     ...(track.lastModified ? { lastModified: track.lastModified } : undefined),

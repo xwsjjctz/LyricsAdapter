@@ -30,6 +30,47 @@ export function isValidGDriveFileId(fileId: string): boolean {
   return GDRIVE_FILE_ID_PATTERN.test(fileId);
 }
 
+/** Track-id prefix that keeps Drive rows distinct from WebDAV (`webdav-`) and local ids. */
+export const GDRIVE_TRACK_ID_PREFIX = 'gdrive-';
+
+/** The persisted library identity of a Drive audio file: `gdrive-<fileId>`. */
+export function gdriveTrackId(fileId: string): string {
+  return `${GDRIVE_TRACK_ID_PREFIX}${fileId}`;
+}
+
+/** True for the id of a Drive-backed track. */
+export function isGDriveTrackId(trackId: string | undefined | null): boolean {
+  return typeof trackId === 'string' && trackId.startsWith(GDRIVE_TRACK_ID_PREFIX);
+}
+
+/** The Drive file id carried by a `gdrive-<fileId>` track id, or null. */
+export function gdriveFileIdFromTrackId(trackId: string | undefined | null): string | null {
+  if (!isGDriveTrackId(trackId)) return null;
+  const fileId = trackId!.slice(GDRIVE_TRACK_ID_PREFIX.length);
+  return isValidGDriveFileId(fileId) ? fileId : null;
+}
+
+/**
+ * Stable cover-file id for a Drive audio file.
+ *
+ * Must stay in step with `computeGDriveCoverId` in
+ * electron/utils/webdavCoverId.ts: the startup cover cleanup only keeps files
+ * whose id it can recompute from the live track ids.
+ */
+export function gdriveCoverId(fileId: string): string {
+  return `${GDRIVE_TRACK_ID_PREFIX}${stableCoverHash(fileId)}-${fileId}`;
+}
+
+/** Same base36 string hash the WebDAV cover ids use, so both processes agree. */
+function stableCoverHash(value: string): string {
+  return Math.abs([...value].reduce((h, c) => ((h << 5) - h) + c.charCodeAt(0), 0)).toString(36);
+}
+
+/** Audio-stream URL forwarded by the main-process `gdrive://` protocol. */
+export function gdriveStreamUrl(fileId: string): string {
+  return `gdrive://file/${encodeURIComponent(fileId)}`;
+}
+
 export function isGDriveAudioFileName(name: string): boolean {
   const lower = name.toLowerCase();
   return GDRIVE_AUDIO_EXTENSIONS.some(ext => lower.endsWith(ext));

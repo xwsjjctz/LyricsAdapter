@@ -30,11 +30,16 @@ export interface Track {
   playCount?: number | undefined;
   lastPlayed?: string | undefined;
 
-  // Source: local file, WebDAV, or a third-party online stream.
-  // Online tracks carry `songmid` so their `stream://` audioUrl can be rebuilt.
-  /** 'local', 'webdav', or the id of the music-source plugin that streams it. */
-  source?: 'local' | 'webdav' | OnlineSource | undefined;
+  // Source: local file, WebDAV, Google Drive, or a third-party online stream.
+  // Online tracks carry `songmid` so their `stream://` audioUrl can be rebuilt,
+  // Drive tracks carry `gdriveFileId` so their `gdrive://` audioUrl can be.
+  /** 'local', 'webdav', 'gdrive', or the id of the music-source plugin that streams it. */
+  source?: 'local' | 'webdav' | 'gdrive' | OnlineSource | undefined;
   webdavPath?: string | undefined;
+  /** Google Drive audio file id; the track id is `gdrive-<gdriveFileId>`. */
+  gdriveFileId?: string | undefined;
+  /** Google Drive sidecar `.lrc` file id, when the folder has one beside the audio. */
+  gdriveLrcFileId?: string | undefined;
   /** Third-party song id — used by `stream://`. */
   songmid?: string | undefined;
   cdnUrl?: string | undefined;

@@ -1,4 +1,5 @@
 import { isOnlineTrackSource } from '../shared/onlineMusic';
+import { gdriveFileIdFromTrackId, isGDriveTrackId } from '../shared/gdrive';
 import { useEffect, useRef, useState } from 'react';
 import { Track, LibrarySlot, SlotId } from '../types';
 import { getDesktopAPIAsync } from '../services/desktopAdapter';
@@ -154,6 +155,12 @@ export function useLibraryLoad({
         const fileName = song.fileName || '';
         const fallbackTitle = song.title || fileName.replace(/\.[^/.]+$/, '');
         const coverUrl = sanitizePersistedCoverUrl(song.coverUrl);
+        // The cloud slot holds WebDAV and Google Drive rows side by side; a Drive
+        // row keeps its file ids instead of the WebDAV path.
+        const isGDrive = song.source === 'gdrive' || isGDriveTrackId(song.id);
+        const gdriveFileId = isGDrive
+          ? (song.gdriveFileId || gdriveFileIdFromTrackId(song.id) || '')
+          : '';
         return {
           id: song.id,
           title: fallbackTitle,
@@ -166,8 +173,13 @@ export function useLibraryLoad({
           ...(song.wordLyricsFormat != null ? { wordLyricsFormat: song.wordLyricsFormat } : {}),
           coverUrl,
           audioUrl: '',
-          source: 'webdav' as const,
-          webdavPath: song.webdavPath,
+          source: (isGDrive ? 'gdrive' : 'webdav') as const,
+          ...(isGDrive
+            ? {
+                gdriveFileId,
+                ...(song.gdriveLrcFileId ? { gdriveLrcFileId: song.gdriveLrcFileId } : {}),
+              }
+            : { webdavPath: song.webdavPath }),
           fileName: song.fileName,
           fileSize: song.fileSize,
           lastModified: song.lastModified,
