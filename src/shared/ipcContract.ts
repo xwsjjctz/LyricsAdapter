@@ -47,6 +47,7 @@ import type { OnlineLyricsResult } from './onlineMusic';
 import type { QQCredential } from './qqCredential';
 import type { UpdaterState } from './updater';
 import type { WindowChromeAppearance } from './windowsChrome';
+import type { CloudSourceFilterValue, CloudSourceMenuRequest } from './cloudSources';
 import type {
   GDriveDisconnectOptions,
   GDriveFolderItem,
@@ -133,6 +134,11 @@ export interface IpcInvokeContract {
   'ipc:nativeSettings:update': [[state: NativeSettingsState], IpcResult<void>];
   'ipc:nativeSettings:stop': [[], IpcResult<void>];
   'ipc:contextMenu:popup': [[request: NativeContextMenuRequest], IpcResult<string | null>];
+  /** Native cloud-source radio menu (macOS); null when dismissed. */
+  'ipc:ui:showCloudSourceMenu': [
+    [request: CloudSourceMenuRequest],
+    IpcResult<{ selected: CloudSourceFilterValue | null }>,
+  ];
   'ipc:playerControlbar:start': [[], IpcResult<boolean>];
   'ipc:playerControlbar:update': [[state: PlayerControlbarState], IpcResult<void>];
   'ipc:playerControlbar:artwork': [[url: string | null], IpcResult<void>];

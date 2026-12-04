@@ -38,6 +38,7 @@ import type {
   GDriveScanResult,
   GDriveStatus,
 } from '../shared/gdrive';
+import type { CloudSourceFilterValue, CloudSourceMenuRequest } from '../shared/cloudSources';
 
 declare global {
   interface Window {
@@ -135,6 +136,8 @@ export interface DesktopAPI {
   gdriveCancelScan: () => Promise<boolean>;
   gdriveGetRange: (fileId: string, start: number, end: number) => Promise<{ success: boolean; data?: ArrayBuffer; error?: string }>;
   gdriveGetText: (fileId: string) => Promise<{ success: boolean; text?: string; error?: string }>;
+  /** macOS: native radio menu for the cloud source filter; null when dismissed. */
+  showCloudSourceMenu: (request: CloudSourceMenuRequest) => Promise<CloudSourceFilterValue | null>;
   runStartupCleanup?: Bridge['runStartupCleanup'];
   // Auto-updater APIs
   checkForUpdates?: Bridge['checkForUpdates'];
@@ -485,6 +488,15 @@ class ElectronAdapter implements FullDesktopAPI {
   async gdriveGetText(fileId: string): Promise<{ success: boolean; text?: string; error?: string }> {
     const result = await this.typed('gdrive', 'getText').getText({ fileId });
     return result.ok ? { success: true, text: result.data.text } : { success: false, error: result.error };
+  }
+
+  /** macOS: real radio menu under the collection title. Null when dismissed. */
+  async showCloudSourceMenu(request: CloudSourceMenuRequest): Promise<CloudSourceFilterValue | null> {
+    const data = unwrapIpcResult(
+      await this.typed('ui', 'showCloudSourceMenu').showCloudSourceMenu(request),
+      'ui.showCloudSourceMenu failed',
+    );
+    return data.selected;
   }
 
   async runStartupCleanup(activeTrackIds: string[]): Promise<{ success: boolean; message?: string; error?: string }> {

@@ -9,6 +9,7 @@ import { ThemeConfig } from '../../types/theme';
 import { resolveThemeAppearance } from '../../services/themes/themeAppearance';
 import LibraryTrackRow from './LibraryTrackRow';
 import LibraryCollectionHeader, { type LibraryCollection } from './LibraryCollectionHeader';
+import type { CloudSourceMenuModel } from './CloudSourceTitleMenu';
 import TrackMenu from '../TrackMenu';
 import type { TrackDownloadQuality } from '../../domain/trackMenuItems';
 import LibrarySelectionBar from './LibrarySelectionBar';
@@ -62,6 +63,8 @@ interface LibraryViewProps {
   onConfigureDrive?: (() => void) | undefined;
   /** Opens the settings sheet on the WebDAV card. */
   onConfigureWebdav?: (() => void) | undefined;
+  /** Cloud source switcher shown on the collection title (cloud view, 2+ sources). */
+  cloudSourceMenu?: CloudSourceMenuModel | undefined;
   onLoadMorePlaylist?: () => void | Promise<void>;
   playlistLoading?: boolean;
   playlistHasMore?: boolean;
@@ -117,6 +120,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
   cloudConfigured = true,
   onConfigureDrive,
   onConfigureWebdav,
+  cloudSourceMenu,
   onLoadMorePlaylist,
   playlistLoading = false,
   playlistHasMore = false,
@@ -685,7 +689,14 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
         // The collection and the column labels stay put; only the songs scroll.
         // Wide lists put the collection in a column beside the songs.
         <div className="library-body">
-        {collection && tracks.length > 0 && <LibraryCollectionHeader collection={collection} tracks={tracks} onDoubleClick={handleScrollToTop} />}
+        {collection && (tracks.length > 0 || (cloudSourceMenu?.availableSources.length ?? 0) >= 2) && (
+          <LibraryCollectionHeader
+            collection={collection}
+            tracks={tracks}
+            onDoubleClick={handleScrollToTop}
+            {...(cloudSourceMenu ? { sourceMenu: cloudSourceMenu } : {})}
+          />
+        )}
         <div className="library-body__songs">
         <div className="library-track-header library-track-grid grid gap-4 px-4 py-2 mb-1 text-xs border-b select-none flex-shrink-0"
           onDoubleClick={handleScrollToTop}>

@@ -73,6 +73,9 @@ const typedIpc = {
   contextMenu: {
     popup: invoker('ipc:contextMenu:popup'),
   },
+  ui: {
+    showCloudSourceMenu: invoker('ipc:ui:showCloudSourceMenu'),
+  },
   playerControlbar: {
     start: invoker('ipc:playerControlbar:start'),
     update: invoker('ipc:playerControlbar:update'),

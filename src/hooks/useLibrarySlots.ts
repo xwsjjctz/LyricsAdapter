@@ -287,6 +287,25 @@ export function useLibrarySlots(store: LibraryStateStore) {
     });
   }, [setSlots]);
 
+  /**
+   * Drops every cached row of one cloud provider from the cloud slot.
+   *
+   * Used by the 3-day offline cache cleanup after that provider's local caches
+   * were dropped; the other provider's rows are untouched. Remote files and the
+   * saved configuration are never affected.
+   */
+  const removeCloudSourceTracks = useCallback((source: 'webdav' | 'gdrive') => {
+    setSlots(prev => {
+      const cloud = prev.cloud;
+      const remaining = cloud.tracks.filter(track => track.source !== source);
+      if (remaining.length === cloud.tracks.length) return prev;
+      return {
+        ...prev,
+        cloud: { ...cloud, tracks: remaining, currentTrackIndex: reindexCurrent(cloud, remaining) },
+      };
+    });
+  }, [setSlots]);
+
   const updateLocalTracks = useCallback((updater: Track[] | ((prev: Track[]) => Track[])) => {
     setSlots(prev => {
       const newTracks = typeof updater === 'function' ? updater(prev.local.tracks) : updater;
@@ -445,6 +464,7 @@ export function useLibrarySlots(store: LibraryStateStore) {
     loadCloudTracks,
     mergeCloudTracks,
     replaceGDriveCloudTracks,
+    removeCloudSourceTracks,
     updateCloudTracks,
     updateLocalTracks,
     addOnlineTrack,

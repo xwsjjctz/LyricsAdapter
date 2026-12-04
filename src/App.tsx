@@ -31,6 +31,7 @@ import { usePlaylistViewModel } from './viewmodels/usePlaylistViewModel';
 import { useLibraryCloudSync } from './hooks/useLibraryCloudSync';
 import { useGoogleDriveSync } from './hooks/useGoogleDriveSync';
 import { useCloudSources } from './hooks/useCloudSources';
+import { useCloudSourceHealthMonitor } from './hooks/useCloudSourceHealth';
 import { gdriveSyncService } from './services/gdrive/gdriveSyncService';
 import { useMediaSession } from './hooks/useMediaSession';
 import { useSystemLyrics } from './hooks/useSystemLyrics';
@@ -72,6 +73,7 @@ const AppContent: React.FC = () => {
     loadCloudTracks,
     mergeCloudTracks,
     replaceGDriveCloudTracks,
+    removeCloudSourceTracks,
     updateLocalTracks,
     addOnlineTrack,
     updateOnlineTracks,
@@ -404,6 +406,13 @@ const AppContent: React.FC = () => {
   });
   // Which built-in cloud providers are ready (WebDAV account and/or Drive folder).
   const cloudSources = useCloudSources();
+  // Connectivity health + the 3-day offline cache rule; removal goes through the
+  // cloud slot's writer, so no component writes slot state directly.
+  useCloudSourceHealthMonitor({
+    ready: libraryReady,
+    dataSource: viewSlot,
+    removeSourceTracks: removeCloudSourceTracks,
+  });
   const refreshCloudTracks = cloudSync.refreshCloudTracks;
   // The cloud view's refresh button refreshes both providers of that slot; each
   // one only rewrites its own rows.
@@ -423,6 +432,11 @@ const AppContent: React.FC = () => {
     refresh: refreshCloud,
     hasConfiguredSource: cloudSources.hasConfiguredSource,
     cloudTrackCount: slots.cloud.tracks.length,
+    sources: {
+      webdavConfigured: cloudSources.webdavConfigured,
+      driveReady: cloudSources.driveReady,
+      initialized: cloudSources.initialized,
+    },
   });
 
   // The playlist lyrics sliding-window effect (current ± 1 prefetch + eviction)

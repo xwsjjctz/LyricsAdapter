@@ -57,6 +57,7 @@
   "cloud.configureDrive": "配置 Google Drive",
   "cloud.configureWebdav": "配置 WebDAV",
   "cloud.filterLabel": "按云端来源筛选",
+  "cloud.sourceMenu": "选择云端来源",
   "cloud.filterAll": "全部",
   "cloud.filterDrive": "Google Drive",
   "cloud.filterWebdav": "WebDAV",

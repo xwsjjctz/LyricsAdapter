@@ -971,6 +971,86 @@ textarea:focus-visible {
   font-size: 13px;
 }
 
+/* Cloud source switcher: a chevron beside the collection title opens a small
+   radio menu (macOS uses the native NSMenu instead of this in-app dropdown). */
+.library-collection-header__title-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+}
+.library-collection-header__source-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-left: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--library-text-secondary);
+  vertical-align: middle;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.library-collection-header__source-toggle:hover,
+.library-collection-header__source-toggle:focus-visible {
+  background: var(--library-hover);
+  color: var(--library-text);
+}
+.library-collection-header__source-toggle .material-symbols-rounded {
+  font-size: 20px;
+}
+.cloud-source-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 180px;
+  padding: 6px;
+  border: 1px solid var(--theme-border-light);
+  border-radius: var(--theme-card-radius);
+  background: var(--theme-background-sidebar, var(--theme-background-card));
+  box-shadow: var(--theme-elevated-shadow);
+  backdrop-filter: blur(18px);
+}
+.cloud-source-menu:focus {
+  outline: none;
+}
+.cloud-source-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--theme-small-radius);
+  background: transparent;
+  color: var(--library-text-secondary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.cloud-source-menu__item[data-active='true'],
+.cloud-source-menu__item:hover {
+  background: var(--library-hover);
+  color: var(--library-text);
+}
+.cloud-source-menu__item:focus-visible {
+  outline: 2px solid var(--theme-primary);
+  outline-offset: -2px;
+}
+.cloud-source-menu__item[aria-checked='true'] {
+  color: var(--library-text);
+  font-weight: 600;
+}
+.cloud-source-menu__check {
+  width: 18px;
+  font-size: 16px;
+}
+
+
 /* The current song's cover carries bars, moving while it plays. */
 .library-track-row__art {
   position: relative;

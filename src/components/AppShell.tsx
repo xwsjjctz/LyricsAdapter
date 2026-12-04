@@ -14,7 +14,12 @@ import WelcomePreview from './wall/WelcomePreview';
 import SettingsSurface, { NativeSettingsPrewarm } from './settings/SettingsSurface';
 import CommandPalette from './palette/CommandPalette';
 import PlaylistSwitcher from './playlist-switcher/PlaylistSwitcher';
-import CloudSourceFilter, { type CloudSourceFilterValue } from './library/CloudSourceFilter';
+import type { CloudSourceFilterValue, CloudSourceId } from '../shared/cloudSources';
+import { CLOUD_SOURCE_IDS, isCloudSourceId } from '../shared/cloudSources';
+import { getHiddenCloudSources } from '../services/cloud/cloudSourceHealth';
+import { useCloudSourceHealthState } from '../hooks/useCloudSourceHealth';
+import { getDesktopAPI } from '../services/desktopAdapter';
+import { logger } from '../services/logger';
 import type { PlaylistSwitchItem } from './playlist-switcher/types';
 import type { PaletteLibrarySources } from './palette/usePaletteItems';
 import { useAppCommands, type AppCommandHandlers } from '../commands/useAppCommands';
@@ -117,31 +122,40 @@ const AppShell: React.FC<AppShellProps> = ({
     : viewSlot;
 
   // ---- Cloud sources ------------------------------------------------------
-  // The cloud slot mixes WebDAV and Google Drive rows. A source filter is only
-  // offered once both kinds are actually present, and it filters the rendered
-  // rows while every selection still resolves to the slot's real index.
-  const cloudTracks = slots.cloud.tracks;
-  const hasWebdavCloudTracks = useMemo(
-    () => cloudTracks.some(track => track.source === 'webdav'),
-    [cloudTracks],
+  // The cloud slot mixes WebDAV and Google Drive rows. Providers that are
+  // unreachable (or no longer configured) keep their cached rows hidden, and a
+  // source menu on the collection title switches between what is available.
+  // Every selection still resolves to the slot's real index.
+  const cloudHealth = useCloudSourceHealthState();
+  const hiddenCloudSources = useMemo<ReadonlySet<CloudSourceId>>(
+    () => getHiddenCloudSources(cloudHealth, cloud.sources),
+    [cloud.sources, cloudHealth],
   );
-  const hasDriveCloudTracks = useMemo(
-    () => cloudTracks.some(track => track.source === 'gdrive'),
-    [cloudTracks],
-  );
-  const showCloudSourceFilter = viewSlot === 'cloud' && hasWebdavCloudTracks && hasDriveCloudTracks;
+  const availableCloudSources = useMemo<CloudSourceId[]>(() => (
+    CLOUD_SOURCE_IDS.filter(source => (
+      !hiddenCloudSources.has(source)
+      && (source === 'webdav' ? cloud.sources.webdavConfigured : cloud.sources.driveReady)
+    ))
+  ), [cloud.sources.driveReady, cloud.sources.webdavConfigured, hiddenCloudSources]);
   const [cloudSourceFilter, setCloudSourceFilter] = useState<CloudSourceFilterValue>('all');
+
+  // A filter on a provider that just went offline falls back to every source.
   useEffect(() => {
-    if (!showCloudSourceFilter && cloudSourceFilter !== 'all') setCloudSourceFilter('all');
-  }, [cloudSourceFilter, showCloudSourceFilter]);
+    if (cloudSourceFilter !== 'all' && !availableCloudSources.includes(cloudSourceFilter)) {
+      setCloudSourceFilter('all');
+    }
+  }, [availableCloudSources, cloudSourceFilter]);
 
   const viewTracks = useMemo(() => {
-    if (viewSlot !== 'cloud' || cloudSourceFilter === 'all') return shownTracks;
-    const wanted = cloudSourceFilter === 'gdrive' ? 'gdrive' : 'webdav';
-    return shownTracks.filter(track => track.source === wanted);
-  }, [cloudSourceFilter, shownTracks, viewSlot]);
-  // When the rendered rows are filtered, map a rendered index back to the slot
-  // index so playback and selection still target the right track.
+    if (viewSlot !== 'cloud') return shownTracks;
+    const visible = shownTracks.filter(track => (
+      !(isCloudSourceId(track.source) && hiddenCloudSources.has(track.source))
+    ));
+    if (cloudSourceFilter === 'all') return visible;
+    return visible.filter(track => track.source === cloudSourceFilter);
+  }, [cloudSourceFilter, hiddenCloudSources, shownTracks, viewSlot]);
+  // When the rendered rows differ from the slot, map a rendered index back to
+  // the slot index so playback and selection still target the right track.
   const viewIndexById = useMemo(() => {
     if (viewTracks === shownTracks) return null;
     const map = new Map<string, number>();
@@ -162,6 +176,34 @@ const AppShell: React.FC<AppShellProps> = ({
   }, [playShownTrack, viewIndexById, viewTracks]);
   const openDriveSettings = useCallback(() => openSettings('cloud', 'gdrive'), [openSettings]);
   const openWebdavSettings = useCallback(() => openSettings('cloud', 'webdav'), [openSettings]);
+
+  // macOS opens the real NSMenu; elsewhere the title renders an in-app dropdown.
+  const openNativeCloudSourceMenu = useCallback((position: { x: number; y: number }) => {
+    const api = getDesktopAPI();
+    if (!api?.showCloudSourceMenu) return;
+    void api.showCloudSourceMenu({
+      x: position.x,
+      y: position.y,
+      current: cloudSourceFilter,
+      labels: {
+        all: t('cloud.filterAll'),
+        gdrive: t('cloud.filterDrive'),
+        webdav: t('cloud.filterWebdav'),
+      },
+    }).then(selected => {
+      if (selected) setCloudSourceFilter(selected);
+    }).catch(error => {
+      logger.warn('[Cloud] Native cloud source menu failed:', error);
+    });
+  }, [cloudSourceFilter, t]);
+  const cloudSourceMenu = useMemo(() => ({
+    value: cloudSourceFilter,
+    availableSources: availableCloudSources,
+    onSelect: setCloudSourceFilter,
+    ...(getDesktopAPI()?.platform === 'darwin'
+      ? { onOpenNativeMenu: openNativeCloudSourceMenu }
+      : {}),
+  }), [availableCloudSources, cloudSourceFilter, openNativeCloudSourceMenu]);
 
   const refreshCloudTracks = cloud.refresh;
   const refreshCloud = useCallback(() => {
@@ -309,9 +351,6 @@ const AppShell: React.FC<AppShellProps> = ({
             className="hidden"
             onChange={importVm.onFileInputChange}
           />
-          {showCloudSourceFilter && (
-            <CloudSourceFilter value={cloudSourceFilter} onChange={setCloudSourceFilter} />
-          )}
           <div ref={pageContentRef} className="flex-1 overflow-hidden">
             <div ref={libraryContentRef} className="h-full">
               {libraryLayout === 'list' ? (
@@ -349,6 +388,7 @@ const AppShell: React.FC<AppShellProps> = ({
                     cloudConfigured={cloud.hasConfiguredSource}
                     onConfigureDrive={openDriveSettings}
                     onConfigureWebdav={openWebdavSettings}
+                    {...(viewSlot === 'cloud' ? { cloudSourceMenu } : {})}
                     {...(viewSlot === 'playlist' ? { onLoadMorePlaylist: playlist.loadMore } : {})}
                     playlistLoading={viewSlot === 'playlist' && playlistState.isLoading}
                     playlistHasMore={viewSlot === 'playlist' && playlistState.hasMore}

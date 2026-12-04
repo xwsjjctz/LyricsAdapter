@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { Track } from '../../types';
 import TrackCover from '../TrackCover';
+import CloudSourceTitleMenu, { type CloudSourceMenuModel } from './CloudSourceTitleMenu';
 
 /** What the list shows: a source (local, cloud, history) or an online playlist. */
 export interface LibraryCollection {
@@ -17,6 +18,8 @@ interface LibraryCollectionHeaderProps {
   collection: LibraryCollection;
   tracks: readonly Track[];
   onDoubleClick?: () => void;
+  /** Cloud source switcher, present only when the cloud view mixes providers. */
+  sourceMenu?: CloudSourceMenuModel | undefined;
 }
 
 const MOSAIC_SIZE = 4;
@@ -33,14 +36,18 @@ function totalDuration(tracks: readonly Track[], t: TFunction): string {
  * Apple Music's playlist header above the song list: the artwork (or a mosaic
  * of the first covers), the name and a short count. It scrolls with the list.
  */
-const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHeaderProps>(({ collection, tracks, onDoubleClick }, ref) => {
+const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHeaderProps>(({ collection, tracks, onDoubleClick, sourceMenu }, ref) => {
   const { t } = useTranslation();
   const mosaic = !collection.coverUrl && tracks.length >= MOSAIC_SIZE ? tracks.slice(0, MOSAIC_SIZE) : null;
   const first = tracks[0];
   const complete = tracks.length >= collection.trackCount;
+  const activeSourceLabel = sourceMenu && sourceMenu.value !== 'all'
+    ? (sourceMenu.value === 'gdrive' ? t('cloud.filterDrive') : t('cloud.filterWebdav'))
+    : null;
   const details = [
     t('library.playlistSongCount', { count: collection.trackCount }),
     ...(complete && tracks.length > 0 ? [totalDuration(tracks, t)] : []),
+    ...(activeSourceLabel ? [activeSourceLabel] : []),
   ].join(' · ');
   return (
     <div ref={ref} className="library-collection-header" onDoubleClick={onDoubleClick}>
@@ -58,7 +65,9 @@ const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHead
         ) : null}
       </div>
       <div className="library-collection-header__text">
-        <h2 className="library-collection-header__title">{collection.title}</h2>
+        {sourceMenu
+          ? <CloudSourceTitleMenu title={collection.title} menu={sourceMenu} />
+          : <h2 className="library-collection-header__title">{collection.title}</h2>}
         <p className="library-collection-header__details">{details}</p>
       </div>
     </div>

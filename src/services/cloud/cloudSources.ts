@@ -17,11 +17,14 @@ export interface CloudSourceState {
   webdavConfigured: boolean;
   /** Google Drive is signed in and a music folder is selected. */
   driveReady: boolean;
+  /** At least one authoritative readiness read finished (avoids first-frame hiding). */
+  initialized: boolean;
 }
 
 const INITIAL_STATE: CloudSourceState = {
   webdavConfigured: false,
   driveReady: false,
+  initialized: false,
 };
 
 type CloudSourceListener = (state: CloudSourceState) => void;
@@ -45,7 +48,8 @@ class CloudSourcesService {
   private publish(patch: Partial<CloudSourceState>): void {
     const next = { ...this.state, ...patch };
     if (next.webdavConfigured === this.state.webdavConfigured
-      && next.driveReady === this.state.driveReady) return;
+      && next.driveReady === this.state.driveReady
+      && next.initialized === this.state.initialized) return;
     this.state = next;
     for (const listener of this.listeners) listener(this.state);
   }
@@ -57,7 +61,7 @@ class CloudSourcesService {
 
   /** Publishes Drive readiness from a status the caller already fetched. */
   publishDriveStatus(status: GDriveStatus | null): void {
-    this.publish({ driveReady: Boolean(status?.authorized && status.folderId) });
+    this.publish({ driveReady: Boolean(status?.authorized && status.folderId), initialized: true });
   }
 
   /** Asks the main process for the current Drive status (single flight). */
@@ -88,6 +92,7 @@ class CloudSourcesService {
   async refreshAll(): Promise<void> {
     this.refreshWebdav();
     await this.refreshDrive();
+    this.publish({ initialized: true });
   }
 }
 

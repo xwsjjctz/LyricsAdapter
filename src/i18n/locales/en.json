@@ -57,6 +57,7 @@
   "cloud.configureDrive": "Set up Google Drive",
   "cloud.configureWebdav": "Set up WebDAV",
   "cloud.filterLabel": "Filter by cloud source",
+  "cloud.sourceMenu": "Choose cloud source",
   "cloud.filterAll": "All",
   "cloud.filterDrive": "Google Drive",
   "cloud.filterWebdav": "WebDAV",
