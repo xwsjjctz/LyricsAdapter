@@ -12,7 +12,7 @@ import WebdavSection from './sections/WebdavSection';
 import WelcomePreviewSetting from './sections/WelcomePreviewSetting';
 import { useCurrentTheme, useSettingsTheme } from './shared';
 
-import type { SettingsSectionId } from '../../types/settingsPanel';
+import type { SettingsFocusBlock, SettingsSectionId } from '../../types/settingsPanel';
 export type { SettingsSectionId } from '../../types/settingsPanel';
 
 /** `navKey` labels the short link in the bar; `titleKey` heads the section in the list. */
@@ -28,6 +28,8 @@ const SECTION_IDS = SETTINGS_SECTIONS.map(entry => entry.id);
 
 interface SettingsViewProps {
   initialSection?: SettingsSectionId | undefined;
+  /** Cloud card to reveal when the sheet opens (Google Drive or WebDAV). */
+  initialBlock?: SettingsFocusBlock | null;
   onClose: () => void;
   usePaletteMaterial?: boolean;
   /** Shows the first-launch welcome page; absent where there is no player to show it in. */
@@ -39,7 +41,7 @@ interface SettingsViewProps {
  * list of fixed height, with a bar that jumps to a section and follows the one being read.
  * Esc, the close button or a click outside returns to the wall.
  */
-export default function SettingsView({ initialSection = 'general', onClose, usePaletteMaterial = false, onPreviewWelcome }: SettingsViewProps) {
+export default function SettingsView({ initialSection = 'general', initialBlock = null, onClose, usePaletteMaterial = false, onPreviewWelcome }: SettingsViewProps) {
   const { t } = useTranslation();
   const themeUtils = useSettingsTheme(useCurrentTheme());
   const webdav = useWebdavSettings();
@@ -53,6 +55,16 @@ export default function SettingsView({ initialSection = 'general', onClose, useP
 
   useEffect(() => { sheetRef.current?.focus(); }, []);
 
+  // The cloud connect guide asks for the Drive or WebDAV card specifically;
+  // scroll it into view once the sheet has laid out.
+  useEffect(() => {
+    if (!initialBlock) return;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(`settings-block-${initialBlock}`)?.scrollIntoView({ block: 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialBlock]);
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     event.preventDefault();
@@ -65,21 +77,25 @@ export default function SettingsView({ initialSection = 'general', onClose, useP
     plugins: <MusicPluginManager theme={themeUtils} />,
     cloud: (
       <div className="space-y-4">
-        <WebdavSection
-          theme={themeUtils}
-          serverUrl={webdav.serverUrl}
-          username={webdav.username}
-          password={webdav.password}
-          message={webdav.message}
-          isTesting={webdav.isTesting}
-          isSaving={webdav.isSaving}
-          isDirty={webdav.isDirty}
-          setServerUrl={webdav.setServerUrl}
-          setUsername={webdav.setUsername}
-          setPassword={webdav.setPassword}
-          onSave={webdav.handleSave}
-        />
-        <GDriveSection theme={themeUtils} gdrive={gdrive} />
+        <div id="settings-block-webdav">
+          <WebdavSection
+            theme={themeUtils}
+            serverUrl={webdav.serverUrl}
+            username={webdav.username}
+            password={webdav.password}
+            message={webdav.message}
+            isTesting={webdav.isTesting}
+            isSaving={webdav.isSaving}
+            isDirty={webdav.isDirty}
+            setServerUrl={webdav.setServerUrl}
+            setUsername={webdav.setUsername}
+            setPassword={webdav.setPassword}
+            onSave={webdav.handleSave}
+          />
+        </div>
+        <div id="settings-block-gdrive">
+          <GDriveSection theme={themeUtils} gdrive={gdrive} />
+        </div>
       </div>
     ),
     focus: (

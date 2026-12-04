@@ -30,6 +30,7 @@ import { useCloudViewModel } from './viewmodels/useCloudViewModel';
 import { usePlaylistViewModel } from './viewmodels/usePlaylistViewModel';
 import { useLibraryCloudSync } from './hooks/useLibraryCloudSync';
 import { useGoogleDriveSync } from './hooks/useGoogleDriveSync';
+import { useCloudSources } from './hooks/useCloudSources';
 import { gdriveSyncService } from './services/gdrive/gdriveSyncService';
 import { useMediaSession } from './hooks/useMediaSession';
 import { useSystemLyrics } from './hooks/useSystemLyrics';
@@ -401,6 +402,8 @@ const AppContent: React.FC = () => {
     dataSource: viewSlot,
     onReplaceGDriveTracks: replaceGDriveCloudTracks,
   });
+  // Which built-in cloud providers are ready (WebDAV account and/or Drive folder).
+  const cloudSources = useCloudSources();
   const refreshCloudTracks = cloudSync.refreshCloudTracks;
   // The cloud view's refresh button refreshes both providers of that slot; each
   // one only rewrites its own rows.
@@ -418,6 +421,8 @@ const AppContent: React.FC = () => {
   const cloud = useCloudViewModel({
     loadProgress: cloudLoadProgress,
     refresh: refreshCloud,
+    hasConfiguredSource: cloudSources.hasConfiguredSource,
+    cloudTrackCount: slots.cloud.tracks.length,
   });
 
   // The playlist lyrics sliding-window effect (current ± 1 prefetch + eviction)

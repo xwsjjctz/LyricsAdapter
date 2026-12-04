@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { webdavClient } from '@/services/webdav/webdavClient';
+import { cloudSources } from '@/services/cloud/cloudSources';
 import { useTranslation } from 'react-i18next';
 import { logger } from '@/services/logger';
 import { useSettingsMessage, type SettingsMessageState } from './useSettingsMessage';
@@ -66,6 +67,8 @@ export function useWebdavSettings(): UseWebdavSettingsResult {
       setIsTesting(false);
       setIsSaving(true);
       await webdavClient.saveConfig(config);
+      // Tell the shell a cloud provider is ready (cloud view gating + connect guide).
+      cloudSources.refreshWebdav();
       setSaved(config);
       showMessage(t('settingsDialog.webdavConnectedSaved'), 'success');
     } catch (err) {

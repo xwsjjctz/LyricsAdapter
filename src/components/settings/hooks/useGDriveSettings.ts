@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { getDesktopAPI } from '@/services/desktopAdapter';
 import { logger } from '@/services/logger';
 import { gdriveSyncService, type GDriveSyncState } from '@/services/gdrive/gdriveSyncService';
+import { cloudSources } from '@/services/cloud/cloudSources';
 import type { GDriveFolderItem, GDriveStatus } from '@/shared/gdrive';
 import { useSettingsMessage, type SettingsMessageState } from './useSettingsMessage';
 
@@ -99,6 +100,8 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
       ? [ROOT_CRUMB, { id: next.folderId, name: next.folderName ?? next.folderId }]
       : [ROOT_CRUMB]);
     setFolderError(null);
+    // Keep the shell's cloud-source readiness in step (view gating + connect guide).
+    cloudSources.publishDriveStatus(next);
   }, []);
 
   /**

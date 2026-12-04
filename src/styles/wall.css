@@ -723,3 +723,47 @@ html[data-window-effect='mica'] .app-library-background {
     animation: none;
   }
 }
+
+/* ---- Multi-source cloud library ------------------------------------------ */
+
+/* Source chips above the cloud view; shown only when WebDAV and Drive mix. */
+.cloud-source-filter {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 16px 6px;
+}
+
+.cloud-source-filter__pill {
+  padding: 4px 12px;
+  border: 1px solid color-mix(in srgb, var(--theme-text-primary) 14%, transparent);
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--theme-background-card, transparent) 70%, transparent);
+  color: var(--theme-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.cloud-source-filter__pill:hover {
+  color: var(--theme-text-primary);
+}
+
+.cloud-source-filter__pill[data-active='true'] {
+  border-color: var(--theme-primary, #2b8cee);
+  color: var(--theme-primary, #2b8cee);
+  background: color-mix(in srgb, var(--theme-primary, #2b8cee) 12%, transparent);
+}
+
+.cloud-source-filter__pill:focus-visible {
+  outline: 2px solid var(--theme-primary, #2b8cee);
+  outline-offset: 2px;
+}
+
+/* The cloud connect guide reuses the welcome layout with two source buttons. */
+.wall-cloud-guide .wall-welcome__actions {
+  margin-top: 4px;
+}

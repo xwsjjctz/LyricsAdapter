@@ -12,6 +12,7 @@ import { addLibraryFlushListener } from '../services/libraryFlushEvent';
 import { sanitizePersistedCoverUrl } from '../services/covers/coverUrl';
 import { appStorage } from '../services/storage/appStorage';
 import { webdavClient } from '../services/webdav/webdavClient';
+import { cloudSources } from '../services/cloud/cloudSources';
 import { settingsManager } from '../services/storage/settingsManager';
 import { reloadCookieStores, syncOnlineCookiesToMain } from '../services/online/musicSources';
 import type { UserDataSnapshot } from '../types/typedIpc';
@@ -596,6 +597,9 @@ export function useLibraryLoad({
             // WebDAV 配置、偏好设置、登录 cookie 等能自动恢复生效，无需重启或重填。
             try {
               webdavClient.reloadConfig();
+              // Settings are hydrated now: tell the shell which cloud providers
+              // are ready (the startup probe may have run before this point).
+              cloudSources.refreshWebdav();
               settingsManager.reload();
               themeManager.reload();
               shortcutManager.reload();
