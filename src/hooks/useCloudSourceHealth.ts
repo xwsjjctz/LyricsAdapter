@@ -118,10 +118,13 @@ export function useCloudSourceHealthMonitor({
         const configured = source === 'webdav' ? readiness.webdavConfigured : readiness.driveReady;
         if (!configured) cloudSourceHealth.markUnavailable(source);
       }
+      // Unconditional: when every provider is already disconnected there is no
+      // probe to sweep afterwards, and stale caches past the TTL must still go.
+      await sweepExpiredCaches();
       await probeConfiguredSources();
     })();
     return () => { cancelled = true; };
-  }, [probeConfiguredSources, ready]);
+  }, [probeConfiguredSources, ready, sweepExpiredCaches]);
 
   // Opening the cloud view re-checks the providers (throttled).
   useEffect(() => {
@@ -140,11 +143,18 @@ export function useCloudSourceHealthMonitor({
         const wasReady = source === 'webdav' ? before.webdavConfigured : before.driveReady;
         const isReady = source === 'webdav' ? state.webdavConfigured : state.driveReady;
         if (wasReady === isReady) continue;
-        if (isReady) void probe(source);
-        else cloudSourceHealth.markUnavailable(source);
+        if (isReady) {
+          void probe(source);
+        } else {
+          cloudSourceHealth.markUnavailable(source);
+          // Signing out / clearing the config starts (or continues) the outage
+          // clock; sweep now so an already-expired cache is dropped without
+          // waiting for the next probe.
+          void sweepExpiredCaches();
+        }
       }
     });
-  }, [probe]);
+  }, [probe, sweepExpiredCaches]);
 
   // A successful Drive sync is proof of reachability; a failed one is classified
   // by a probe so local errors (e.g. a truncated scan) don't hide the library.

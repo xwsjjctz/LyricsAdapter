@@ -128,16 +128,20 @@ const AppShell: React.FC<AppShellProps> = ({
     [cloud.sources, cloudHealth],
   );
 
-  const viewTracks = useMemo(() => {
-    if (viewSlot !== 'cloud') return shownTracks;
-    return selectVisibleCloudTracks(shownTracks, { hiddenSources: hiddenCloudSources });
-  }, [hiddenCloudSources, shownTracks, viewSlot]);
-  // Every user-facing cloud count uses the same visible subset, so rows hidden
-  // for an unreachable provider never leak into totals or badges.
-  const visibleCloudTrackCount = useMemo(
-    () => selectVisibleCloudTracks(slots.cloud.tracks, { hiddenSources: hiddenCloudSources }).length,
+  // One visible cloud list drives the view, the header count, badges and the
+  // command palette: rows of an unreachable/unconfigured provider never leak.
+  const visibleCloudTracks = useMemo(
+    () => selectVisibleCloudTracks(slots.cloud.tracks, { hiddenSources: hiddenCloudSources }),
     [hiddenCloudSources, slots.cloud.tracks],
   );
+
+  const viewTracks = useMemo(() => {
+    if (viewSlot !== 'cloud') return shownTracks;
+    return visibleCloudTracks;
+  }, [shownTracks, viewSlot, visibleCloudTracks]);
+  // Every user-facing cloud count uses the same visible subset, so rows hidden
+  // for an unreachable provider never leak into totals or badges.
+  const visibleCloudTrackCount = visibleCloudTracks.length;
   // When the rendered rows differ from the slot, map a rendered index back to
   // the slot index so playback and selection still target the right track.
   const viewIndexById = useMemo(() => {
@@ -284,14 +288,16 @@ const AppShell: React.FC<AppShellProps> = ({
     t, viewSlot, viewTracks.length, visiblePlaylists]);
   const paletteLibrary = useMemo<PaletteLibrarySources>(() => ({
     localTracks: slots.local.tracks,
-    cloudTracks: slots.cloud.tracks,
+    // The palette searches, pages, covers and plays exactly what the list shows;
+    // a hidden offline provider's rows are not searchable or playable here.
+    cloudTracks: visibleCloudTracks,
     playlists: visiblePlaylists,
     playTrack: online.navigateToTrack,
     playOnlineSong: online.playSong,
     addOnlineSong: online.addSong,
     downloadOnlineSong: (song, source, quality) => { void online.download(song, quality, source); },
     openPlaylist: openPlaylistInfo,
-  }), [online.addSong, online.download, online.navigateToTrack, online.playSong, openPlaylistInfo, slots.cloud.tracks, slots.local.tracks, visiblePlaylists]);
+  }), [online.addSong, online.download, online.navigateToTrack, online.playSong, openPlaylistInfo, slots.local.tracks, visibleCloudTracks, visiblePlaylists]);
 
   return (
     <>
