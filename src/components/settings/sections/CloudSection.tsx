@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCloudSourceHealthState } from '@/hooks/useCloudSourceHealth';
-import { isCloudSourceHidden } from '@/services/cloud/cloudSourceHealth';
 import type { SettingsFocusBlock } from '@/types/settingsPanel';
 import type { SettingsTheme } from '../shared';
-import { pickCloudSource, type CloudPanelReadiness, type CloudSourceKey } from '../cloudSourceSelection';
+import { pickCloudSource, isCloudProviderReady, type CloudPanelReadiness, type CloudSourceKey } from '../cloudSourceSelection';
 import type { GDriveSettingsModel } from '../hooks/useGDriveSettings';
 import type { WebdavSettingsModel } from '../hooks/useWebdavSettings';
 import CloudSourceSelect from './CloudSourceSelect';
@@ -43,13 +42,13 @@ export default function CloudSection({ theme, webdav, gdrive, initialBlock = nul
     const list = [{
       value: 'webdav' as CloudSourceKey,
       label: t('settingsDialog.webdavTitle'),
-      ready: readiness.webdavConfigured && !isCloudSourceHidden(health.webdav),
+      ready: isCloudProviderReady(readiness.webdavConfigured, health.webdav),
     }];
     if (readiness.driveAvailable) {
       list.push({
         value: 'gdrive',
         label: t('settingsDialog.gdriveTitle'),
-        ready: readiness.driveConfigured && !isCloudSourceHidden(health.gdrive),
+        ready: isCloudProviderReady(readiness.driveConfigured, health.gdrive),
       });
     }
     return list;

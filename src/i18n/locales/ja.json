@@ -141,6 +141,7 @@
   "settingsDialog.webdavConnectedSaved": "接続に成功し、保存しました",
   "settingsDialog.webdavTesting": "テスト中...",
   "settingsDialog.webdavFillAll": "サーバーアドレス、ユーザー名、パスワードを入力してください",
+  "settingsDialog.gdriveFolderLimited": "先頭 {{count}} 個のフォルダーのみ表示しています",
   "settingsDialog.qqMusicTitle": "QQ音楽",
   "settingsDialog.onlineSourceQq": "QQ音楽",
   "settingsDialog.onlineSourceNetease": "NetEase音楽",

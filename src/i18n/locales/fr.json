@@ -141,6 +141,7 @@
   "settingsDialog.webdavConnectedSaved": "Connecté et enregistré",
   "settingsDialog.webdavTesting": "Test en cours...",
   "settingsDialog.webdavFillAll": "Veuillez renseigner l’adresse du serveur, l’utilisateur et le mot de passe",
+  "settingsDialog.gdriveFolderLimited": "Seuls les {{count}} premiers dossiers sont listés",
   "settingsDialog.qqMusicTitle": "QQ Music",
   "settingsDialog.onlineSourceQq": "QQ Music",
   "settingsDialog.onlineSourceNetease": "NetEase Music",

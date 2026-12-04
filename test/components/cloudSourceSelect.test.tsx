@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import CloudSourceSelect, { type CloudSourceOption } from '@/components/settings/sections/CloudSourceSelect';
-import { pickCloudSource } from '@/components/settings/cloudSourceSelection';
+import { isCloudProviderReady, pickCloudSource } from '@/components/settings/cloudSourceSelection';
+import { createUnknownCloudSourceHealth, type CloudSourceHealth } from '@/services/cloud/cloudSourceHealth';
 import type { SettingsTheme } from '@/components/settings/shared';
 import i18n from '@/services/i18n';
 
@@ -68,6 +69,18 @@ describe('cloud source switcher', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
+  it('marks the active option for assistive technology as the arrow keys move', () => {
+    render(<CloudSourceSelect theme={theme} value="webdav" options={options} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('combobox', { name: i18n.t('settingsDialog.cloudSource') }));
+    const listbox = screen.getByRole('listbox');
+    const first = listbox.getAttribute('aria-activedescendant');
+    expect(first).toBe(listbox.querySelector('[role="option"]')!.id);
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+    const second = listbox.getAttribute('aria-activedescendant');
+    expect(second).toBe(screen.getAllByRole('option')[1]!.id);
+    expect(second).not.toBe(first);
+  });
+
   it('is not a choice while only one provider exists', () => {
     render(<CloudSourceSelect theme={theme} value="webdav" options={[options[0]!]} onChange={vi.fn()} />);
     expect(screen.queryByRole('combobox')).toBeNull();
@@ -88,5 +101,19 @@ describe('cloud source default', () => {
 
   it('never defaults to Drive where it has no panel', () => {
     expect(pickCloudSource({ ...ready, driveConfigured: true, driveAvailable: false })).toBe('webdav');
+  });
+});
+
+describe('cloud source readiness', () => {
+  const health = (status: CloudSourceHealth['status']): CloudSourceHealth => ({
+    ...createUnknownCloudSourceHealth(), status,
+  });
+
+  it('needs a confirmed connection, not just stored configuration', () => {
+    expect(isCloudProviderReady(true, health('connected'))).toBe(true);
+    // Android parity: an unprobed source must not show the check yet.
+    expect(isCloudProviderReady(true, health('unknown'))).toBe(false);
+    expect(isCloudProviderReady(true, health('unreachable'))).toBe(false);
+    expect(isCloudProviderReady(false, health('connected'))).toBe(false);
   });
 });

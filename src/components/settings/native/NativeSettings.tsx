@@ -11,10 +11,9 @@ import type { SettingsFocusBlock, SettingsSectionId } from '@/types/settingsPane
 import type { NativeSettingsAction, NativeSettingsBlock, NativeSettingsDialog, NativeSettingsRow, NativeSettingsState } from '@/types/nativeSettings';
 import { useDocumentDarkMode } from '../../../hooks/useNativePalette';
 import { useCloudSourceHealthState } from '../../../hooks/useCloudSourceHealth';
-import { isCloudSourceHidden } from '../../../services/cloud/cloudSourceHealth';
 import { dispatchForwardedShortcut } from '../../palette/nativePaletteState';
 import { useShortcutEditor, type RecordedKey } from '../ShortcutsSettings';
-import { pickCloudSource, type CloudSourceKey } from '../cloudSourceSelection';
+import { isCloudProviderReady, pickCloudSource, type CloudSourceKey } from '../cloudSourceSelection';
 import { useGDriveSettings } from '../hooks/useGDriveSettings';
 import { useWebdavSettings } from '../hooks/useWebdavSettings';
 import { useFocusModeSettings } from '../sections/FocusModeSection';
@@ -207,8 +206,10 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
     }, t),
     cloud: cloudBlocks({
       source: cloudSource,
-      webdavReady: webdav.configured && !isCloudSourceHidden(cloudHealth.webdav),
-      driveReady: Boolean(gdrive.status?.authorized && gdrive.folderId) && !isCloudSourceHidden(cloudHealth.gdrive),
+      // A green check needs a confirmed connection, as on Android: an unprobed or
+      // failing source stays unchecked even when it is configured.
+      webdavReady: isCloudProviderReady(webdav.configured, cloudHealth.webdav),
+      driveReady: isCloudProviderReady(Boolean(gdrive.status?.authorized && gdrive.folderId), cloudHealth.gdrive),
       driveAvailable: gdrive.available,
       serverUrl: webdav.serverUrl,
       username: webdav.username,

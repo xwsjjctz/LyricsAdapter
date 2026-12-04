@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsSurface from '@/components/settings/SettingsSurface';
 import { settingsManager } from '@/services/storage/settingsManager';
+import { cloudSourceHealth } from '@/services/cloud/cloudSourceHealth';
 import i18n from '@/services/i18n';
 import { shortcutManager } from '@/services/shortcuts';
 import { musicPluginStore } from '@/stores/musicPluginStore';
@@ -87,10 +88,17 @@ describe('settings on macOS 26 native glass', () => {
     Object.assign(mocks.desktop, gdrive);
     try {
       await open();
-      // Only Drive is set up, so the tab opens on its panel and the switcher marks it ready.
+      // Only Drive is set up, so the tab opens on its panel; without a confirmed
+      // connection the switcher shows no check yet.
       await waitFor(() => expect(findControl(lastState(), 'cloud:source')).toMatchObject({ value: 'gdrive' }));
-      expect((findControl(lastState(), 'cloud:source') as { options: { value: string; symbol?: string }[] }).options)
-        .toContainEqual({ value: 'gdrive', title: i18n.t('settingsDialog.gdriveTitle'), symbol: 'checkmark.circle.fill', tone: 'success' });
+      const driveOption = () => (findControl(lastState(), 'cloud:source') as { options: { value: string; symbol?: string }[] }).options
+        .find(option => option.value === 'gdrive')!;
+      expect(driveOption()).toEqual({ value: 'gdrive', title: i18n.t('settingsDialog.gdriveTitle') });
+      // A confirmed connection earns the green check, as on Android.
+      act(() => cloudSourceHealth.markConnected('gdrive'));
+      await waitFor(() => expect(driveOption()).toEqual({
+        value: 'gdrive', title: i18n.t('settingsDialog.gdriveTitle'), symbol: 'checkmark.circle.fill', tone: 'success',
+      }));
       await waitFor(() => expect(findControl(lastState(), 'cloud:drive:folder:folder-1')).toBeDefined());
       expect(findControl(lastState(), 'cloud:url')).toBeUndefined();
 
@@ -102,6 +110,7 @@ describe('settings on macOS 26 native glass', () => {
       await waitFor(() => expect(findControl(lastState(), 'cloud:url')).toBeDefined());
       expect(findControl(lastState(), 'cloud:drive:client-id')).toBeUndefined();
     } finally {
+      cloudSourceHealth.markCacheCleared('gdrive');
       for (const key of Object.keys(gdrive)) delete (mocks.desktop as unknown as Record<string, unknown>)[key];
     }
   });

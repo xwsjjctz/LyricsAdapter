@@ -721,11 +721,12 @@ export function shortcutsBlocks(model: ShortcutsModel, t: TFunction): NativeSett
     return result;
   });
   return [
-    plain('shortcuts:legend', [row('shortcuts:legend', 'inline', {
-      title: t('settings.shortcuts.legend'),
-      tone: 'muted',
-      controls: [button('shortcuts:reset-all', t('settings.shortcuts.resetAll'))],
-    })]),
-    card('shortcuts', rows),
+    card('shortcuts', [
+      // The only copy above the list is the one action that applies to all of it.
+      row('shortcuts:reset-all', 'actions', {
+        controls: [button('shortcuts:reset-all', t('settings.shortcuts.resetAll'))],
+      }),
+      ...rows,
+    ]),
   ];
 }

@@ -113,7 +113,9 @@ describe('native settings snapshot', () => {
       shortcuts, list: Object.entries(shortcuts) as [ShortcutAction, ShortcutConfig][],
       editingAction: 'toggleFocusMode', conflict: { action: 'playPause', key: 'Space' }, displayKey: key => key,
     }, t);
-    const rows = blocks[1]!.rows;
+    const rows = blocks[0]!.rows;
+    // The card keeps the one action that applies to every binding, and no legend copy.
+    expect(control(rows, 'shortcuts:reset-all')).toMatchObject({ type: 'button', title: 'settings.shortcuts.resetAll' });
     expect(control(rows, 'shortcut:playPause')).toMatchObject({ type: 'shortcut', state: 'default', recording: false });
     expect(control(rows, 'shortcut:playPause:reset')).toBeUndefined();
     expect(control(rows, 'shortcut:toggleFocusMode')).toMatchObject({ state: 'custom', recording: true });

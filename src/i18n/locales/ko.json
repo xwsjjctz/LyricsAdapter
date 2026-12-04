@@ -141,6 +141,7 @@
   "settingsDialog.webdavConnectedSaved": "연결되었으며 저장했습니다",
   "settingsDialog.webdavTesting": "테스트 중...",
   "settingsDialog.webdavFillAll": "서버 주소, 사용자 이름, 비밀번호를 입력하세요",
+  "settingsDialog.gdriveFolderLimited": "처음 {{count}}개 폴더만 표시합니다",
   "settingsDialog.qqMusicTitle": "QQ 뮤직",
   "settingsDialog.onlineSourceQq": "QQ 뮤직",
   "settingsDialog.onlineSourceNetease": "NetEase 뮤직",

@@ -42,6 +42,10 @@ export default function CloudSourceSelect({ theme, value, options, onChange }: C
   const { t } = useTranslation();
   const { colors, inputStyle } = theme;
   const labelId = useId();
+  const listId = useId();
+  // Options are keyed by position for `aria-activedescendant`: the listbox keeps the
+  // focus while the arrow keys move the active option, as a listbox should.
+  const optionId = useCallback((index: number) => `${listId}-option-${index}`, [listId]);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -174,6 +178,7 @@ export default function CloudSourceSelect({ theme, value, options, onChange }: C
         aria-labelledby={labelId}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listId : undefined}
         onClick={() => (open ? closeMenu() : openMenu())}
         onKeyDown={handleTriggerKeyDown}
       >
@@ -184,9 +189,11 @@ export default function CloudSourceSelect({ theme, value, options, onChange }: C
       {open && anchor && createPortal(
         <div
           ref={menuRef}
+          id={listId}
           className="settings-source__menu"
           role="listbox"
           aria-labelledby={labelId}
+          aria-activedescendant={options[activeIndex] ? optionId(activeIndex) : undefined}
           tabIndex={-1}
           style={{ left: anchor.left, top: anchor.top, width: anchor.width }}
           onKeyDown={handleMenuKeyDown}
@@ -194,6 +201,7 @@ export default function CloudSourceSelect({ theme, value, options, onChange }: C
           {options.map((option, index) => (
             <div
               key={option.value}
+              id={optionId(index)}
               role="option"
               aria-selected={option.value === value}
               className="settings-source__option"
