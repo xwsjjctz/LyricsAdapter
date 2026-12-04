@@ -62,5 +62,5 @@ export default function SettingsSurface({ initialSection, initialBlock = null, o
   const web = () => <SettingsView initialSection={initialSection} initialBlock={initialBlock} onClose={onClose}
     usePaletteMaterial={desktop?.platform === 'darwin'} onPreviewWelcome={previewWelcome} />;
   if (!supportsNativeSettings(desktop)) return web();
-  return <NativeSettings initialSection={initialSection} onClose={onClose} onPreviewWelcome={previewWelcome} fallback={web} />;
+  return <NativeSettings initialSection={initialSection} initialBlock={initialBlock} onClose={onClose} onPreviewWelcome={previewWelcome} fallback={web} />;
 }

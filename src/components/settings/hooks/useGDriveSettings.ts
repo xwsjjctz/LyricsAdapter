@@ -59,7 +59,7 @@ function messageForError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function useGDriveSettings(): UseGDriveSettingsResult {
+export function useGDriveSettings(load = true): UseGDriveSettingsResult {
   const { t } = useTranslation();
   const api = getDesktopAPI();
   const available = Boolean(api?.gdriveGetStatus);
@@ -138,9 +138,10 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
 
   // Initial status, and the folder listing only when the account is usable.
   // A signed-out panel must never call Drive: the main process would reject
-  // with NOT_AUTHORIZED and log a failure the user cannot act on.
+  // with NOT_AUTHORIZED and log a failure the user cannot act on. A sheet that
+  // is only being prewarmed (`load` false) fetches nothing and loads on demand.
   useEffect(() => {
-    if (!available) return;
+    if (!available || !load) return;
     let cancelled = false;
     (async () => {
       try {
@@ -155,7 +156,7 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
       }
     })();
     return () => { cancelled = true; };
-  }, [applyStatus, available, listFolders]);
+  }, [applyStatus, available, listFolders, load]);
 
   const isDirty = clientId.trim() !== savedClientId
     || clientSecret.trim().length > 0
