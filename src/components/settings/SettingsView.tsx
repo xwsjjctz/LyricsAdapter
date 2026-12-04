@@ -3,7 +3,9 @@ import { useTranslation } from 'react-i18next';
 import ShortcutsSettings from './ShortcutsSettings';
 import { useSectionScroll } from './hooks/useSectionScroll';
 import { useWebdavSettings } from './hooks/useWebdavSettings';
+import { useGDriveSettings } from './hooks/useGDriveSettings';
 import FocusModeSection from './sections/FocusModeSection';
+import GDriveSection from './sections/GDriveSection';
 import GeneralSection from './sections/GeneralSection';
 import MusicPluginManager from './sections/MusicPluginManager';
 import WebdavSection from './sections/WebdavSection';
@@ -41,6 +43,7 @@ export default function SettingsView({ initialSection = 'general', onClose, useP
   const { t } = useTranslation();
   const themeUtils = useSettingsTheme(useCurrentTheme());
   const webdav = useWebdavSettings();
+  const gdrive = useGDriveSettings();
   // The WebDAV draft is kept while the sheet is open; the dot shows it is waiting.
   const unsaved: Partial<Record<SettingsSectionId, boolean>> = { cloud: webdav.isDirty };
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -60,20 +63,23 @@ export default function SettingsView({ initialSection = 'general', onClose, useP
     general: <GeneralSection theme={themeUtils} />,
     plugins: <MusicPluginManager theme={themeUtils} />,
     cloud: (
-      <WebdavSection
-        theme={themeUtils}
-        serverUrl={webdav.serverUrl}
-        username={webdav.username}
-        password={webdav.password}
-        message={webdav.message}
-        isTesting={webdav.isTesting}
-        isSaving={webdav.isSaving}
-        isDirty={webdav.isDirty}
-        setServerUrl={webdav.setServerUrl}
-        setUsername={webdav.setUsername}
-        setPassword={webdav.setPassword}
-        onSave={webdav.handleSave}
-      />
+      <div className="space-y-4">
+        <WebdavSection
+          theme={themeUtils}
+          serverUrl={webdav.serverUrl}
+          username={webdav.username}
+          password={webdav.password}
+          message={webdav.message}
+          isTesting={webdav.isTesting}
+          isSaving={webdav.isSaving}
+          isDirty={webdav.isDirty}
+          setServerUrl={webdav.setServerUrl}
+          setUsername={webdav.setUsername}
+          setPassword={webdav.setPassword}
+          onSave={webdav.handleSave}
+        />
+        <GDriveSection theme={themeUtils} gdrive={gdrive} />
+      </div>
     ),
     focus: (
       <div className="space-y-5">
