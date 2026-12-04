@@ -125,6 +125,16 @@ const typedIpc = {
     mkcol: invoker('ipc:webdav:mkcol'),
     test: invoker('ipc:webdav:test'),
   },
+  gdrive: {
+    getStatus: invoker('ipc:gdrive:getStatus'),
+    saveConfig: invoker('ipc:gdrive:saveConfig'),
+    authorize: invoker('ipc:gdrive:authorize'),
+    disconnect: invoker('ipc:gdrive:disconnect'),
+    listFolders: invoker('ipc:gdrive:listFolders'),
+    scanFolder: invoker('ipc:gdrive:scanFolder'),
+    getRange: invoker('ipc:gdrive:getRange'),
+    getText: invoker('ipc:gdrive:getText'),
+  },
   settings: {
     onChanged: callback => listen('settings-changed', callback),
     get: async (key: string) => invoke('ipc:settings:get', { key }),

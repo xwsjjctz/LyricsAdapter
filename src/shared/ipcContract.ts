@@ -47,6 +47,13 @@ import type { OnlineLyricsResult } from './onlineMusic';
 import type { QQCredential } from './qqCredential';
 import type { UpdaterState } from './updater';
 import type { WindowChromeAppearance } from './windowsChrome';
+import type {
+  GDriveAudioFile,
+  GDriveDisconnectOptions,
+  GDriveFolderItem,
+  GDriveSaveConfigPayload,
+  GDriveStatus,
+} from './gdrive';
 
 // ---- Payload and result shapes of the positional channels -----------------
 
@@ -158,6 +165,14 @@ export interface IpcInvokeContract {
   'ipc:webdav:mkcol': [[payload: WebdavRequest], IpcResult<{ status: number }>];
   /** Checks an account the user has typed but not saved yet. */
   'ipc:webdav:test': [[payload: WebdavAccountProbe], IpcResult<void>];
+  'ipc:gdrive:getStatus': [[], IpcResult<GDriveStatus>];
+  'ipc:gdrive:saveConfig': [[payload: GDriveSaveConfigPayload], IpcResult<GDriveStatus>];
+  'ipc:gdrive:authorize': [[], IpcResult<GDriveStatus>];
+  'ipc:gdrive:disconnect': [[payload?: GDriveDisconnectOptions], IpcResult<GDriveStatus>];
+  'ipc:gdrive:listFolders': [[payload?: { parentId?: string | undefined }], IpcResult<{ folders: GDriveFolderItem[] }>];
+  'ipc:gdrive:scanFolder': [[payload?: { folderId?: string | undefined }], IpcResult<{ files: GDriveAudioFile[] }>];
+  'ipc:gdrive:getRange': [[payload: { fileId: string; start: number; end: number }], IpcResult<{ data: ArrayBuffer }>];
+  'ipc:gdrive:getText': [[payload: { fileId: string }], IpcResult<{ text: string }>];
   'ipc:settings:get': [[payload: { key: string }], IpcResult<string | undefined>];
   'ipc:settings:getAll': [[], IpcResult<Record<string, string>>];
   'ipc:settings:set': [[payload: { key: string; value: string }], IpcResult<void>];

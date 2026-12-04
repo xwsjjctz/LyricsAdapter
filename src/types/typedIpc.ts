@@ -130,6 +130,17 @@ export interface TypedElectronIPC {
     mkcol: IpcInvoker<'ipc:webdav:mkcol'>;
     test: IpcInvoker<'ipc:webdav:test'>;
   };
+  /** Google Drive OAuth & API channels (tokens and clientSecret stay in main process). */
+  gdrive: {
+    getStatus: IpcInvoker<'ipc:gdrive:getStatus'>;
+    saveConfig: IpcInvoker<'ipc:gdrive:saveConfig'>;
+    authorize: IpcInvoker<'ipc:gdrive:authorize'>;
+    disconnect: IpcInvoker<'ipc:gdrive:disconnect'>;
+    listFolders: IpcInvoker<'ipc:gdrive:listFolders'>;
+    scanFolder: IpcInvoker<'ipc:gdrive:scanFolder'>;
+    getRange: IpcInvoker<'ipc:gdrive:getRange'>;
+    getText: IpcInvoker<'ipc:gdrive:getText'>;
+  };
   settings: {
     onChanged?: (callback: (entries: Record<string, string | null>, replaced: boolean) => void) => () => void;
     get: (key: string) => Promise<IpcResult<string | undefined>>;

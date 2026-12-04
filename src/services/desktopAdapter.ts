@@ -31,6 +31,13 @@ import type { PathValidationRequest, PathValidationResult, WebdavAccountProbe, W
 import type { AudioPathScan } from '../shared/audioFormats';
 import type { LyricsMatchQuery } from '../domain/lyricsMatch';
 import type { OnlineLyricsResult } from '../shared/onlineMusic';
+import type {
+  GDriveAudioFile,
+  GDriveDisconnectOptions,
+  GDriveFolderItem,
+  GDriveSaveConfigPayload,
+  GDriveStatus,
+} from '../shared/gdrive';
 
 declare global {
   interface Window {
@@ -117,6 +124,15 @@ export interface DesktopAPI {
   webdavMkcol: (url: string, credentials: WebdavCredentialMode) => Promise<{ success: boolean; status?: number; error?: string }>;
   /** Probes an unsaved account (settings "test connection"). */
   webdavTest: (account: WebdavAccountProbe) => Promise<{ success: boolean; error?: string }>;
+  // Google Drive BYO OAuth & APIs (all credentials stay in the main process)
+  gdriveGetStatus: () => Promise<GDriveStatus>;
+  gdriveSaveConfig: (payload: GDriveSaveConfigPayload) => Promise<GDriveStatus>;
+  gdriveAuthorize: () => Promise<GDriveStatus>;
+  gdriveDisconnect: (options?: GDriveDisconnectOptions) => Promise<GDriveStatus>;
+  gdriveListFolders: (parentId?: string) => Promise<GDriveFolderItem[]>;
+  gdriveScanFolder: (folderId?: string) => Promise<GDriveAudioFile[]>;
+  gdriveGetRange: (fileId: string, start: number, end: number) => Promise<{ success: boolean; data?: ArrayBuffer; error?: string }>;
+  gdriveGetText: (fileId: string) => Promise<{ success: boolean; text?: string; error?: string }>;
   runStartupCleanup?: Bridge['runStartupCleanup'];
   // Auto-updater APIs
   checkForUpdates?: Bridge['checkForUpdates'];
@@ -418,6 +434,48 @@ class ElectronAdapter implements FullDesktopAPI {
   async webdavTest(account: WebdavAccountProbe): Promise<{ success: boolean; error?: string }> {
     const result = await this.api.ipc.webdav.test(account);
     return result.ok ? { success: true } : { success: false, error: result.error };
+  }
+
+  async gdriveGetStatus(): Promise<GDriveStatus> {
+    return unwrapIpcResult(await this.typed('gdrive', 'getStatus').getStatus(), 'gdrive.getStatus failed');
+  }
+
+  async gdriveSaveConfig(payload: GDriveSaveConfigPayload): Promise<GDriveStatus> {
+    return unwrapIpcResult(await this.typed('gdrive', 'saveConfig').saveConfig(payload), 'gdrive.saveConfig failed');
+  }
+
+  async gdriveAuthorize(): Promise<GDriveStatus> {
+    return unwrapIpcResult(await this.typed('gdrive', 'authorize').authorize(), 'gdrive.authorize failed');
+  }
+
+  async gdriveDisconnect(options?: GDriveDisconnectOptions): Promise<GDriveStatus> {
+    return unwrapIpcResult(await this.typed('gdrive', 'disconnect').disconnect(options), 'gdrive.disconnect failed');
+  }
+
+  async gdriveListFolders(parentId?: string): Promise<GDriveFolderItem[]> {
+    const data = unwrapIpcResult(
+      await this.typed('gdrive', 'listFolders').listFolders(parentId ? { parentId } : undefined),
+      'gdrive.listFolders failed',
+    );
+    return data.folders;
+  }
+
+  async gdriveScanFolder(folderId?: string): Promise<GDriveAudioFile[]> {
+    const data = unwrapIpcResult(
+      await this.typed('gdrive', 'scanFolder').scanFolder(folderId ? { folderId } : undefined),
+      'gdrive.scanFolder failed',
+    );
+    return data.files;
+  }
+
+  async gdriveGetRange(fileId: string, start: number, end: number): Promise<{ success: boolean; data?: ArrayBuffer; error?: string }> {
+    const result = await this.typed('gdrive', 'getRange').getRange({ fileId, start, end });
+    return result.ok ? { success: true, data: result.data.data } : { success: false, error: result.error };
+  }
+
+  async gdriveGetText(fileId: string): Promise<{ success: boolean; text?: string; error?: string }> {
+    const result = await this.typed('gdrive', 'getText').getText({ fileId });
+    return result.ok ? { success: true, text: result.data.text } : { success: false, error: result.error };
   }
 
   async runStartupCleanup(activeTrackIds: string[]): Promise<{ success: boolean; message?: string; error?: string }> {
