@@ -28,6 +28,7 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
     folderName,
     crumbs,
     folders,
+    folderError,
     syncState,
     isSaving,
     isAuthorizing,
@@ -146,16 +147,34 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
             size="sm"
             icon="arrow_upward"
             onClick={() => { void gdrive.goToParent(); }}
-            disabled={crumbs.length <= 1 || isBrowsing}
+            disabled={crumbs.length <= 1 || isBrowsing || !authorized}
             aria-label={t('settingsDialog.gdriveFolderUp')}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="refresh"
+            onClick={() => { void gdrive.refreshFolders(); }}
+            disabled={isBrowsing || !authorized}
+            aria-label={t('settingsDialog.gdriveFolderRefresh')}
           />
           <span className="text-xs truncate" style={{ color: colors.textMuted }}>{breadcrumb}</span>
           {(isBrowsing || isSyncing) && <span className="material-symbols-rounded animate-spin text-sm" aria-hidden="true">refresh</span>}
         </div>
         <div className="max-h-48 overflow-y-auto no-scrollbar border" style={{ borderColor: colors.borderLight }}>
-          {folders.length === 0 && (
+          {isBrowsing && folders.length === 0 && (
+            <div className="px-3 py-2 text-xs" style={{ color: colors.textMuted }} role="status">
+              {t('settingsDialog.gdriveFolderLoading')}
+            </div>
+          )}
+          {!isBrowsing && !authorized && (
             <div className="px-3 py-2 text-xs" style={{ color: colors.textMuted }}>
-              {isBrowsing ? t('settingsDialog.gdriveFolderLoading') : t('settingsDialog.gdriveFolderEmpty')}
+              {t('settingsDialog.gdriveFolderSignIn')}
+            </div>
+          )}
+          {!isBrowsing && authorized && folders.length === 0 && !folderError && (
+            <div className="px-3 py-2 text-xs" style={{ color: colors.textMuted }}>
+              {t('settingsDialog.gdriveFolderEmpty')}
             </div>
           )}
           {folders.map(item => (
@@ -172,6 +191,11 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
             </button>
           ))}
         </div>
+        {folderError && (
+          <SettingsMessage tone="error">
+            {t('settingsDialog.gdriveFolderError', { error: folderError })}
+          </SettingsMessage>
+        )}
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs truncate" style={{ color: colors.textMuted }}>
             {folderName

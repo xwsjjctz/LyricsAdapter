@@ -32,6 +32,8 @@ interface UseGDriveSettingsResult {
   folderName: string | null;
   crumbs: GDriveFolderCrumb[];
   folders: GDriveFolderItem[];
+  /** Last folder-listing failure, shown inline under the browser. */
+  folderError: string | null;
   syncState: GDriveSyncState;
   isSaving: boolean;
   isAuthorizing: boolean;
@@ -47,6 +49,7 @@ interface UseGDriveSettingsResult {
   disconnect: () => Promise<void>;
   enterFolder: (folder: GDriveFolderItem) => Promise<void>;
   goToParent: () => Promise<void>;
+  refreshFolders: () => Promise<void>;
   selectCurrentFolder: () => Promise<void>;
   syncNow: () => Promise<void>;
 }
@@ -68,6 +71,7 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
   const [folder, setFolder] = useState<{ id: string | null; name: string | null }>({ id: null, name: null });
   const [crumbs, setCrumbs] = useState<GDriveFolderCrumb[]>([ROOT_CRUMB]);
   const [folders, setFolders] = useState<GDriveFolderItem[]>([]);
+  const [folderError, setFolderError] = useState<string | null>(null);
   const [syncState, setSyncState] = useState<GDriveSyncState>(() => gdriveSyncService.getState());
   const [isSaving, setIsSaving] = useState(false);
   const [isAuthorizing, setIsAuthorizing] = useState(false);
@@ -94,27 +98,44 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
     setCrumbs(next.folderId && next.folderId !== ROOT_CRUMB.id
       ? [ROOT_CRUMB, { id: next.folderId, name: next.folderName ?? next.folderId }]
       : [ROOT_CRUMB]);
+    setFolderError(null);
   }, []);
 
-  const listFolders = useCallback(async (parentId: string): Promise<GDriveFolderItem[]> => {
-    if (!api?.gdriveListFolders) return [];
+  /**
+   * Lists one folder. A failure is reported through `folderError` and returns
+   * null while the previously listed children stay on screen, so a transient
+   * Drive error never looks like an empty folder.
+   */
+  const listFolders = useCallback(async (parentId: string): Promise<GDriveFolderItem[] | null> => {
+    if (!api?.gdriveListFolders) return null;
     setIsBrowsing(true);
+    if (mountedRef.current) setFolderError(null);
     try {
-      return await api.gdriveListFolders(parentId);
+      const children = await api.gdriveListFolders(parentId);
+      if (mountedRef.current) setFolderError(null);
+      return children;
+    } catch (error) {
+      const message = messageForError(error);
+      logger.warn('[GDriveSettings] Listing Drive folders failed:', message);
+      if (mountedRef.current) setFolderError(message);
+      return null;
     } finally {
       if (mountedRef.current) setIsBrowsing(false);
     }
   }, [api]);
 
-  const loadCurrentFolder = useCallback(async (next: GDriveFolderCrumb[]) => {
+  const loadCurrentFolder = useCallback(async (next: GDriveFolderCrumb[]): Promise<boolean> => {
     const current = next[next.length - 1] ?? ROOT_CRUMB;
     const children = await listFolders(current.id);
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || children === null) return false;
     setCrumbs(next);
     setFolders(children);
+    return true;
   }, [listFolders]);
 
-  // Initial status + folder listing, and whenever the panel is reopened.
+  // Initial status, and the folder listing only when the account is usable.
+  // A signed-out panel must never call Drive: the main process would reject
+  // with NOT_AUTHORIZED and log a failure the user cannot act on.
   useEffect(() => {
     if (!available) return;
     let cancelled = false;
@@ -123,9 +144,9 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
         const next = await gdriveSyncService.getStatus();
         if (cancelled || !next) return;
         applyStatus(next);
-        const parentId = next.folderId ?? ROOT_CRUMB.id;
-        const children = await listFolders(parentId);
-        if (!cancelled) setFolders(children);
+        if (!next.authorized) return;
+        const children = await listFolders(next.folderId ?? ROOT_CRUMB.id);
+        if (!cancelled && children) setFolders(children);
       } catch (error) {
         logger.warn('[GDriveSettings] Initial load failed:', error);
       }
@@ -201,6 +222,12 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
       const next = await api.gdriveAuthorize();
       applyStatus(next);
       showMessage(t('settingsDialog.gdriveAuthorized'), 'success');
+      // The account just became usable: list the configured folder or My Drive
+      // instead of leaving the browser stuck on its pre-sign-in empty state.
+      if (next.authorized) {
+        const children = await listFolders(next.folderId ?? ROOT_CRUMB.id);
+        if (children) setFolders(children);
+      }
       // A previously selected folder can be listed right away.
       if (next.folderId) void gdriveSyncService.syncNow();
     } catch (error) {
@@ -209,7 +236,7 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
     } finally {
       setIsAuthorizing(false);
     }
-  }, [api, applyStatus, clearMessage, clearStoredSecret, clientId, clientSecret, isDirty, showMessage, t]);
+  }, [api, applyStatus, clearMessage, clearStoredSecret, clientId, clientSecret, isDirty, listFolders, showMessage, t]);
 
   const disconnect = useCallback(async () => {
     if (!api?.gdriveDisconnect) return;
@@ -220,6 +247,9 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
     try {
       const next = await api.gdriveDisconnect({ clearConfig: false });
       applyStatus(next);
+      // Signed out: an old folder list would be stale and unusable.
+      setFolders([]);
+      setFolderError(null);
       await gdriveSyncService.clearCache();
       showMessage(t('settingsDialog.gdriveDisconnected'), 'success');
     } catch (error) {
@@ -229,27 +259,26 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
   }, [api, applyStatus, clearMessage, showMessage, t]);
 
   const enterFolder = useCallback(async (next: GDriveFolderItem) => {
+    if (!status?.authorized) return;
     clearMessage();
     const current = crumbs[crumbs.length - 1] ?? ROOT_CRUMB;
     if (next.id === current.id) return;
-    try {
-      await loadCurrentFolder([...crumbs, next]);
-    } catch (error) {
-      logger.warn('[GDriveSettings] Listing folder failed:', error);
-      showMessage(messageForError(error), 'error');
-    }
-  }, [clearMessage, crumbs, loadCurrentFolder, showMessage]);
+    // Failures surface inline through folderError; the current list stays put.
+    await loadCurrentFolder([...crumbs, next]);
+  }, [clearMessage, crumbs, loadCurrentFolder, status?.authorized]);
 
   const goToParent = useCallback(async () => {
-    if (crumbs.length <= 1) return;
+    if (crumbs.length <= 1 || !status?.authorized) return;
     clearMessage();
-    try {
-      await loadCurrentFolder(crumbs.slice(0, -1));
-    } catch (error) {
-      logger.warn('[GDriveSettings] Listing parent folder failed:', error);
-      showMessage(messageForError(error), 'error');
-    }
-  }, [clearMessage, crumbs, loadCurrentFolder, showMessage]);
+    await loadCurrentFolder(crumbs.slice(0, -1));
+  }, [clearMessage, crumbs, loadCurrentFolder, status?.authorized]);
+
+  /** Re-reads the folder currently shown; the browser's refresh button. */
+  const refreshFolders = useCallback(async () => {
+    if (!status?.authorized || isBrowsing) return;
+    clearMessage();
+    await loadCurrentFolder(crumbs);
+  }, [clearMessage, crumbs, isBrowsing, loadCurrentFolder, status?.authorized]);
 
   const selectCurrentFolder = useCallback(async () => {
     if (!api?.gdriveSaveConfig) return;
@@ -292,6 +321,7 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
     folderName: folder.name,
     crumbs,
     folders,
+    folderError,
     syncState,
     isSaving,
     isAuthorizing,
@@ -307,6 +337,7 @@ export function useGDriveSettings(): UseGDriveSettingsResult {
     disconnect,
     enterFolder,
     goToParent,
+    refreshFolders,
     selectCurrentFolder,
     syncNow,
   };

@@ -11,6 +11,8 @@ import {
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3/files';
 const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
+/** My Drive shows a shared folder as a shortcut; its target holds the real tree. */
+const SHORTCUT_MIME_TYPE = 'application/vnd.google-apps.shortcut';
 const PAGE_SIZE = 1000;
 const MAX_SCAN_FOLDERS = 500;
 /** Upper bound for one folder listing; a repeated or endless page token aborts it. */
@@ -34,6 +36,10 @@ interface DriveFileResource {
   modifiedTime?: string;
   md5Checksum?: string;
   parents?: string[];
+  shortcutDetails?: {
+    targetId?: string;
+    targetMimeType?: string;
+  };
 }
 
 interface DriveListResponse {
@@ -160,6 +166,66 @@ function nextPageTokenGuarded(
     throw new Error(`Google Drive ${context} listing exceeded ${MAX_PAGES_PER_LIST} pages; the scan was aborted`);
   }
   return next;
+}
+
+/**
+ * Resolves one listing entry to a browsable folder, or null when the entry is
+ * not a folder.
+ *
+ * Google Drive returns a *shortcut* in `My Drive` when a folder from another
+ * drive is added there; `'<shortcutId>' in parents` then lists nothing at all.
+ * Folder shortcuts are therefore resolved to `shortcutDetails.targetId`, which
+ * is what browsing and recursive scanning must use. Shortcuts to files are not
+ * folders and are skipped (an owning folder lists the audio itself).
+ */
+function resolveFolderEntry(item: DriveFileResource): GDriveFolderItem | null {
+  if (typeof item.name !== 'string' || !item.name) return null;
+
+  if (item.mimeType === FOLDER_MIME_TYPE) {
+    return typeof item.id === 'string' && isValidGDriveFileId(item.id)
+      ? { id: item.id, name: item.name }
+      : null;
+  }
+
+  if (item.mimeType !== SHORTCUT_MIME_TYPE) return null;
+  const details = item.shortcutDetails;
+  if (!details || details.targetMimeType !== FOLDER_MIME_TYPE) return null;
+  const targetId = typeof details.targetId === 'string' ? details.targetId : '';
+  return isValidGDriveFileId(targetId) ? { id: targetId, name: item.name } : null;
+}
+
+/**
+ * Returns the target folder id when `folderId` is itself a folder shortcut, or
+ * null when it is not a shortcut. A shortcut that does not point at a folder is
+ * a configuration error rather than an empty folder.
+ */
+async function resolveFolderShortcutTarget(folderId: string, signal?: AbortSignal): Promise<string | null> {
+  const safeId = assertValidFileId(folderId, 'folderId');
+  const url = new URL(`${DRIVE_API_BASE}/${encodeURIComponent(safeId)}`);
+  url.searchParams.set('fields', 'id, name, mimeType, shortcutDetails(targetId, targetMimeType)');
+  url.searchParams.set('supportsAllDrives', 'true');
+  const resource = await fetchDriveJsonWithRetry<DriveFileResource>(url.toString(), signal);
+  if (resource.mimeType !== SHORTCUT_MIME_TYPE) return null;
+
+  const details = resource.shortcutDetails;
+  const targetId = typeof details?.targetId === 'string' ? details.targetId : '';
+  if (details?.targetMimeType !== FOLDER_MIME_TYPE || !isValidGDriveFileId(targetId)) {
+    throw new Error('The selected Google Drive folder is a shortcut that does not point to a folder');
+  }
+  return targetId;
+}
+
+/**
+ * Follows one shortcut hop when the configured music root is itself a folder
+ * shortcut (e.g. a root saved before browsing resolved shortcuts). Scanning a
+ * shortcut id would return nothing and look like an empty library.
+ */
+async function resolveMusicRootFolder(folderId: string, signal?: AbortSignal): Promise<string> {
+  const safeId = assertValidFileId(folderId, 'folderId');
+  const targetId = await resolveFolderShortcutTarget(safeId, signal);
+  if (!targetId) return safeId;
+  logger.info('[GDriveClient] Music folder is a shortcut; scanning its target folder');
+  return targetId;
 }
 
 // ---- Layer A: Authenticated Transport, Range & Media Stream ----------------
@@ -334,53 +400,97 @@ export async function getDriveTextFile(
 
 // ---- Layer B: File Discovery Strategy (drive.readonly recursive scan) ------
 
+/** Drive's alias for the account's own `My Drive` root. */
+const ROOT_FOLDER_ID = 'root';
+
+interface FolderListing {
+  folders: GDriveFolderItem[];
+  /** How many entries are folder shortcuts resolved to their target. */
+  shortcutCount: number;
+}
+
+/**
+ * Lists the child folders of one Drive folder (plain folders and folder
+ * shortcuts, resolved and de-duplicated by target id).
+ */
+async function listFolderChildren(parentId: string, signal?: AbortSignal): Promise<FolderListing> {
+  const foldersById = new Map<string, GDriveFolderItem>();
+  let shortcutCount = 0;
+  const usedPageTokens = new Set<string>();
+  let pagesFetched = 0;
+  let pageToken: string | undefined;
+
+  do {
+    if (signal?.aborted) {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    }
+    if (pageToken) usedPageTokens.add(pageToken);
+    const query = `'${parentId}' in parents and trashed = false`
+      + ` and (mimeType = '${FOLDER_MIME_TYPE}' or mimeType = '${SHORTCUT_MIME_TYPE}')`;
+    const url = new URL(DRIVE_API_BASE);
+    url.searchParams.set('q', query);
+    url.searchParams.set('fields', 'nextPageToken, files(id, name, mimeType, shortcutDetails(targetId, targetMimeType))');
+    url.searchParams.set('orderBy', 'name');
+    url.searchParams.set('pageSize', String(PAGE_SIZE));
+    url.searchParams.set('supportsAllDrives', 'true');
+    url.searchParams.set('includeItemsFromAllDrives', 'true');
+    if (pageToken) {
+      url.searchParams.set('pageToken', pageToken);
+    }
+
+    const data = await fetchDriveJsonWithRetry<DriveListResponse>(url.toString(), signal);
+    for (const item of data.files ?? []) {
+      const entry = resolveFolderEntry(item);
+      if (!entry || foldersById.has(entry.id)) continue;
+      if (item.mimeType === SHORTCUT_MIME_TYPE) shortcutCount += 1;
+      foldersById.set(entry.id, entry);
+    }
+    pagesFetched += 1;
+    pageToken = nextPageTokenGuarded(data, usedPageTokens, pagesFetched, 'folder');
+  } while (pageToken);
+
+  return {
+    folders: [...foldersById.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    shortcutCount,
+  };
+}
+
 export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy {
   readonly mode = 'drive.readonly' as const;
 
-  async listFolders(parentId = 'root', signal?: AbortSignal): Promise<GDriveFolderItem[]> {
+  async listFolders(parentId = ROOT_FOLDER_ID, signal?: AbortSignal): Promise<GDriveFolderItem[]> {
     const safeParentId = assertValidFileId(parentId, 'parentId');
-    const folders: GDriveFolderItem[] = [];
-    const usedPageTokens = new Set<string>();
-    let pagesFetched = 0;
-    let pageToken: string | undefined;
+    let listing = await listFolderChildren(safeParentId, signal);
+    let viaShortcut = false;
 
-    do {
-      if (signal?.aborted) {
-        throw new DOMException('The operation was aborted.', 'AbortError');
+    // An empty non-root listing may be the id of a folder shortcut itself (e.g.
+    // a music root saved before browsing resolved shortcuts); list its target.
+    if (listing.folders.length === 0 && safeParentId !== ROOT_FOLDER_ID) {
+      const targetId = await resolveFolderShortcutTarget(safeParentId, signal);
+      if (targetId) {
+        viaShortcut = true;
+        listing = await listFolderChildren(targetId, signal);
       }
-      if (pageToken) usedPageTokens.add(pageToken);
-      const query = `'${safeParentId}' in parents and mimeType = '${FOLDER_MIME_TYPE}' and trashed = false`;
-      const url = new URL(DRIVE_API_BASE);
-      url.searchParams.set('q', query);
-      url.searchParams.set('fields', 'nextPageToken, files(id, name)');
-      url.searchParams.set('orderBy', 'name');
-      url.searchParams.set('pageSize', String(PAGE_SIZE));
-      url.searchParams.set('supportsAllDrives', 'true');
-      url.searchParams.set('includeItemsFromAllDrives', 'true');
-      if (pageToken) {
-        url.searchParams.set('pageToken', pageToken);
-      }
+    }
 
-      const data = await fetchDriveJsonWithRetry<DriveListResponse>(url.toString(), signal);
-      for (const item of data.files ?? []) {
-        if (item.id && item.name && isValidGDriveFileId(item.id)) {
-          folders.push({ id: item.id, name: item.name });
-        }
-      }
-      pagesFetched += 1;
-      pageToken = nextPageTokenGuarded(data, usedPageTokens, pagesFetched, 'folder');
-    } while (pageToken);
-
-    return folders;
+    // Deliberately narrow: only the parent id and counts, never tokens/account data.
+    logger.info(
+      `[GDriveClient] listFolders parent=${safeParentId}`
+      + `${viaShortcut ? ' (via shortcut)' : ''} -> ${listing.folders.length} folder(s)`
+      + (listing.shortcutCount > 0 ? `, ${listing.shortcutCount} folder shortcut(s)` : ''),
+    );
+    return listing.folders;
   }
 
   async scanAudioFiles(folderId: string, signal?: AbortSignal): Promise<GDriveScanResult> {
-    const rootId = assertValidFileId(folderId, 'folderId');
+    const rootId = await resolveMusicRootFolder(folderId, signal);
     const visited = new Set<string>([rootId]);
     const queue: string[] = [rootId];
     const discovered: GDriveAudioFile[] = [];
     // Set when the folder cap stops the walk before every sub-folder is listed.
     let truncated = false;
+    // Folder shortcuts are followed to their target folder (see resolveFolderEntry).
+    let folderShortcuts = 0;
 
     while (queue.length > 0) {
       if (signal?.aborted) {
@@ -401,7 +511,7 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
         const query = `'${currentFolderId}' in parents and trashed = false`;
         const url = new URL(DRIVE_API_BASE);
         url.searchParams.set('q', query);
-        url.searchParams.set('fields', 'nextPageToken, files(id, name, mimeType, size, modifiedTime, md5Checksum, parents)');
+        url.searchParams.set('fields', 'nextPageToken, files(id, name, mimeType, size, modifiedTime, md5Checksum, parents, shortcutDetails(targetId, targetMimeType))');
         url.searchParams.set('pageSize', String(PAGE_SIZE));
         url.searchParams.set('supportsAllDrives', 'true');
         url.searchParams.set('includeItemsFromAllDrives', 'true');
@@ -413,16 +523,20 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
         for (const item of data.files ?? []) {
           if (!item.id || !item.name || !isValidGDriveFileId(item.id)) continue;
 
-          if (item.mimeType === FOLDER_MIME_TYPE) {
-            if (visited.has(item.id)) continue;
+          if (item.mimeType === FOLDER_MIME_TYPE || item.mimeType === SHORTCUT_MIME_TYPE) {
+            // A shortcut to a folder must be walked through its target id; the
+            // shortcut's own id has no children.
+            const targetFolderId = resolveFolderEntry(item)?.id ?? null;
+            if (!targetFolderId || visited.has(targetFolderId)) continue;
             if (visited.size >= MAX_SCAN_FOLDERS) {
               // Never present a partial walk as a complete listing: the caller
               // would treat every unvisited sub-folder as deleted.
               truncated = true;
               continue;
             }
-            visited.add(item.id);
-            queue.push(item.id);
+            if (item.mimeType === SHORTCUT_MIME_TYPE) folderShortcuts += 1;
+            visited.add(targetFolderId);
+            queue.push(targetFolderId);
             continue;
           }
 
@@ -467,6 +581,7 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
     }
     logger.info(
       `[GDriveClient] Scanned ${visited.size} folders, found ${discovered.length} audio files`
+      + (folderShortcuts > 0 ? `, followed ${folderShortcuts} folder shortcut(s)` : '')
       + (truncated ? ' (truncated)' : ''),
     );
     return { files: discovered, truncated, foldersScanned: visited.size };
