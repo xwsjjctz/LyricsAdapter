@@ -219,7 +219,7 @@ const ShortcutsSettings: React.FC<ShortcutsSettingsProps> = ({ layout = 'two-col
             onClick={() => setEditingAction(action)}
             className="shortcut-key min-w-[50px] px-2 py-1 r-sm text-xs font-mono transition-colors"
             data-state={!config.currentKey ? 'unset' : config.currentKey !== config.defaultKey ? 'custom' : 'default'}
-            title={t('settings.shortcuts.clickToEdit')}
+            aria-label={t('settings.shortcuts.clickToEdit')}
           >
             {config.currentKey ? displayKey(config.currentKey) : '-'}
           </button>
@@ -243,7 +243,6 @@ const ShortcutsSettings: React.FC<ShortcutsSettingsProps> = ({ layout = 'two-col
       <div role="alert" className="shortcut-conflict col-span-full flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b text-xs">
         <span>
           {t('settings.shortcuts.conflictWith', { key: displayKey(conflict.key), name: t(shortcuts[conflict.action]?.name || '') })}
-          <span className="shortcut-conflict__hint"> {t('settings.shortcuts.replaceHint')}</span>
         </span>
         {/* Keep the recorder focused: losing it would cancel the recording. */}
         <Button size="sm" variant="primary" onMouseDown={event => event.preventDefault()} onClick={() => replace(action, conflict.key)}>
@@ -257,8 +256,7 @@ const ShortcutsSettings: React.FC<ShortcutsSettingsProps> = ({ layout = 'two-col
   return (
     // The section heading names this page, so the list is the only card.
     <section ref={sectionRef} className="space-y-2">
-      <div className="flex items-center justify-between gap-3 px-1">
-        <p className="min-w-0 text-xs" style={{ color: colors.textMuted }}>{t('settings.shortcuts.legend')}</p>
+      <div className="flex items-center justify-end gap-3 px-1">
         <Button variant="secondary" size="sm" className="flex-shrink-0" onClick={() => setShowResetConfirm(true)}>
           {t('settings.shortcuts.resetAll')}
         </Button>

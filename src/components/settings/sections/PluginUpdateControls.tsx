@@ -68,7 +68,6 @@ export default function PluginUpdateControls({ info, theme, busy, onUpdate, onSe
             <option value="stable">{t('pluginUpdates.stable')}</option><option value="prerelease">{t('pluginUpdates.prerelease')}</option>
           </select>
         </label>
-        <p>{t('pluginUpdates.sourceHint')}</p>
       </>}
       <Button size="sm" disabled={busy || ((kind === 'github' || kind === 'manifest') && !value.trim())} onClick={save}>{t('pluginUpdates.saveSource')}</Button>
     </div>

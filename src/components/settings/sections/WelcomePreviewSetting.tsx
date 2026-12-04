@@ -9,13 +9,8 @@ export default function WelcomePreviewSetting({ theme, onPreview }: { theme: Set
   return (
     <div className="settings-card r-card border" style={{ backgroundColor: colors.backgroundCard, borderColor: colors.borderLight }}>
       <div className="settings-row">
-        <div className="min-w-0">
-          <div className="settings-row__label" style={{ color: colors.textSecondary }}>{t('settings.welcomePreview')}</div>
-          <div id="welcome-preview-description" className="mt-0.5 text-xs" style={{ color: colors.textMuted }}>
-            {t('settings.welcomePreviewDesc')}
-          </div>
-        </div>
-        <Button size="sm" className="flex-shrink-0" aria-describedby="welcome-preview-description" onClick={onPreview}>
+        <span className="settings-row__label" style={{ color: colors.textSecondary }}>{t('settings.welcomePreview')}</span>
+        <Button size="sm" className="flex-shrink-0" onClick={onPreview}>
           {t('settings.welcomePreviewAction')}
         </Button>
       </div>

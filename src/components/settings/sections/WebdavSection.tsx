@@ -5,7 +5,7 @@ import Button from '../../ui/Button';
 import SettingsMessage from '../SettingsMessage';
 import type { SettingsMessageState } from '../hooks/useSettingsMessage';
 
-// Presentational WebDAV settings section used by the application settings panel.
+// Presentational 123Pan (WebDAV) settings section used by the application settings panel.
 
 interface WebdavSectionProps {
   theme: SettingsTheme;
@@ -23,8 +23,8 @@ interface WebdavSectionProps {
 }
 
 /**
- * WebDAV connection settings card. Pure presentational — all state and handlers
- * come from useWebdavSettings via props.
+ * 123Pan connection card, stored and spoken of as WebDAV underneath. Pure
+ * presentational: all state and handlers come from useWebdavSettings via props.
  */
 const WebdavSection: React.FC<WebdavSectionProps> = ({
   theme,
@@ -51,6 +51,7 @@ const WebdavSection: React.FC<WebdavSectionProps> = ({
           value={serverUrl}
           onChange={(e) => setServerUrl(e.target.value)}
           placeholder="https://webdav.123pan.cn/webdav"
+          aria-label={t('settingsDialog.webdavServerUrl')}
           className="w-full r-control py-2.5 px-3 text-sm focus:outline-none focus:ring-0 transition-all"
           style={inputStyle}
           onFocus={inputFocus}
@@ -61,6 +62,7 @@ const WebdavSection: React.FC<WebdavSectionProps> = ({
           value={username}
           onChange={(e) => setUsername(e.target.value)}
           placeholder={t('settingsDialog.webdavUsername')}
+          aria-label={t('settingsDialog.webdavUsername')}
           className="w-full r-control py-2.5 px-3 text-sm focus:outline-none focus:ring-0 transition-all"
           style={inputStyle}
           onFocus={inputFocus}
@@ -71,6 +73,7 @@ const WebdavSection: React.FC<WebdavSectionProps> = ({
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder={t('settingsDialog.webdavPassword')}
+          aria-label={t('settingsDialog.webdavPassword')}
           className="w-full r-control py-2.5 px-3 text-sm focus:outline-none focus:ring-0 transition-all"
           style={inputStyle}
           onFocus={inputFocus}

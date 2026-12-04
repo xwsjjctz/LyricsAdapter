@@ -4,11 +4,10 @@ import ShortcutsSettings from './ShortcutsSettings';
 import { useSectionScroll } from './hooks/useSectionScroll';
 import { useWebdavSettings } from './hooks/useWebdavSettings';
 import { useGDriveSettings } from './hooks/useGDriveSettings';
+import CloudSection from './sections/CloudSection';
 import FocusModeSection from './sections/FocusModeSection';
-import GDriveSection from './sections/GDriveSection';
 import GeneralSection from './sections/GeneralSection';
 import MusicPluginManager from './sections/MusicPluginManager';
-import WebdavSection from './sections/WebdavSection';
 import WelcomePreviewSetting from './sections/WelcomePreviewSetting';
 import { useCurrentTheme, useSettingsTheme } from './shared';
 
@@ -55,8 +54,8 @@ export default function SettingsView({ initialSection = 'general', initialBlock 
 
   useEffect(() => { sheetRef.current?.focus(); }, []);
 
-  // The cloud connect guide asks for the Drive or WebDAV card specifically;
-  // scroll it into view once the sheet has laid out.
+  // The cloud connect guide asks for the Drive or 123Pan panel specifically;
+  // CloudSection selects it and scrolls it into view once the sheet has laid out.
   useEffect(() => {
     if (!initialBlock) return;
     const frame = requestAnimationFrame(() => {
@@ -75,29 +74,7 @@ export default function SettingsView({ initialSection = 'general', initialBlock 
   const content: Record<SettingsSectionId, ReactNode> = {
     general: <GeneralSection theme={themeUtils} />,
     plugins: <MusicPluginManager theme={themeUtils} />,
-    cloud: (
-      <div className="space-y-4">
-        <div id="settings-block-webdav">
-          <WebdavSection
-            theme={themeUtils}
-            serverUrl={webdav.serverUrl}
-            username={webdav.username}
-            password={webdav.password}
-            message={webdav.message}
-            isTesting={webdav.isTesting}
-            isSaving={webdav.isSaving}
-            isDirty={webdav.isDirty}
-            setServerUrl={webdav.setServerUrl}
-            setUsername={webdav.setUsername}
-            setPassword={webdav.setPassword}
-            onSave={webdav.handleSave}
-          />
-        </div>
-        <div id="settings-block-gdrive">
-          <GDriveSection theme={themeUtils} gdrive={gdrive} />
-        </div>
-      </div>
-    ),
+    cloud: <CloudSection theme={themeUtils} webdav={webdav} gdrive={gdrive} initialBlock={initialBlock} />,
     focus: (
       <div className="space-y-5">
         <FocusModeSection theme={themeUtils} />

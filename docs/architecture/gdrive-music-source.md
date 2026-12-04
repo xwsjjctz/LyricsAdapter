@@ -9,6 +9,23 @@ Google Drive 是**内置云端存储源**，与 WebDAV 并列，共用 `cloud` �
 区分归属）。它不是音乐源插件：plug-in 契约（`src/shared/musicPlugin.ts`）不承载二进制流，
 Drive 的 token 与 Range 代理必须留在主进程。
 
+设置页只把 WebDAV 叫作 **123Pan**（面向用户的品牌名），底层契约不变：`source: 'webdav'`、
+`webdav-config`、`webdav-` 封面 id 与 IPC 通道名一律保持原样，老用户数据无损。
+
+## 设置页的云端面板
+
+- 云端区块顶部是一个**云源下拉**（`CloudSourceSelect`），列出 `123Pan` 与 `Google Drive`，
+  下方只渲染当前选中源的配置面板；默认跟随唯一已配置的源，否则 123Pan，
+  由云端引导跳转（`openSettings('cloud', 'gdrive' | 'webdav')`）时切到对应源。
+- 已保存且未标记不可达的源在选项右侧与触发器内显示绿色勾选图标
+  （web：Material `check_circle`；macOS 原生：SF Symbol `checkmark.circle.fill` + `systemGreenColor`）。
+- macOS 26+ 原生设置面板（`NativeSettings`）与 web 面板共用同一份 React 状态：
+  `nativeSettingsModel.cloudBlocks` 用原生 `NSPopUpButton` 做同一个云源下拉，
+  切换后展示 123Pan 表单或 Drive 面板（Client ID/Secret、授权/断开、账号、目录浏览、立即同步），
+  所有动作都经既有 `ipc:gdrive:*` 通道，token/secret 不进渲染进程。
+- 设置页不保留介绍性段落与图文引导：只留控件标题、`placeholder`、按钮文案与实时状态
+  （账号邮箱、同步进度、错误、版本号）。
+
 ## 分层
 
 ```
@@ -86,7 +103,6 @@ useLibrarySlots.replaceGDriveCloudTracks (唯一写入者)
 
 ## 已知限制 / 后续
 
-- 仅 macOS 26+ 的原生设置面板（`NativeSettings`）尚未接入 Drive 面板，web 设置面板覆盖其他平台。
 - 未做 Drive `changes` 增量 API：每次同步都重新列举目录（有 IndexedDB 指纹缓存兜底）。
 - 移除库内 Drive 曲目只是本地移除，下一次同步会重新加入（与 WebDAV 刷新语义一致）。
 - 断开会清除 token 与本地 Drive 缓存，但不会删除 `cloud` 槽内已有的 Drive 行；这些行在重新授权前

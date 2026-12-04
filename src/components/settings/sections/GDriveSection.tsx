@@ -7,7 +7,8 @@ import type { GDriveSettingsModel } from '../hooks/useGDriveSettings';
 
 // Presentational Google Drive settings card: bring-your-own OAuth client,
 // sign-in status, music-folder picker and manual sync. All state lives in
-// useGDriveSettings; this component only renders it.
+// useGDriveSettings; this component only renders it. The provider is already
+// named by the cloud source switcher above, so the card is only its controls.
 
 interface GDriveSectionProps {
   theme: SettingsTheme;
@@ -44,22 +45,6 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
 
   return (
     <section className="r-card p-4 border space-y-4" style={{ backgroundColor: colors.backgroundCard, borderColor: colors.borderLight }}>
-      <header className="space-y-1">
-        <h3 className="text-sm font-semibold" style={{ color: colors.textPrimary }}>
-          {t('settingsDialog.gdriveTitle')}
-        </h3>
-        <p className="text-xs" style={{ color: colors.textMuted }}>
-          {t('settingsDialog.gdriveIntro')}
-        </p>
-      </header>
-
-      <ol className="text-xs space-y-1 list-decimal pl-4" style={{ color: colors.textMuted }}>
-        <li>{t('settingsDialog.gdriveStep1')}</li>
-        <li>{t('settingsDialog.gdriveStep2')}</li>
-        <li>{t('settingsDialog.gdriveStep3')}</li>
-        <li>{t('settingsDialog.gdriveStep4')}</li>
-      </ol>
-
       <div className="space-y-3">
         <label className="block text-xs" style={{ color: colors.textSecondary }} htmlFor="gdrive-client-id">
           {t('settingsDialog.gdriveClientId')}
