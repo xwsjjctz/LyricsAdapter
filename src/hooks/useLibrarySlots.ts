@@ -159,21 +159,26 @@ export function useLibrarySlots(store: LibraryStateStore) {
     setSlots(prev => {
       const cloud = prev.cloud;
 
-      // incoming（扫描结果）是云端成员基准。prev 中被同 id 或同名扫描版覆盖的剔除；
-      // 但保留 incoming 未命中的 prev 独有项（如刚上传、PROPFIND 尚未返回的竞态，避免被误删）。
-      // incoming 为空（清缓存 / 服务器无文件）时直接清空，不再保留 prev。
+      // The scan result is the WebDAV membership baseline. Rows owned by other
+      // cloud providers in the same slot (Google Drive) are never added,
+      // removed or replaced from a WebDAV scan.
       const incomingIds = new Set(tracks.map(t => t.id));
+      const otherSources = cloud.tracks.filter(t => t.source !== 'webdav' && !incomingIds.has(t.id));
       const incomingNames = new Set(
         tracks.filter(t => t.source === 'webdav' && t.fileName).map(t => t.fileName!)
       );
+      // incoming（扫描结果）是云端成员基准。prev 中被同 id 或同名扫描版覆盖的剔除；
+      // 但保留 incoming 未命中的 prev 独有项（如刚上传、PROPFIND 尚未返回的竞态，避免被误删）。
+      // incoming 为空（清缓存 / 服务器无文件）时直接清空 WebDAV 成员，不再保留 prev。
       const keptFromPrev = tracks.length > 0 ? cloud.tracks.filter(t => {
+        if (t.source !== 'webdav') return false;
         if (incomingIds.has(t.id)) return false; // 同 id：用扫描版
-        if (t.source === 'webdav' && t.fileName && incomingNames.has(t.fileName)) return false; // 同名：用扫描版（兼容上传/扫描 id 分裂）
+        if (t.fileName && incomingNames.has(t.fileName)) return false; // 同名：用扫描版（兼容上传/扫描 id 分裂）
         return true; // incoming 没有 → prev 独有，保留
       }) : [];
 
       // 按上传时间（lastModified）升序排序：最新上传的在最底部。
-      const sorted = sortCloudTracks([...tracks, ...keptFromPrev]);
+      const sorted = sortCloudTracks([...tracks, ...keptFromPrev, ...otherSources]);
 
       return {
         ...prev,
@@ -192,10 +197,13 @@ export function useLibrarySlots(store: LibraryStateStore) {
         : null;
 
       const filtered = cloud.tracks.filter(t => {
+        // Rows from other cloud providers (Google Drive) keep their membership.
+        if (t.source !== 'webdav') return true;
         if (!removedSet.has(t.id)) return true;
         if (t.id === currentPlayingId) return true;
         return false;
       }).map(t => {
+        if (t.source !== 'webdav') return t;
         if (removedSet.has(t.id) && t.id === currentPlayingId) {
           return { ...t, available: false };
         }
@@ -234,6 +242,39 @@ export function useLibrarySlots(store: LibraryStateStore) {
 
       // 按上传时间（lastModified）升序排序：最新上传的在最底部。
       const sorted = sortCloudTracks([...merged, ...newAdded]);
+
+      return {
+        ...prev,
+        cloud: { ...cloud, tracks: sorted, currentTrackIndex: reindexCurrent(cloud, sorted) },
+      };
+    });
+  }, [setSlots]);
+
+  /**
+   * Replace the Google Drive membership of the cloud slot.
+   *
+   * A Drive scan is authoritative for Drive rows only: WebDAV rows sharing the
+   * slot survive untouched, so the two providers can never delete each other's
+   * tracks. A Drive row that disappears while it is still playing is kept and
+   * marked unavailable instead of vanishing mid-track.
+   */
+  const replaceGDriveCloudTracks = useCallback((tracks: Track[]) => {
+    setSlots(prev => {
+      const cloud = prev.cloud;
+      const incomingIds = new Set(tracks.map(t => t.id));
+      const currentPlayingId = cloud.currentTrackIndex >= 0 && cloud.currentTrackIndex < cloud.tracks.length
+        ? cloud.tracks[cloud.currentTrackIndex]!.id
+        : null;
+      const otherSources = cloud.tracks.filter(t => t.source !== 'gdrive');
+      const removedPlaying = currentPlayingId && !incomingIds.has(currentPlayingId)
+        ? cloud.tracks.find(t => t.id === currentPlayingId && t.source === 'gdrive')
+        : undefined;
+
+      const sorted = sortCloudTracks([
+        ...otherSources,
+        ...tracks,
+        ...(removedPlaying ? [{ ...removedPlaying, available: false }] : []),
+      ]);
 
       return {
         ...prev,
@@ -399,6 +440,7 @@ export function useLibrarySlots(store: LibraryStateStore) {
     setActiveCategorySelection,
     loadCloudTracks,
     mergeCloudTracks,
+    replaceGDriveCloudTracks,
     updateCloudTracks,
     updateLocalTracks,
     addOnlineTrack,

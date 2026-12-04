@@ -1,6 +1,7 @@
 import type { MetaJson, Track } from '../../types';
 import type { WebDAVFile } from './webdavClient';
 import type { ChunkEntry, ManifestEntry } from './metadataFolderService';
+import { parseArtistTitleFromFilename } from '../../shared/audioFileName';
 
 /** Pure mapping between WebDAV listings, cached metadata and library tracks. */
 
@@ -108,20 +109,10 @@ export function isCacheValid(cached: CachedMetadata, file: WebDAVFile): boolean 
   return cached.fileSize === file.size && cached.lastModified === file.lastModified;
 }
 
-export function parseArtistTitleFromFilename(filename: string): { artist: string; title: string } {
-  const name = filename.replace(/\.[^/.]+$/, '');
-  const patterns = [
-    /^(.+?)\s*[-–—]\s*(.+)$/,
-    /^(.+?)\s*_\s*(.+)$/,
-  ];
-  for (const p of patterns) {
-    const match = name.match(p);
-    if (match) {
-      return { artist: match[1]!.trim(), title: match[2]!.trim() };
-    }
-  }
-  return { artist: 'Unknown Artist', title: name };
-}
+// The parser is shared with the Google Drive source; re-exported so existing
+// `import { parseArtistTitleFromFilename } from './trackMapping'` call sites
+// and tests keep working.
+export { parseArtistTitleFromFilename } from '../../shared/audioFileName';
 
 /** 文件名降级兜底：从文件名解析 artist/title，返回 duration=0 的 CachedMetadata */
 export function fallbackToFilename(file: WebDAVFile): CachedMetadata {

@@ -30,8 +30,8 @@ function serializeTrack(track: Track): any {
     available: track.available ?? true,
     source: track.source,
     webdavPath: track.webdavPath || '',
-    gdriveFileId: track.gdriveFileId || '',
-    gdriveLrcFileId: track.gdriveLrcFileId || '',
+    ...(track.gdriveFileId ? { gdriveFileId: track.gdriveFileId } : {}),
+    ...(track.gdriveLrcFileId ? { gdriveLrcFileId: track.gdriveLrcFileId } : {}),
     songmid: track.songmid || '',
   };
 }

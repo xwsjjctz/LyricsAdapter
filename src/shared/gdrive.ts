@@ -39,14 +39,14 @@ export function gdriveTrackId(fileId: string): string {
 }
 
 /** True for the id of a Drive-backed track. */
-export function isGDriveTrackId(trackId: string | undefined | null): boolean {
+export function isGDriveTrackId(trackId: string | undefined | null): trackId is string {
   return typeof trackId === 'string' && trackId.startsWith(GDRIVE_TRACK_ID_PREFIX);
 }
 
 /** The Drive file id carried by a `gdrive-<fileId>` track id, or null. */
 export function gdriveFileIdFromTrackId(trackId: string | undefined | null): string | null {
   if (!isGDriveTrackId(trackId)) return null;
-  const fileId = trackId!.slice(GDRIVE_TRACK_ID_PREFIX.length);
+  const fileId = trackId.slice(GDRIVE_TRACK_ID_PREFIX.length);
   return isValidGDriveFileId(fileId) ? fileId : null;
 }
 

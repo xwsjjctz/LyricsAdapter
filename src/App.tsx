@@ -29,6 +29,8 @@ import { useImportViewModel } from './viewmodels/useImportViewModel';
 import { useCloudViewModel } from './viewmodels/useCloudViewModel';
 import { usePlaylistViewModel } from './viewmodels/usePlaylistViewModel';
 import { useLibraryCloudSync } from './hooks/useLibraryCloudSync';
+import { useGoogleDriveSync } from './hooks/useGoogleDriveSync';
+import { gdriveSyncService } from './services/gdrive/gdriveSyncService';
 import { useMediaSession } from './hooks/useMediaSession';
 import { useSystemLyrics } from './hooks/useSystemLyrics';
 import { useLyricsAutoMatch } from './hooks/useLyricsAutoMatch';
@@ -68,6 +70,7 @@ const AppContent: React.FC = () => {
     setActiveTracks,
     loadCloudTracks,
     mergeCloudTracks,
+    replaceGDriveCloudTracks,
     updateLocalTracks,
     addOnlineTrack,
     updateOnlineTracks,
@@ -393,9 +396,28 @@ const AppContent: React.FC = () => {
     onLoadCloudTracks: loadCloudTracks,
     onMergeCloudTracks: mergeCloudTracks,
   });
+  // Google Drive shares the cloud slot with WebDAV but syncs its own membership.
+  const gdriveSyncState = useGoogleDriveSync({
+    dataSource: viewSlot,
+    onReplaceGDriveTracks: replaceGDriveCloudTracks,
+  });
+  const refreshCloudTracks = cloudSync.refreshCloudTracks;
+  // The cloud view's refresh button refreshes both providers of that slot; each
+  // one only rewrites its own rows.
+  const refreshCloud = useCallback(async () => {
+    await Promise.allSettled([
+      refreshCloudTracks(),
+      gdriveSyncService.syncIfConfigured(),
+    ]);
+  }, [refreshCloudTracks]);
+  // The cloud progress bar serves whichever provider is currently loading.
+  const cloudLoadProgress = cloudSync.loadProgress
+    ?? (gdriveSyncState.status === 'syncing' && gdriveSyncState.total > 0
+      ? { loaded: gdriveSyncState.loaded, total: gdriveSyncState.total }
+      : null);
   const cloud = useCloudViewModel({
-    loadProgress: cloudSync.loadProgress,
-    refresh: cloudSync.refreshCloudTracks,
+    loadProgress: cloudLoadProgress,
+    refresh: refreshCloud,
   });
 
   // The playlist lyrics sliding-window effect (current ± 1 prefetch + eviction)

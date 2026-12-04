@@ -1,0 +1,291 @@
+import type { Track } from '../../types';
+import { getDesktopAPI, type DesktopAPI } from '../desktopAdapter';
+import { logger } from '../logger';
+import { indexedDBStorage } from '../storage/indexedDBStorage';
+import type { GDriveAudioFile, GDriveStatus } from '../../shared/gdrive';
+import { readGDriveMetadata } from './gdriveMetadataReader';
+import {
+  buildGDriveSnapshot,
+  diffGDriveFiles,
+  enrichGDriveTrack,
+  fileToGDriveTrack,
+  isGDriveCacheValid,
+} from './trackMapping';
+import type { GDriveCachedMetadata } from './types';
+
+/**
+ * Google Drive library synchronization.
+ *
+ * Discovery runs in the main process (`ipc:gdrive:scanFolder`); this service
+ * diffs the listing against the IndexedDB snapshot, parses only added or
+ * changed files over short ranges, and hands the resulting cloud-slot rows to
+ * whichever slot writer registered itself from the composition root. It never
+ * touches WebDAV rows: the two providers share the cloud slot by source, and
+ * each sync only replaces its own members.
+ */
+
+const PARSE_CONCURRENCY = 3;
+/** Minimum gap between progressive cloud-slot updates during a long parse. */
+const PROGRESS_APPLY_INTERVAL_MS = 750;
+
+export interface GDriveSyncSummary {
+  total: number;
+  added: number;
+  removed: number;
+  updated: number;
+  parsed: number;
+}
+
+export type GDriveSyncStatus = 'idle' | 'syncing' | 'done' | 'error';
+
+export interface GDriveSyncState {
+  status: GDriveSyncStatus;
+  /** Human-readable progress or failure text; empty while idle. */
+  message: string;
+  loaded: number;
+  total: number;
+  summary: GDriveSyncSummary | null;
+  lastSyncAt: number | null;
+}
+
+const INITIAL_STATE: GDriveSyncState = {
+  status: 'idle',
+  message: '',
+  loaded: 0,
+  total: 0,
+  summary: null,
+  lastSyncAt: null,
+};
+
+type GDriveSyncListener = (state: GDriveSyncState) => void;
+type GDriveTrackApplier = (tracks: Track[]) => void;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export class GDriveSyncService {
+  private state: GDriveSyncState = INITIAL_STATE;
+  private readonly listeners = new Set<GDriveSyncListener>();
+  private applier: GDriveTrackApplier | null = null;
+  private inFlight: Promise<GDriveSyncState> | null = null;
+
+  getState(): GDriveSyncState {
+    return this.state;
+  }
+
+  subscribe(listener: GDriveSyncListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** The composition root registers the cloud-slot writer; null unregisters it. */
+  setApplier(applier: GDriveTrackApplier | null): void {
+    this.applier = applier;
+  }
+
+  private patch(patch: Partial<GDriveSyncState>): void {
+    this.state = { ...this.state, ...patch };
+    for (const listener of this.listeners) listener(this.state);
+  }
+
+  /** Renderer status of the stored Drive configuration; null in browser mode. */
+  async getStatus(): Promise<GDriveStatus | null> {
+    const api = getDesktopAPI();
+    if (!api) return null;
+    try {
+      return await api.gdriveGetStatus();
+    } catch (error) {
+      logger.warn('[GDriveSync] Status lookup failed:', error);
+      return null;
+    }
+  }
+
+  /** Syncs only when a folder is selected and the account is authorized. */
+  async syncIfConfigured(): Promise<GDriveSyncState | null> {
+    const status = await this.getStatus();
+    if (!status?.configured || !status.authorized || !status.folderId) return null;
+    return this.syncNow();
+  }
+
+  /** Manual sync (settings button, debug command); concurrent calls share one run. */
+  syncNow(): Promise<GDriveSyncState> {
+    if (this.inFlight) return this.inFlight;
+    const run = this.run().finally(() => {
+      if (this.inFlight === run) this.inFlight = null;
+    });
+    this.inFlight = run;
+    return run;
+  }
+
+  /** Forgets every cached Drive entry; the next sync reparses from scratch. */
+  async clearCache(): Promise<void> {
+    await indexedDBStorage.clearGDriveMetadata();
+    await indexedDBStorage.clearGDriveFileListSnapshot();
+  }
+
+  private async run(): Promise<GDriveSyncState> {
+    const api = getDesktopAPI();
+    if (!api) {
+      this.patch({ status: 'error', message: 'Google Drive is available in the desktop app only' });
+      return this.state;
+    }
+
+    this.patch({ status: 'syncing', message: '', loaded: 0, total: 0 });
+
+    try {
+      const status = await this.requireAuthorized(api);
+      const files = await api.gdriveScanFolder(status.folderId ?? undefined);
+
+      if (files.length === 0) {
+        await this.clearCache();
+        this.applier?.([]);
+        this.patch({
+          status: 'done',
+          message: '',
+          loaded: 0,
+          total: 0,
+          summary: { total: 0, added: 0, removed: 0, updated: 0, parsed: 0 },
+          lastSyncAt: Date.now(),
+        });
+        return this.state;
+      }
+
+      this.patch({ total: files.length });
+      const tracks = await this.buildTracks(files, next => this.applier?.(next));
+      this.applier?.(tracks);
+
+      const summary = this.state.summary;
+      this.patch({ status: 'done', loaded: files.length, lastSyncAt: Date.now(), summary });
+      logger.info(
+        '[GDriveSync] Synced'
+        + ` ${files.length} files (added=${summary?.added ?? 0} removed=${summary?.removed ?? 0}`
+        + ` updated=${summary?.updated ?? 0} parsed=${summary?.parsed ?? 0})`,
+      );
+      return this.state;
+    } catch (error) {
+      const message = errorMessage(error);
+      logger.warn('[GDriveSync] Sync failed:', message);
+      this.patch({ status: 'error', message });
+      return this.state;
+    }
+  }
+
+  /** Reads the stored configuration and fails clearly when it cannot sync yet. */
+  private async requireAuthorized(api: DesktopAPI): Promise<GDriveStatus> {
+    const status = await api.gdriveGetStatus();
+    if (!status.configured) throw new Error('Google Drive OAuth client ID is not configured');
+    if (!status.authorized) throw new Error('Google Drive account is not connected');
+    if (!status.folderId) throw new Error('No Google Drive music folder is selected');
+    return status;
+  }
+
+  /**
+   * Diffs the listing against the cached snapshot and metadata, parses only
+   * what changed, and returns cloud-slot rows in listing order. Unchanged
+   * files never touch the network: their cached tags, cover and duration are
+   * reused as-is. `applyProgress` receives the rows built so far (throttled)
+   * so the library can list immediately and fill covers in as they parse.
+   */
+  private async buildTracks(
+    files: readonly GDriveAudioFile[],
+    applyProgress: (tracks: Track[]) => void,
+  ): Promise<Track[]> {
+    await indexedDBStorage.initialize();
+    const [snapshot, cachedMetadata] = await Promise.all([
+      indexedDBStorage.getGDriveFileListSnapshot(),
+      indexedDBStorage.getAllGDriveMetadata(),
+    ]);
+
+    const diff = diffGDriveFiles(files, snapshot);
+    logger.info(
+      '[GDriveSync] Diff: added=' + diff.added.length
+      + ' changed=' + diff.changed.length
+      + ' unchanged=' + diff.unchanged.length
+      + ' removed=' + diff.removedIds.length,
+    );
+
+    const tracksById = new Map<string, Track>();
+    const metadata: Record<string, GDriveCachedMetadata> = {};
+    // A file needs a network read when its fingerprint changed, and also when
+    // its cached tags went missing (e.g. after clearing only the metadata store).
+    const needsParse = new Set<string>([
+      ...diff.added.map(file => file.id),
+      ...diff.changed.map(file => file.id),
+    ]);
+    const toParse: GDriveAudioFile[] = [];
+    let loaded = 0;
+
+    // Seed every row now: cached files carry their tags already, new ones show
+    // their name-derived title until the first range read completes.
+    for (const file of files) {
+      const cached = cachedMetadata[file.id];
+      if (!needsParse.has(file.id) && isGDriveCacheValid(cached, file)) {
+        metadata[file.id] = cached!;
+        tracksById.set(file.id, enrichGDriveTrack(fileToGDriveTrack(file), cached!));
+        loaded++;
+      } else {
+        toParse.push(file);
+        tracksById.set(file.id, fileToGDriveTrack(file));
+      }
+    }
+    this.patch({ loaded });
+    const orderedTracks = (): Track[] => files
+      .map(file => tracksById.get(file.id))
+      .filter((track): track is Track => track !== undefined);
+    applyProgress(orderedTracks());
+
+    let parsed = 0;
+    let lastProgressAt = Date.now();
+    for (let index = 0; index < toParse.length; index += PARSE_CONCURRENCY) {
+      const batch = toParse.slice(index, index + PARSE_CONCURRENCY);
+      const results = await Promise.allSettled(batch.map(async file => ({
+        file,
+        meta: await readGDriveMetadata(file),
+      })));
+
+      for (const [batchIndex, result] of results.entries()) {
+        const file = batch[batchIndex];
+        if (!file) continue;
+        if (result.status !== 'fulfilled') {
+          logger.warn('[GDriveSync] Metadata parse failed for', file.name, '-', errorMessage(result.reason));
+          continue;
+        }
+        const { meta } = result.value;
+        parsed++;
+        // A file whose tags could not be read keeps its name-derived row, and
+        // its fingerprint is not cached so the next sync retries it.
+        if (meta.title || meta.duration > 0) {
+          metadata[file.id] = meta;
+        }
+        tracksById.set(file.id, enrichGDriveTrack(fileToGDriveTrack(file), meta));
+      }
+
+      loaded += batch.length;
+      this.patch({ loaded: Math.min(loaded, files.length) });
+      // Covers should appear as they parse, but not one store commit per file.
+      if (Date.now() - lastProgressAt >= PROGRESS_APPLY_INTERVAL_MS) {
+        lastProgressAt = Date.now();
+        applyProgress(orderedTracks());
+      }
+    }
+
+    await indexedDBStorage.replaceAllGDriveMetadata(metadata);
+    await indexedDBStorage.setGDriveFileListSnapshot(buildGDriveSnapshot(files));
+    this.patch({
+      summary: {
+        total: files.length,
+        added: diff.added.length,
+        removed: diff.removedIds.length,
+        updated: diff.changed.length,
+        parsed,
+      },
+    });
+
+    return orderedTracks();
+  }
+}
+
+export const gdriveSyncService = new GDriveSyncService();

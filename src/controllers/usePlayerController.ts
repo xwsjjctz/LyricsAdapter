@@ -367,7 +367,8 @@ export function usePlayerController(options: PlayerControllerOptions) {
   // Same active+view slot → simple selection; cross-slot → save time, switch
   // active slot, autoplay; cross-view only → select and sync the view below.
   const handleSearchNavigate = useCallback((track: Track) => {
-    const targetSlot: 'local' | 'cloud' = track.source === 'webdav' ? 'cloud' : 'local';
+    // WebDAV and Google Drive rows both live in the cloud slot.
+    const targetSlot: 'local' | 'cloud' = track.source === 'webdav' || track.source === 'gdrive' ? 'cloud' : 'local';
     const targetTracks = targetSlot === 'local' ? localTracks : cloudTracks;
     const idx = targetTracks.findIndex(t => t.id === track.id);
     if (idx < 0) return;

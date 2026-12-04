@@ -173,7 +173,7 @@ export function useLibraryLoad({
           ...(song.wordLyricsFormat != null ? { wordLyricsFormat: song.wordLyricsFormat } : {}),
           coverUrl,
           audioUrl: '',
-          source: (isGDrive ? 'gdrive' : 'webdav') as const,
+          source: isGDrive ? 'gdrive' : 'webdav',
           ...(isGDrive
             ? {
                 gdriveFileId,
