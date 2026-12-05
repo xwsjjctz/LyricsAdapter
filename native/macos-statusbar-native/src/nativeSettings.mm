@@ -246,6 +246,26 @@ void Arrange(NSStackView* stack, NSArray<NSView*>* views, BOOL fill) {
     objc_setAssociatedObject(view, &kFillConstraint, constraint, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
 }
+/**
+ * Drops a fill an earlier shape gave `view` or the stacks it arranged, so a
+ * rebuilt shape is not still held by the widths the old one imposed.
+ */
+void Unfill(NSView* view) {
+  NSLayoutConstraint* constraint = objc_getAssociatedObject(view, &kFillConstraint);
+  if (constraint) { constraint.active = NO; objc_setAssociatedObject(view, &kFillConstraint, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+  if ([view isKindOfClass:NSStackView.class]) for (NSView* child in ((NSStackView*)view).arrangedSubviews) Unfill(child);
+}
+/**
+ * Whether a row's controls can take spare width. A field or a slider can, while
+ * buttons and recorders hold their title at required priority: a row of only
+ * those hugs its content and would shrink whatever fills the sheet around it.
+ */
+BOOL Stretchable(NSArray<NSView*>* views) {
+  for (NSView* view in views) {
+    if ([view contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationHorizontal] < NSLayoutPriorityRequired) return YES;
+  }
+  return NO;
+}
 /** Draws a QR code's modules sharp at any size. */
 NSImage* Pixelated(NSImage* source, CGFloat size) {
   return [NSImage imageWithSize:NSMakeSize(size, size) flipped:NO drawingHandler:^BOOL(NSRect rect) {
@@ -365,12 +385,13 @@ API_AVAILABLE(macos(26.0))
 }
 - (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; [self refreshColors]; }
 /** Builds the arrangement for a layout once; later snapshots only change contents. */
-- (void)buildShape:(NSString*)layout inCard:(BOOL)inCard textless:(BOOL)textless {
+- (void)buildShape:(NSString*)layout inCard:(BOOL)inCard textless:(BOOL)textless stretch:(BOOL)stretch {
   using namespace NativeSettings;
-  NSString* shape = [NSString stringWithFormat:@"%@/%d/%d", layout, inCard, textless];
+  // The relief a row needs depends on whether its controls can stretch, so that joins the shape.
+  NSString* shape = [NSString stringWithFormat:@"%@/%d/%d/%d", layout, inCard, textless, stretch];
   if ([shape isEqualToString:self.shape]) return;
   self.shape = shape;
-  for (NSView* view in [self.stack.arrangedSubviews copy]) { [self.stack removeArrangedSubview:view]; [view removeFromSuperview]; }
+  for (NSView* view in [self.stack.arrangedSubviews copy]) { [self.stack removeArrangedSubview:view]; Unfill(view); [view removeFromSuperview]; }
   self.stack.edgeInsets = inCard ? NSEdgeInsetsMake(9, 12, 9, 12) : NSEdgeInsetsMake(3, 0, 3, 0);
   self.stack.alignment = [layout isEqualToString:@"center"] ? NSLayoutAttributeCenterX : NSLayoutAttributeLeading;
   if ([layout isEqualToString:@"inline"]) {
@@ -381,7 +402,17 @@ API_AVAILABLE(macos(26.0))
     Arrange(self.stack, @[line, self.footnote], YES);
   } else if ([layout isEqualToString:@"stacked"]) {
     Arrange(self.text, @[self.title, self.detail], YES);
-    Arrange(self.stack, @[self.text, self.controls, self.footnote], YES);
+    if (stretch) {
+      // A field or slider gives way, so the controls fill the card on their own.
+      Arrange(self.stack, @[self.text, self.controls, self.footnote], YES);
+    } else {
+      // A row of buttons keeps its natural width on the leading side and a spacer
+      // carries the rest, as in `actions`: filled directly, the buttons' required
+      // hugging would break the card's fill and squeeze the whole panel.
+      NSStackView* line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8);
+      Arrange(line, @[self.controls, Spacer()], NO);
+      Arrange(self.stack, @[self.text, line, self.footnote], YES);
+    }
   } else if ([layout isEqualToString:@"message"]) {
     NSStackView* line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 6); line.alignment = NSLayoutAttributeTop;
     Arrange(line, @[self.mark, self.title], NO);
@@ -399,8 +430,9 @@ API_AVAILABLE(macos(26.0))
 - (void)applyRow:(NSDictionary*)row source:(id<LASettingsControlSource>)source inCard:(BOOL)inCard separator:(BOOL)separator {
   using namespace NativeSettings;
   NSString* layout = Str(row, @"layout");
+  // Named so a test can measure a row against its card.
+  self.accessibilityIdentifier = [@"native-settings-row-" stringByAppendingString:Str(row, @"id")];
   NSString* title = Str(row, @"title"), *detail = Str(row, @"detail"), *footnote = Str(row, @"footnote"), *tone = Str(row, @"tone");
-  [self buildShape:layout inCard:inCard textless:title.length == 0 && detail.length == 0];
   self.separator.hidden = !separator;
   BOOL subheading = [layout isEqualToString:@"subheading"];
   BOOL plainText = [layout isEqualToString:@"note"] || [layout isEqualToString:@"message"];
@@ -417,6 +449,7 @@ API_AVAILABLE(macos(26.0))
     self.mark.contentTintColor = ToneColor(tone);
   }
   NSArray<NSView*>* views = [source controlViewsFor:List(row, @"controls") row:Str(row, @"id")];
+  [self buildShape:layout inCard:inCard textless:title.length == 0 && detail.length == 0 stretch:Stretchable(views)];
   Arrange(self.controls, views, NO);
   self.controls.hidden = views.count == 0;
 }
@@ -459,6 +492,8 @@ API_AVAILABLE(macos(26.0))
 - (void)applyBlock:(NSDictionary*)block source:(id<LASettingsControlSource>)source {
   using namespace NativeSettings;
   BOOL carded = [Str(block, @"kind") isEqualToString:@"card"];
+  // Named so a test can measure the card (and the rows in it) against the sheet.
+  self.card.accessibilityIdentifier = [@"native-settings-card-" stringByAppendingString:Str(block, @"id")];
   if (carded != self.carded) { self.carded = carded; self.rows.spacing = carded ? 0 : 2; [self refreshColors]; }
   NSString* heading = Str(block, @"heading");
   SetText(self.heading, heading);
