@@ -679,11 +679,11 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
       {/* Reserve only the desktop window controls; the list has no outer padding. */}
       {titleBarHeight > 0 && <div aria-hidden="true" className="flex-shrink-0" style={{ height: titleBarHeight }} />}
 
-      {/* Active progress, selection controls and column labels stay above the scrolling rows. */}
+      {/* Active progress (fallback when no collection header is shown) and selection controls. */}
       <div className="flex-shrink-0">
-      {progress && (
-        <div className="px-4 py-2 text-sm" style={{ color: colors.textMuted }}>
-          <p>{t(importProgress ? 'library.importing' : 'library.loadingMetadata')} {progress.loaded}/{progress.total}</p>
+      {progress && !(filterType === 'default' && collection) && (
+        <div className="px-4 py-2 text-sm" style={{ color: colors.textMuted }} role="status" aria-live="polite">
+          <p>{t(importProgress ? 'library.importing' : 'library.loadingMetadata')}{progress.total > 0 ? ` ${Math.min(progress.loaded, progress.total)}/${progress.total}` : ''}</p>
           <div className="mt-1 overflow-hidden" style={{ backgroundColor: 'var(--theme-control-slider-track)', height: 'var(--theme-progress-height)', borderRadius: 'var(--theme-progress-radius)' }}>
             <div className="h-full transition-all duration-300" style={{
               width: `${progress.total > 0 ? Math.min(100, Math.max(0, progress.loaded / progress.total * 100)) : 0}%`,
@@ -704,10 +704,15 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
         // The collection and the column labels stay put; only the songs scroll.
         // Wide lists put the collection in a column beside the songs.
         <div className="library-body">
-        {collection && tracks.length > 0 && (
+        {collection && (tracks.length > 0 || progress != null) && (
           <LibraryCollectionHeader
             collection={collection}
             tracks={tracks}
+            progress={progress ? {
+              label: t(importProgress ? 'library.importing' : 'library.loadingMetadata'),
+              loaded: progress.loaded,
+              total: progress.total,
+            } : null}
             onDoubleClick={handleScrollToTop}
           />
         )}
@@ -802,6 +807,14 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
                   </div>
                 ))}
               </div>
+            ) : progress != null ? (
+              <div
+                className="library-empty-stage"
+                aria-busy="true"
+                aria-label={t(importProgress ? 'library.importing' : 'library.loadingMetadata')}
+                data-testid="library-loading-stage"
+                style={{ '--empty-bottom-inset': `${bottomInset}px` } as React.CSSProperties}
+              />
             ) : (
               <div
                 className="library-empty-stage"

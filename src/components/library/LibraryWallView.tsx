@@ -156,7 +156,8 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
   const progress = importProgress ?? (dataSource === 'cloud' ? loadProgress : null);
   const progressLabel = importProgress
     ? `${t('library.importing')} ${importProgress.loaded}/${importProgress.total}`
-    : progress ? `${t('library.loadingMetadata')}${progress.loaded}/${progress.total}` : '';
+    : progress ? `${t('library.loadingMetadata')} ${progress.loaded}/${progress.total}` : '';
+  const isLoadingEmpty = progress != null && tracks.length === 0;
 
   // Unified empty states for every slot, shared with the traditional list view.
   const cloudEmptyActions: EmptyStateAction[] = [];
@@ -245,7 +246,7 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
         sourceKey={sourceKey}
         currentTrackId={currentTrackId}
         nowPlayingAnimated={nowPlayingAnimated}
-        loading={playlistLoading}
+        loading={playlistLoading || isLoadingEmpty}
         emptyLabel={emptyLabel}
         loadingLabel={t('common.loading')}
         hasMore={playlistHasMore}

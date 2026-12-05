@@ -31,8 +31,6 @@ import type { GDriveCachedMetadata } from './types';
  */
 
 const PARSE_CONCURRENCY = 3;
-/** Minimum gap between progressive cloud-slot updates during a long parse. */
-const PROGRESS_APPLY_INTERVAL_MS = 750;
 /** Cover-existence checks are one local stat each; keep them bounded. */
 const COVER_CHECK_CONCURRENCY = 6;
 
@@ -316,8 +314,8 @@ export class GDriveSyncService {
    * Diffs the listing against the cached snapshot and metadata, parses only
    * what changed, and returns cloud-slot rows in listing order. Unchanged
    * files never touch the network: their cached tags, cover and duration are
-   * reused as-is. `applyProgress` receives the rows built so far (throttled)
-   * so the library can list immediately and fill covers in as they parse.
+   * reused immediately. Uncached files are withheld until their metadata and
+   * cover finish parsing, then enqueued one by one in listing order.
    *
    * A superseded run stops before writing caches, so an old listing can never
    * become the new snapshot.
@@ -371,8 +369,8 @@ export class GDriveSyncService {
     const toParse: GDriveAudioFile[] = [];
     let loaded = 0;
 
-    // Seed every row now: cached files carry their tags already, new ones show
-    // their name-derived title until the first range read completes.
+    // Seed only files whose cached metadata and cover are already complete.
+    // Uncached files wait until their own parse finishes instead of filling the list with 0:00 placeholders.
     for (const file of files) {
       const cached = cachedMetadata[file.id];
       if (!needsParse.has(file.id) && isGDriveCacheValid(cached, file)) {
@@ -381,7 +379,6 @@ export class GDriveSyncService {
         loaded++;
       } else {
         toParse.push(file);
-        tracksById.set(file.id, fileToGDriveTrack(file));
       }
     }
     this.patchRun(runId, { loaded });
@@ -391,41 +388,41 @@ export class GDriveSyncService {
     applyProgress(orderedTracks());
 
     let parsed = 0;
-    let lastProgressAt = Date.now();
-    for (let index = 0; index < toParse.length; index += PARSE_CONCURRENCY) {
-      this.assertCurrentRun(runId);
-      const batch = toParse.slice(index, index + PARSE_CONCURRENCY);
-      const results = await Promise.allSettled(batch.map(async file => ({
-        file,
-        meta: await readGDriveMetadata(file),
-      })));
-      this.assertCurrentRun(runId);
-
-      for (const [batchIndex, result] of results.entries()) {
-        const file = batch[batchIndex];
+    let nextIndex = 0;
+    const workerCount = Math.min(PARSE_CONCURRENCY, toParse.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (nextIndex < toParse.length) {
+        if (runId !== this.runCounter) return;
+        const file = toParse[nextIndex++];
         if (!file) continue;
-        if (result.status !== 'fulfilled') {
-          logger.warn('[GDriveSync] Metadata parse failed for', file.name, '-', errorMessage(result.reason));
-          continue;
-        }
-        const { meta } = result.value;
-        parsed++;
-        // A file whose tags could not be read keeps its name-derived row, and
-        // its fingerprint is not cached so the next sync retries it.
-        if (meta.title || meta.duration > 0) {
-          metadata[file.id] = meta;
-        }
-        tracksById.set(file.id, enrichGDriveTrack(fileToGDriveTrack(file), meta));
-      }
 
-      loaded += batch.length;
-      this.patchRun(runId, { loaded: Math.min(loaded, files.length) });
-      // Covers should appear as they parse, but not one store commit per file.
-      if (Date.now() - lastProgressAt >= PROGRESS_APPLY_INTERVAL_MS) {
-        lastProgressAt = Date.now();
+        let track: Track;
+        try {
+          const meta = await readGDriveMetadata(file);
+          if (runId !== this.runCounter) return;
+          parsed++;
+          // A file whose tags could not be read falls back to its name-derived row
+          // only after the parse attempt ends, and is not cached so the next sync retries it.
+          if (meta.title || meta.duration > 0) {
+            metadata[file.id] = meta;
+            track = enrichGDriveTrack(fileToGDriveTrack(file), meta);
+          } else {
+            track = fileToGDriveTrack(file);
+          }
+        } catch (error) {
+          if (runId !== this.runCounter) return;
+          logger.warn('[GDriveSync] Metadata parse failed for', file.name, '-', errorMessage(error));
+          track = fileToGDriveTrack(file);
+        }
+
+        if (runId !== this.runCounter) return;
+        tracksById.set(file.id, track);
+        loaded++;
+        this.patchRun(runId, { loaded: Math.min(loaded, files.length) });
         applyProgress(orderedTracks());
       }
-    }
+    });
+    await Promise.all(workers);
 
     this.assertCurrentRun(runId);
     await indexedDBStorage.replaceAllGDriveMetadata(metadata);
