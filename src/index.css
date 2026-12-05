@@ -1,6 +1,7 @@
 @import "material-symbols/rounded.css";
 @import "./styles/ui.css";
 @import "./styles/wall.css";
+@import "./styles/empty-state.css";
 @import "./styles/palette.css";
 @import "./styles/fluent.css";
 @import "tailwindcss";

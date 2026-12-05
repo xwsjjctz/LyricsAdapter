@@ -329,6 +329,7 @@ const AppShell: React.FC<AppShellProps> = ({
                     onRemoveTrack={library.removeTrack}
                     onRemoveMultipleTracks={library.removeTracks}
                     onImportClick={importVm.importClick}
+                    onImportFolderClick={importVm.importFolderClick}
                     importDisabled={importVm.importDisabled}
                     onOpenSettings={() => openSettings('cloud')}
                     onDropFiles={importVm.dropFiles}
@@ -393,6 +394,8 @@ const AppShell: React.FC<AppShellProps> = ({
                     onDropFilePaths={importVm.dropFilePaths}
                     importProgress={importVm.importProgress}
                     loadProgress={cloud.loadProgress}
+                    onRefreshCloud={refreshCloudTracks}
+                    onOpenSettings={() => openSettings('cloud')}
                     cloudConfigured={cloud.hasConfiguredSource}
                     onConfigureDrive={openDriveSettings}
                     onConfigureWebdav={openWebdavSettings}

@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SlotId, Track } from '../../types';
 import { getDesktopAPI } from '../../services/desktopAdapter';
+import { commandPalette } from '../../hooks/useCommandPalette';
 import { useCurrentTheme } from '../settings/shared';
 import PosterWall from '../wall/PosterWall';
 import TrackMenu from '../TrackMenu';
@@ -15,6 +16,7 @@ import WallSelectionBar from '../wall/WallSelectionBar';
 import WallStatusPill from '../wall/WallStatusPill';
 import WallWelcome from '../wall/WallWelcome';
 import WallCloudGuide from '../wall/WallCloudGuide';
+import LibraryEmptyState, { getShortcutCaps, type EmptyStateAction } from './LibraryEmptyState';
 import type { OnlineProgress } from '../../types/onlineProgress';
 
 type Progress = { loaded: number; total: number } | null | undefined;
@@ -59,6 +61,10 @@ interface LibraryWallViewProps {
   importProgress?: Progress;
   /** Cloud metadata loading progress. */
   loadProgress?: Progress;
+  /** Refreshes configured cloud sources; shown in the configured-but-empty cloud state. */
+  onRefreshCloud?: (() => Promise<void>) | undefined;
+  /** Opens cloud settings; shown in the configured-but-empty cloud state. */
+  onOpenSettings?: (() => void) | undefined;
   /** A cloud provider is ready; false shows the connect guide instead of "no tracks". */
   cloudConfigured?: boolean;
   /** Opens the settings sheet on the Google Drive card. */
@@ -80,7 +86,7 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
   pendingLocateSlot, pendingLocateToken, onPendingLocatePrepared, autoLocateToken, locateRequest, onLocateRequestHandled,
   savedScrollPosition, onScrollPositionChange,
   onSwapTracks, importDisabled = true, onImportClick, onImportFolderClick, onDropFiles, onDropFilePaths,
-  importProgress, loadProgress, selectionRequest,
+  importProgress, loadProgress, onRefreshCloud, onOpenSettings, selectionRequest,
   cloudConfigured = true, onConfigureDrive, onConfigureWebdav,
 }) => {
   const { t } = useTranslation();
@@ -88,6 +94,16 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
   const desktop = getDesktopAPI();
   const floatingPlayer = desktop?.platform === 'darwin' || desktop?.platform === 'win32';
   const bottomInset = floatingPlayer ? FLOATING_PLAYER_BOTTOM_INSET : 24;
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const handleRefreshCloud = useCallback(async () => {
+    if (!onRefreshCloud || isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await onRefreshCloud();
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [isRefreshing, onRefreshCloud]);
 
   const actions = useLibraryTrackActions({
     tracks,
@@ -142,9 +158,26 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
     ? `${t('library.importing')} ${importProgress.loaded}/${importProgress.total}`
     : progress ? `${t('library.loadingMetadata')}${progress.loaded}/${progress.total}` : '';
 
-  // An empty local library is the first thing a new user sees, so it greets them.
-  // An unconfigured cloud library offers both providers side by side instead of
-  // the old WebDAV-only prompt.
+  // Unified empty states for every slot, shared with the traditional list view.
+  const cloudEmptyActions: EmptyStateAction[] = [];
+  if (onRefreshCloud) {
+    cloudEmptyActions.push({
+      label: t('library.refresh'),
+      icon: 'refresh',
+      variant: 'primary',
+      busy: isRefreshing,
+      onClick: () => { void handleRefreshCloud(); },
+    });
+  }
+  if (onOpenSettings) {
+    cloudEmptyActions.push({
+      label: t('browse.openSettings'),
+      icon: 'settings',
+      variant: 'secondary',
+      onClick: onOpenSettings,
+    });
+  }
+  const searchCaps = getShortcutCaps('toggleCommandPalette', t('welcome.space'));
   const emptyContent = dataSource === 'local'
     ? (
       <WallWelcome
@@ -152,9 +185,51 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
         onImportFolder={!importDisabled ? onImportFolderClick : undefined}
       />
     )
-    : dataSource === 'cloud' && !cloudConfigured
-      ? <WallCloudGuide onConfigureDrive={onConfigureDrive} onConfigureWebdav={onConfigureWebdav} />
-      : undefined;
+    : dataSource === 'cloud'
+      ? !cloudConfigured
+        ? <WallCloudGuide onConfigureDrive={onConfigureDrive} onConfigureWebdav={onConfigureWebdav} />
+        : (
+          <LibraryEmptyState
+            icon="cloud_off"
+            eyebrow={t('cloud.guideEyebrow')}
+            title={t('library.noCloudTracks')}
+            description={t('library.cloudEmptyHint')}
+            actions={cloudEmptyActions}
+            testId="wall-cloud-empty"
+          />
+        )
+      : dataSource === 'online'
+        ? (
+          <LibraryEmptyState
+            icon="history"
+            eyebrow={t('library.onlineEyebrow')}
+            title={t('library.noOnlineTracks')}
+            description={t('library.onlineQueueEmptyHint')}
+            actions={[{
+              label: t('library.openSearch'),
+              icon: 'search',
+              variant: 'secondary',
+              onClick: () => commandPalette.open('library'),
+              shortcutCaps: searchCaps,
+            }]}
+            testId="wall-online-empty"
+          />
+        )
+        : (
+          <LibraryEmptyState
+            compact
+            icon="queue_music"
+            title={t('library.noPlaylistTracks')}
+            testId="wall-playlist-empty"
+          />
+        );
+  const emptyLabel = dataSource === 'online'
+    ? t('library.noOnlineTracks')
+    : dataSource === 'cloud'
+      ? t('library.noCloudTracks')
+      : dataSource === 'playlist'
+        ? t('library.noPlaylistTracks')
+        : t('library.noTracksImported');
 
   return (
     <div
@@ -170,7 +245,7 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
         currentTrackId={currentTrackId}
         nowPlayingAnimated={nowPlayingAnimated}
         loading={playlistLoading}
-        emptyLabel={dataSource === 'online' ? t('library.noOnlineTracks') : t('library.noTracksImported')}
+        emptyLabel={emptyLabel}
         loadingLabel={t('common.loading')}
         hasMore={playlistHasMore}
         loadError={playlistLoadError !== null}

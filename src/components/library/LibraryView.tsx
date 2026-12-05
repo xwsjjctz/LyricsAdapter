@@ -17,8 +17,11 @@ import ConfirmDialog from '../ConfirmDialog';
 import { useLibraryTrackActions } from '../../hooks/useLibraryTrackActions';
 import { useLibraryFileDrop } from '../../hooks/useLibraryFileDrop';
 import { useLibraryVirtualScroll } from '../../hooks/useLibraryVirtualScroll';
-import { readableForeground } from '../../services/themes/colorUtils';
+import { commandPalette } from '../../hooks/useCommandPalette';
 import LibraryOverlayScrollbar from './LibraryOverlayScrollbar';
+import LibraryEmptyState, { getShortcutCaps, type EmptyStateAction } from './LibraryEmptyState';
+import WallWelcome from '../wall/WallWelcome';
+import WallCloudGuide from '../wall/WallCloudGuide';
 import { FLOATING_PLAYER_BOTTOM_INSET } from '../../constants/playerLayout';
 import { getMacTitleBarLayout } from '../../shared/macTitleBarLayout';
 import { WINDOWS_TITLE_BAR_HEIGHT } from '../../shared/windowsChrome';
@@ -36,6 +39,7 @@ interface LibraryViewProps {
   onRemoveTrack: (trackId: string) => void | Promise<void>;
   onRemoveMultipleTracks?: (trackIds: string[]) => void | Promise<void>;
   onImportClick?: () => void;
+  onImportFolderClick?: (() => void) | undefined;
   importDisabled?: boolean;
   onOpenSettings?: () => void;
   onDropFiles?: (files: File[]) => void;
@@ -76,18 +80,6 @@ interface LibraryViewProps {
 /** Placeholder rows while a playlist's first page loads. */
 const PLAYLIST_SKELETON_ROWS = 8;
 
-interface LibraryEmptyState {
-  icon: string;
-  title: string;
-  description: string;
-  primaryLabel: string;
-  primaryIcon: string;
-  onPrimary?: (() => void) | undefined;
-  secondaryLabel?: string | undefined;
-  secondaryIcon?: string | undefined;
-  onSecondary?: (() => void) | undefined;
-}
-
 const LibraryView: React.FC<LibraryViewProps> = memo(({
   tracks,
   currentTrackId,
@@ -97,6 +89,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
   onRemoveTrack,
   onRemoveMultipleTracks,
   onImportClick,
+  onImportFolderClick,
   importDisabled = false,
   onOpenSettings,
   onDropFiles,
@@ -236,7 +229,6 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
   const lastScrollTopRef = useRef(0);
 
   const colors = currentTheme.colors;
-  const localImportForeground = readableForeground(colors.primary);
   // 当前播放行都由行本身着色，随列表原生滚动：'floating'（默认主题）是 Apple Music
   // 式的强调色整行；'inline'（粗粝类主题）是主题主色实底。
   const playingIndicator = resolveThemeAppearance(currentTheme).playingIndicator;
@@ -262,53 +254,80 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
     trackMenu, menuTrack, menuItemsFor, openTrackMenu, closeTrackMenu, handleTrackMenuAction,
   } = trackActions;
 
-  const emptyState = useMemo<LibraryEmptyState>(() => {
+  const emptyContent = useMemo(() => {
     if (dataSource === 'cloud') {
-      // Nothing configured yet: offer both ways to connect instead of a
-      // WebDAV-only refresh prompt.
       if (!cloudConfigured) {
-        return {
-          icon: 'cloud',
-          title: t('cloud.guideTitle'),
-          description: t('cloud.guideLead'),
-          primaryLabel: t('cloud.configureDrive'),
-          primaryIcon: 'cloud',
-          onPrimary: onConfigureDrive,
-          secondaryLabel: t('cloud.configureWebdav'),
-          secondaryIcon: 'dns',
-          onSecondary: onConfigureWebdav,
-        };
+        return <WallCloudGuide onConfigureDrive={onConfigureDrive} onConfigureWebdav={onConfigureWebdav} />;
       }
-      return {
-        icon: 'cloud_off',
-        title: t('library.noCloudTracks'),
-        description: t('library.cloudEmptyHint'),
-        primaryLabel: t('library.refresh'),
-        primaryIcon: 'refresh',
-        onPrimary: handleRefreshCloud,
-        secondaryLabel: t('browse.openSettings'),
-        secondaryIcon: 'settings',
-        onSecondary: onOpenSettings,
-      };
+      const actions: EmptyStateAction[] = [];
+      if (refreshCloudTracks) {
+        actions.push({
+          label: t('library.refresh'),
+          icon: 'refresh',
+          variant: 'primary',
+          busy: isRefreshing,
+          onClick: () => { void handleRefreshCloud(); },
+        });
+      }
+      if (onOpenSettings) {
+        actions.push({
+          label: t('browse.openSettings'),
+          icon: 'settings',
+          variant: 'secondary',
+          onClick: onOpenSettings,
+        });
+      }
+      return (
+        <LibraryEmptyState
+          icon="cloud_off"
+          eyebrow={t('cloud.guideEyebrow')}
+          title={t('library.noCloudTracks')}
+          description={t('library.cloudEmptyHint')}
+          actions={actions}
+          testId="library-cloud-empty"
+        />
+      );
     }
     if (dataSource === 'online') {
-      return {
-        icon: 'history',
-        title: t('library.noOnlineTracks'),
-        description: t('library.onlineQueueEmptyHint'),
-        primaryLabel: '',
-        primaryIcon: '',
-      };
+      return (
+        <LibraryEmptyState
+          icon="history"
+          eyebrow={t('library.onlineEyebrow')}
+          title={t('library.noOnlineTracks')}
+          description={t('library.onlineQueueEmptyHint')}
+          actions={[{
+            label: t('library.openSearch'),
+            icon: 'search',
+            variant: 'secondary',
+            onClick: () => commandPalette.open('library'),
+            shortcutCaps: getShortcutCaps('toggleCommandPalette', t('welcome.space')),
+          }]}
+          testId="library-online-empty"
+        />
+      );
     }
-    return {
-      icon: 'library_music',
-      title: t('library.noTracksImported'),
-      description: t('library.importTracksHint'),
-      primaryLabel: t('sidebar.importFiles'),
-      primaryIcon: 'add',
-      onPrimary: onImportClick,
-    };
-  }, [cloudConfigured, dataSource, handleRefreshCloud, onConfigureDrive, onConfigureWebdav, onImportClick, onOpenSettings]);
+    if (dataSource === 'playlist') {
+      return (
+        <LibraryEmptyState
+          compact
+          icon="queue_music"
+          title={t('library.noPlaylistTracks')}
+          testId="library-playlist-empty"
+        />
+      );
+    }
+    return (
+      <WallWelcome
+        onImport={onImportClick}
+        onImportFolder={onImportFolderClick}
+        importDisabled={importDisabled}
+      />
+    );
+  }, [
+    cloudConfigured, dataSource, handleRefreshCloud, importDisabled, isRefreshing,
+    onConfigureDrive, onConfigureWebdav, onImportClick, onImportFolderClick,
+    onOpenSettings, refreshCloudTracks, t,
+  ]);
 
   // The header no longer overlays the track list, so no top inset is needed.
   // bottomInset still lets the final rows clear the optional glass ControlBar.
@@ -693,11 +712,13 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
           />
         )}
         <div className="library-body__songs">
-        <div className="library-track-header library-track-grid grid gap-4 px-4 py-2 mb-1 text-xs border-b select-none flex-shrink-0"
-          onDoubleClick={handleScrollToTop}>
-          <span>{t('library.titleCol')}</span>
-          <span className="text-right">{t('library.timeCol')}</span>
-        </div>
+        {(filteredTracks.length > 0 || (dataSource === 'playlist' && playlistLoading)) && (
+          <div className="library-track-header library-track-grid grid gap-4 px-4 py-2 mb-1 text-xs border-b select-none flex-shrink-0"
+            onDoubleClick={handleScrollToTop}>
+            <span>{t('library.titleCol')}</span>
+            <span className="text-right">{t('library.timeCol')}</span>
+          </div>
+        )}
         <div
           className="library-track-scroll-shell library-bleed flex-1 relative min-h-0 overflow-hidden"
         >
@@ -782,49 +803,11 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
                 ))}
               </div>
             ) : (
-              <div className="py-16 text-center r-surface" style={{ color: colors.textMuted, border: `2px dashed ${colors.borderLight}` }}>
-                <span className="material-symbols-rounded text-6xl mb-4 block opacity-50">{emptyState.icon}</span>
-                <p className="text-xl font-medium" style={{ color: colors.textSecondary }}>{emptyState.title}</p>
-                <p className="text-sm mt-1">{emptyState.description}</p>
-                <div className="mt-6 flex items-center justify-center gap-3">
-                  {emptyState.onPrimary && (
-                    <button
-                      onClick={emptyState.onPrimary}
-                      disabled={dataSource === 'local' && importDisabled}
-                      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold transition-all"
-                      style={{
-                        backgroundColor: dataSource === 'local' && importDisabled ? colors.backgroundCard : colors.primary,
-                        color: dataSource === 'local' && importDisabled
-                          ? colors.textMuted
-                          : dataSource === 'local'
-                            ? localImportForeground
-                            : '#fff',
-                        borderRadius: 'var(--theme-control-radius)',
-                        border: 'var(--theme-control-border-width) solid var(--theme-control-container-border)',
-                        cursor: dataSource === 'local' && importDisabled ? 'not-allowed' : 'pointer',
-                        opacity: dataSource === 'local' && importDisabled ? 0.55 : 1,
-                      }}
-                    >
-                      <span className="material-symbols-rounded text-lg">{emptyState.primaryIcon}</span>
-                      <span>{emptyState.primaryLabel}</span>
-                    </button>
-                  )}
-                  {emptyState.onSecondary && (
-                    <button
-                      onClick={emptyState.onSecondary}
-                      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold transition-all"
-                      style={{
-                        backgroundColor: colors.backgroundCard,
-                        color: colors.textSecondary,
-                        borderRadius: 'var(--theme-control-radius)',
-                        border: 'var(--theme-control-border-width) solid var(--theme-control-container-border)',
-                      }}
-                    >
-                      <span className="material-symbols-rounded text-lg">{emptyState.secondaryIcon}</span>
-                      <span>{emptyState.secondaryLabel}</span>
-                    </button>
-                  )}
-                </div>
+              <div
+                className="library-empty-stage"
+                style={{ '--empty-bottom-inset': `${bottomInset}px` } as React.CSSProperties}
+              >
+                {emptyContent}
               </div>
             )}
           </div>
@@ -946,9 +929,15 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
                       ))}
                   </div>
                 ) : (
-                  <div className="py-20 text-center opacity-40">
-                    <span className="material-symbols-rounded text-6xl mb-4 block">music_note</span>
-                    <p className="text-xl font-medium">{t(filterType === 'artist' ? 'library.selectArtist' : 'library.selectAlbum')}</p>
+                  <div
+                    className="library-empty-stage"
+                    style={{ '--empty-bottom-inset': `${bottomInset}px` } as React.CSSProperties}
+                  >
+                    <LibraryEmptyState
+                      compact
+                      icon="music_note"
+                      title={t(filterType === 'artist' ? 'library.selectArtist' : 'library.selectAlbum')}
+                    />
                   </div>
                 )}
               </div>
@@ -962,14 +951,14 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
         </div>
       )}
 
-      {/* Floating locate button - shows when current track is out of viewport or in a different slot.
-          In glass mode the ControlBar overlays the bottom of <main> (absolute, z-40), so the button
-          must sit above it (bottomInset + margin) instead of being occluded. */}
-      {((showLocateButton && currentTrackInFilteredIndex >= 0) || (dataSource !== activeSlotId && currentTrackId)) && (
+      {/* Floating locate button - shows when current track is out of viewport or in a different slot,
+          but never floats over an empty view. In glass mode the ControlBar overlays the bottom of <main>,
+          so the button sits above it (bottomInset + margin) instead of being occluded. */}
+      {activeTracks.length > 0 && ((showLocateButton && currentTrackInFilteredIndex >= 0) || (dataSource !== activeSlotId && currentTrackId)) && (
         <button
           onClick={handleLocateToCurrentTrack}
           // 粗粝风（inline）按钮 hover 不变阴影/底色，保持稳定外观；样式见 ui.css 的 .library-locate-fab
-          className={`library-locate-fab${inlineFab ? ' library-locate-fab--inline' : ''} absolute right-28 w-9 h-9 shadow-md flex items-center justify-center transition-all z-30 animate-fadeIn`}
+          className={`library-locate-fab${inlineFab ? ' library-locate-fab--inline' : ''} absolute right-4 sm:right-6 w-9 h-9 shadow-md flex items-center justify-center transition-all z-30 animate-fadeIn`}
           style={{ bottom: bottomInset + 24 }}
           aria-label={t('library.locateToCurrent')}
         >
