@@ -62,6 +62,19 @@ export function sanitizePersistedCoverUrl(url: string | undefined | null): strin
 }
 
 /**
+ * The cover-file id inside a persisted `cover://<id>.<ext>?v=...` URL.
+ * Startup cleanup keeps these ids verbatim, so a cover written by an older id
+ * scheme is still recognized even when the current hash would differ.
+ */
+export function coverFileIdFromUrl(url: string | undefined | null): string | null {
+  if (!url || !url.startsWith(COVER_PROTOCOL)) return null;
+  const resource = url.slice(COVER_PROTOCOL.length).split('?')[0] ?? '';
+  const lastDot = resource.lastIndexOf('.');
+  const id = (lastDot > 0 ? resource.slice(0, lastDot) : resource).trim();
+  return id.length > 0 ? id : null;
+}
+
+/**
  * 给 cover:// URL 追加一个查询参数，自动判断分隔符 ? / &。
  * 非 cover:// URL 原样返回。用于在同一 URL 上叠加多个参数（如 size 与 retry cache-bust）。
  */

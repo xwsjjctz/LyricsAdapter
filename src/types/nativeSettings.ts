@@ -3,6 +3,22 @@ import type { SettingsSectionId } from './settingsPanel';
 /** Text colour roles; AppKit maps them to its label colours. */
 export type NativeSettingsTone = 'default' | 'secondary' | 'muted' | 'accent' | 'success' | 'error';
 
+/**
+ * One popup choice. `symbol` and `tone` decorate it: a configured and reachable
+ * cloud provider carries the green `checkmark.circle.fill`.
+ */
+export interface NativeSettingsPopupOption {
+  value: string;
+  title: string;
+  /** SF Symbol drawn beside the title; absent for a plain option. */
+  symbol?: string | undefined;
+  /** Tone of that symbol: a ready provider's green check. */
+  tone?: NativeSettingsTone | undefined;
+}
+
+/** A small control is the sheet's default; a regular one heads a card. */
+export type NativeSettingsPopupSize = 'small' | 'regular';
+
 export type NativeSettingsControl =
   /** Read-only value beside a row's title, e.g. the app version. */
   | { type: 'label'; text: string; tone: NativeSettingsTone }
@@ -13,7 +29,10 @@ export type NativeSettingsControl =
   /** Shows or hides the rows that follow it, like the web card's "Settings" toggle. */
   | { type: 'disclosure'; id: string; title: string; expanded: boolean; label: string }
   | { type: 'switch'; id: string; on: boolean; enabled: boolean; label: string }
-  | { type: 'popup'; id: string; value: string; options: { value: string; title: string }[]; enabled: boolean; label: string }
+  | {
+    type: 'popup'; id: string; value: string; options: NativeSettingsPopupOption[];
+    enabled: boolean; label: string; size?: NativeSettingsPopupSize | undefined;
+  }
   | { type: 'slider'; id: string; value: number; min: number; max: number; step: number; display: string; label: string }
   /**
    * Text input. AppKit owns the text while it is being edited and reports every change;

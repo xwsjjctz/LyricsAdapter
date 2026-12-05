@@ -723,3 +723,10 @@ html[data-window-effect='mica'] .app-library-background {
     animation: none;
   }
 }
+
+/* ---- Multi-source cloud library ------------------------------------------ */
+
+/* The cloud connect guide reuses the welcome layout with two source buttons. */
+.wall-cloud-guide .wall-welcome__actions {
+  margin-top: 4px;
+}

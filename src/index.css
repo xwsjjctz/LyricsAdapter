@@ -971,6 +971,7 @@ textarea:focus-visible {
   font-size: 13px;
 }
 
+
 /* The current song's cover carries bars, moving while it plays. */
 .library-track-row__art {
   position: relative;

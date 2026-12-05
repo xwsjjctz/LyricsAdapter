@@ -14,6 +14,9 @@ import WelcomePreview from './wall/WelcomePreview';
 import SettingsSurface, { NativeSettingsPrewarm } from './settings/SettingsSurface';
 import CommandPalette from './palette/CommandPalette';
 import PlaylistSwitcher from './playlist-switcher/PlaylistSwitcher';
+import type { CloudSourceId } from '../shared/cloudSources';
+import { getHiddenCloudSources, selectVisibleCloudTracks } from '../services/cloud/cloudSourceHealth';
+import { useCloudSourceHealthState } from '../hooks/useCloudSourceHealth';
 import type { PlaylistSwitchItem } from './playlist-switcher/types';
 import type { PaletteLibrarySources } from './palette/usePaletteItems';
 import { useAppCommands, type AppCommandHandlers } from '../commands/useAppCommands';
@@ -91,6 +94,7 @@ const AppShell: React.FC<AppShellProps> = ({
     floatingPanel,
     handleNavigate,
     settingsSection,
+    settingsBlock,
     openSettings,
     closeSettings,
     libraryLayout,
@@ -114,9 +118,56 @@ const AppShell: React.FC<AppShellProps> = ({
     ? `playlist:${playlistState.source}:${playlistState.playlistId}`
     : viewSlot;
 
+  // ---- Cloud sources ------------------------------------------------------
+  // The cloud slot mixes WebDAV and Google Drive rows. Providers that are
+  // unreachable (or no longer configured) keep their cached rows hidden, and
+  // every user-facing count is derived from the rows that remain visible.
+  const cloudHealth = useCloudSourceHealthState();
+  const hiddenCloudSources = useMemo<ReadonlySet<CloudSourceId>>(
+    () => getHiddenCloudSources(cloudHealth, cloud.sources),
+    [cloud.sources, cloudHealth],
+  );
+
+  // One visible cloud list drives the view, the header count, badges and the
+  // command palette: rows of an unreachable/unconfigured provider never leak.
+  const visibleCloudTracks = useMemo(
+    () => selectVisibleCloudTracks(slots.cloud.tracks, { hiddenSources: hiddenCloudSources }),
+    [hiddenCloudSources, slots.cloud.tracks],
+  );
+
+  const viewTracks = useMemo(() => {
+    if (viewSlot !== 'cloud') return shownTracks;
+    return visibleCloudTracks;
+  }, [shownTracks, viewSlot, visibleCloudTracks]);
+  // Every user-facing cloud count uses the same visible subset, so rows hidden
+  // for an unreachable provider never leak into totals or badges.
+  const visibleCloudTrackCount = visibleCloudTracks.length;
+  // When the rendered rows differ from the slot, map a rendered index back to
+  // the slot index so playback and selection still target the right track.
+  const viewIndexById = useMemo(() => {
+    if (viewTracks === shownTracks) return null;
+    const map = new Map<string, number>();
+    shownTracks.forEach((track, index) => {
+      if (!map.has(track.id)) map.set(track.id, index);
+    });
+    return map;
+  }, [shownTracks, viewTracks]);
+  const selectViewTrack = useCallback((index: number) => {
+    if (!viewIndexById) {
+      playShownTrack(index);
+      return;
+    }
+    const track = viewTracks[index];
+    if (!track) return;
+    const realIndex = viewIndexById.get(track.id);
+    if (realIndex !== undefined) playShownTrack(realIndex);
+  }, [playShownTrack, viewIndexById, viewTracks]);
+  const openDriveSettings = useCallback(() => openSettings('cloud', 'gdrive'), [openSettings]);
+  const openWebdavSettings = useCallback(() => openSettings('cloud', 'webdav'), [openSettings]);
+
   const refreshCloudTracks = cloud.refresh;
   const refreshCloud = useCallback(() => {
-    void refreshCloudTracks().catch(() => notify(t('settingsDialog.webdavTitle'), t('browse.error')));
+    void refreshCloudTracks().catch(() => notify(t('settings.nav.cloud'), t('browse.error')));
   }, [refreshCloudTracks, t]);
 
   const [selectionRequest, setSelectionRequest] = useState(0);
@@ -131,16 +182,12 @@ const AppShell: React.FC<AppShellProps> = ({
   }, [setIsFocusMode]);
 
   const { activeSlotId, switchViewSlot } = library;
-  const hasCloudConfig = cloud.hasConfig;
   const switchSource = useCallback((slot: PaletteSourceSlot) => {
-    if (slot === 'cloud' && !hasCloudConfig()) {
-      notify(t('settingsDialog.webdavTitle'), t('settingsDialog.webdavFillAll'));
-      openSettings('cloud');
-      return;
-    }
+    // The cloud view is always reachable: when no provider is configured it
+    // shows the connect guide instead of bouncing the user into WebDAV settings.
     handleNavigate(ViewMode.WALL);
     void switchViewSlot(slot);
-  }, [handleNavigate, hasCloudConfig, switchViewSlot, openSettings, t]);
+  }, [handleNavigate, switchViewSlot]);
   const openPlaylist = playlist.open;
   const openPlaylistInfo = useCallback((info: PlaylistInfo) => {
     handleNavigate(ViewMode.WALL);
@@ -164,11 +211,11 @@ const AppShell: React.FC<AppShellProps> = ({
     if (viewMode !== ViewMode.WALL) handleNavigate(ViewMode.WALL);
   }, [handleNavigate, setLibraryLayout, viewMode]);
 
-  const playAll = useCallback(() => playShownTrack(0), [playShownTrack]);
+  const playAll = useCallback(() => selectViewTrack(0), [selectViewTrack]);
   const shuffleAll = useCallback(() => {
     player.setPlaybackMode('shuffle');
-    playShownTrack(Math.floor(Math.random() * shownTracks.length));
-  }, [playShownTrack, player, shownTracks.length]);
+    selectViewTrack(Math.floor(Math.random() * viewTracks.length));
+  }, [player, selectViewTrack, viewTracks.length]);
 
   const canManageShown = viewSlot === 'local' || viewSlot === 'online';
   const hasUnavailableTracks = useMemo(
@@ -176,7 +223,7 @@ const AppShell: React.FC<AppShellProps> = ({
     [activeTracks],
   );
   const commandHandlers = useMemo<AppCommandHandlers>(() => ({
-    trackCounts: { local: slots.local.tracks.length, cloud: slots.cloud.tracks.length, online: slots.online.tracks.length },
+    trackCounts: { local: slots.local.tracks.length, cloud: visibleCloudTrackCount, online: slots.online.tracks.length },
     switchSource,
     openPlaylist: openPlaylistInfo,
     importFiles: importVm.importClick,
@@ -185,9 +232,9 @@ const AppShell: React.FC<AppShellProps> = ({
     reloadFiles: importVm.reloadFiles,
     hasUnavailableTracks,
     selectTracks: canManageShown && shownTracks.length > 0 ? selectTracks : undefined,
-    refreshCloud: viewSlot === 'cloud' && hasCloudConfig() ? refreshCloud : undefined,
-    playAll: shownTracks.length > 0 ? playAll : undefined,
-    shuffleAll: shownTracks.length > 0 ? shuffleAll : undefined,
+    refreshCloud: viewSlot === 'cloud' ? refreshCloud : undefined,
+    playAll: viewTracks.length > 0 ? playAll : undefined,
+    shuffleAll: viewTracks.length > 0 ? shuffleAll : undefined,
     locateCurrentTrack: currentTrackId ? locateCurrentTrack : undefined,
     toggleFocusMode,
     togglePlaybackMode: player.togglePlaybackMode,
@@ -196,18 +243,21 @@ const AppShell: React.FC<AppShellProps> = ({
     libraryLayout,
     setLibraryLayout: switchLibraryLayout,
   }), [
-    canManageShown, currentTrackId, hasCloudConfig, hasUnavailableTracks, locateCurrentTrack, importVm.importClick, importVm.importFolderClick, importVm.importDisabled, importVm.reloadFiles,
+    canManageShown, currentTrackId, hasUnavailableTracks, locateCurrentTrack, importVm.importClick, importVm.importFolderClick, importVm.importDisabled, importVm.reloadFiles,
     libraryLayout, openPlaylistInfo, openSettings, switchLibraryLayout, playShownTrack, player, refreshCloud, selectTracks,
-    shownTracks.length, slots.cloud.tracks.length, slots.local.tracks.length, slots.online.tracks.length,
+    shownTracks.length, slots.local.tracks.length, slots.online.tracks.length, visibleCloudTrackCount,
     switchSource, toggleFocusMode, viewSlot,
   ]);
   const { commands, visiblePlaylists } = useAppCommands(commandHandlers);
-  const cloudConfigured = hasCloudConfig();
+  const cloudConfigured = cloud.hasAnySource;
   const switcherItems = useMemo<PlaylistSwitchItem[]>(() => [
     ...(['local', 'cloud', 'online'] as const).filter(slot => slot !== 'cloud' || cloudConfigured).map(slot => ({
       id: `source:${slot}`,
       name: t(`sidebar.${slot}`),
-      detail: t('playlistSwitcher.count', { count: slots[slot].tracks.length }),
+      detail: t('playlistSwitcher.count', {
+        // The cloud badge follows the visible subset, not the raw slot.
+        count: slot === 'cloud' ? visibleCloudTrackCount : slots[slot].tracks.length,
+      }),
       icon: slot === 'local' ? 'hard_drive' : slot === 'cloud' ? 'cloud' : 'history',
       run: () => switchSource(slot),
     })),
@@ -219,31 +269,35 @@ const AppShell: React.FC<AppShellProps> = ({
       coverUrl: item.coverUrl,
       run: () => openPlaylistInfo(item),
     })),
-  ], [cloudConfigured, openPlaylistInfo, slots.local.tracks.length, slots.cloud.tracks.length,
-    slots.online.tracks.length, switchSource, t, visiblePlaylists]);
+  ], [cloudConfigured, openPlaylistInfo, slots.local.tracks.length, slots.online.tracks.length,
+    switchSource, t, visibleCloudTrackCount, visiblePlaylists]);
   // The list's Apple Music-style header: the browsed playlist, or the shown source.
+  // The count (and the artwork below) come from the rendered rows, so a hidden
+  // provider's cache never inflates the cloud total.
   const listCollection = useMemo<LibraryCollection>(() => {
     if (viewSlot !== 'playlist') {
-      return { title: t(`sidebar.${viewSlot}`), coverUrl: null, trackCount: shownTracks.length };
+      return { title: t(`sidebar.${viewSlot}`), coverUrl: null, trackCount: viewTracks.length };
     }
     const shownPlaylist = visiblePlaylists.find(entry => entry.id === playlistState.playlistId && entry.source === playlistState.source);
     return {
       title: playlistState.title ?? shownPlaylist?.name ?? t('playlists.title'),
       coverUrl: shownPlaylist?.coverUrl ? toCoverThumb(shownPlaylist.coverUrl, 400) ?? null : null,
-      trackCount: Math.max(playlistState.totalTrackCount ?? 0, shownTracks.length),
+      trackCount: Math.max(playlistState.totalTrackCount ?? 0, viewTracks.length),
     };
   }, [playlistState.playlistId, playlistState.source, playlistState.title, playlistState.totalTrackCount,
-    shownTracks.length, t, viewSlot, visiblePlaylists]);
+    t, viewSlot, viewTracks.length, visiblePlaylists]);
   const paletteLibrary = useMemo<PaletteLibrarySources>(() => ({
     localTracks: slots.local.tracks,
-    cloudTracks: slots.cloud.tracks,
+    // The palette searches, pages, covers and plays exactly what the list shows;
+    // a hidden offline provider's rows are not searchable or playable here.
+    cloudTracks: visibleCloudTracks,
     playlists: visiblePlaylists,
     playTrack: online.navigateToTrack,
     playOnlineSong: online.playSong,
     addOnlineSong: online.addSong,
     downloadOnlineSong: (song, source, quality) => { void online.download(song, quality, source); },
     openPlaylist: openPlaylistInfo,
-  }), [online.addSong, online.download, online.navigateToTrack, online.playSong, openPlaylistInfo, slots.cloud.tracks, slots.local.tracks, visiblePlaylists]);
+  }), [online.addSong, online.download, online.navigateToTrack, online.playSong, openPlaylistInfo, slots.local.tracks, visibleCloudTracks, visiblePlaylists]);
 
   return (
     <>
@@ -267,11 +321,11 @@ const AppShell: React.FC<AppShellProps> = ({
               {libraryLayout === 'list' ? (
                 <div className="h-full">
                   <LibraryView
-                    tracks={shownTracks}
+                    tracks={viewTracks}
                     {...(player.currentTrack?.id != null && { currentTrackId: player.currentTrack.id })}
                     nowPlayingAnimated={player.isPlaying && !isFocusMode && windowVisible}
                     collection={listCollection}
-                    onTrackSelect={playShownTrack}
+                    onTrackSelect={selectViewTrack}
                     onRemoveTrack={library.removeTrack}
                     onRemoveMultipleTracks={library.removeTracks}
                     onImportClick={importVm.importClick}
@@ -296,6 +350,9 @@ const AppShell: React.FC<AppShellProps> = ({
                     onCategoryChange={handleCategoryChange}
                     cloudLoadProgress={cloud.loadProgress}
                     onRefreshCloud={refreshCloudTracks}
+                    cloudConfigured={cloud.hasConfiguredSource}
+                    onConfigureDrive={openDriveSettings}
+                    onConfigureWebdav={openWebdavSettings}
                     {...(viewSlot === 'playlist' ? { onLoadMorePlaylist: playlist.loadMore } : {})}
                     playlistLoading={viewSlot === 'playlist' && playlistState.isLoading}
                     playlistHasMore={viewSlot === 'playlist' && playlistState.hasMore}
@@ -305,7 +362,7 @@ const AppShell: React.FC<AppShellProps> = ({
               ) : (
                   <LibraryWallView
                     downloadProgress={online.progress}
-                    tracks={shownTracks}
+                    tracks={viewTracks}
                     sourceKey={librarySourceKey}
                     dataSource={library.viewSlot}
                     currentTrackId={player.currentTrack?.id}
@@ -336,6 +393,9 @@ const AppShell: React.FC<AppShellProps> = ({
                     onDropFilePaths={importVm.dropFilePaths}
                     importProgress={importVm.importProgress}
                     loadProgress={cloud.loadProgress}
+                    cloudConfigured={cloud.hasConfiguredSource}
+                    onConfigureDrive={openDriveSettings}
+                    onConfigureWebdav={openWebdavSettings}
                     selectionRequest={selectionRequest}
                   />
               )}
@@ -361,7 +421,8 @@ const AppShell: React.FC<AppShellProps> = ({
           />
         </main>
         {settingsSection
-          ? <SettingsSurface initialSection={settingsSection} onClose={closeSettings} onPreviewWelcome={() => setWelcomePreview(true)} />
+          ? <SettingsSurface initialSection={settingsSection} initialBlock={settingsBlock} onClose={closeSettings}
+            onPreviewWelcome={() => setWelcomePreview(true)} />
           : <NativeSettingsPrewarm />}
         {welcomePreview && <WelcomePreview onClose={() => setWelcomePreview(false)} onImport={importVm.importClick} onImportFolder={importVm.importFolderClick} />}
         <FocusMode

@@ -6,6 +6,7 @@
  */
 import { userDataStore } from '../services/persistence/userDataStore';
 import { logger } from '../logger';
+import { filterRendererVisibleSettings } from '../../src/shared/persistencePolicy';
 import { typedIpcSchemas, userDataSnapshotSchema } from './typedSchemas';
 import { errorMessage, fail, ok, parsePayload } from './typedResult';
 import { handleIpc } from './ipcMainTyped';
@@ -16,7 +17,12 @@ export function registerUserDataHandlers(): void {
 
   handleIpc('ipc:userData:load', () => {
     try {
-      const parsed = userDataSnapshotSchema.safeParse(userDataStore.load());
+      const snapshot = userDataStore.load();
+      const filtered = {
+        ...snapshot,
+        settings: filterRendererVisibleSettings(snapshot.settings),
+      };
+      const parsed = userDataSnapshotSchema.safeParse(filtered);
       return parsed.success ? ok(parsed.data) : fail(parsed.error.message);
     } catch (error) {
       return fail(errorMessage(error));

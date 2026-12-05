@@ -6,6 +6,8 @@
  */
 
 import { openDB, deleteDB, DBSchema, IDBPDatabase } from 'idb';
+import type { SyncedLyricLine } from '../../types';
+import type { GDriveCachedMetadata, GDriveFileSnapshotEntry } from '../gdrive/types';
 import {
   validateMetadata,
   validateMetadataMap,
@@ -61,6 +63,32 @@ interface LyricsAdapterDB extends DBSchema {
       key: string;
       size: number;
       lastModified: string;
+    };
+  };
+  gdriveMetadata: {
+    key: string;
+    value: {
+      key: string;
+      title: string;
+      artist: string;
+      album: string;
+      duration: number;
+      coverUrl?: string | undefined;
+      lyrics?: string | undefined;
+      syncedLyrics?: SyncedLyricLine[] | undefined;
+      size: number;
+      modifiedTime: string;
+      md5Checksum: string;
+    };
+  };
+  gdriveFileListSnapshot: {
+    key: string;
+    value: {
+      key: string;
+      size: number;
+      modifiedTime: string;
+      md5Checksum: string;
+      lrcFileId: string;
     };
   };
 }
@@ -125,6 +153,17 @@ class IndexedDBStorageService {
           if (!db.objectStoreNames.contains('webdavFileListSnapshot')) {
             db.createObjectStore('webdavFileListSnapshot', { keyPath: 'key' });
             logger.debug('[IndexedDB] Created webdavFileListSnapshot store');
+          }
+        }
+
+        if (oldVersion < 5) {
+          if (!db.objectStoreNames.contains('gdriveMetadata')) {
+            db.createObjectStore('gdriveMetadata', { keyPath: 'key' });
+            logger.debug('[IndexedDB] Created gdriveMetadata store');
+          }
+          if (!db.objectStoreNames.contains('gdriveFileListSnapshot')) {
+            db.createObjectStore('gdriveFileListSnapshot', { keyPath: 'key' });
+            logger.debug('[IndexedDB] Created gdriveFileListSnapshot store');
           }
         }
       },
@@ -533,6 +572,125 @@ class IndexedDBStorageService {
       logger.debug('[IndexedDB] Cleared file list snapshot');
     } catch (error) {
       logger.error('[IndexedDB] Failed to clear file list snapshot:', error);
+    }
+  }
+
+  // ========== Google Drive Metadata Operations ==========
+  // Keyed by Drive file id; mirrors the WebDAV stores so a Drive library is
+  // cached the same way but never shares keys with WebDAV paths.
+
+  async getGDriveMetadata(fileId: string): Promise<GDriveCachedMetadata | null> {
+    await this.ensureInitialized();
+    if (!this.db) return null;
+
+    try {
+      const result = await this.db.get('gdriveMetadata', fileId);
+      if (!result) return null;
+      const { key: _key, ...metadata } = result;
+      return metadata as GDriveCachedMetadata;
+    } catch (error) {
+      logger.error(`[IndexedDB] Failed to get Google Drive metadata for ${fileId}:`, error);
+      return null;
+    }
+  }
+
+  async getAllGDriveMetadata(): Promise<Record<string, GDriveCachedMetadata>> {
+    await this.ensureInitialized();
+    if (!this.db) return {};
+
+    try {
+      const results = await this.db.getAll('gdriveMetadata');
+      const entries: Record<string, GDriveCachedMetadata> = {};
+      for (const result of results) {
+        const { key, ...metadata } = result;
+        entries[key] = metadata as GDriveCachedMetadata;
+      }
+      return entries;
+    } catch (error) {
+      logger.error('[IndexedDB] Failed to get all Google Drive metadata:', error);
+      return {};
+    }
+  }
+
+  /** Atomic replace so a crash mid-save cannot leave half a metadata table. */
+  async replaceAllGDriveMetadata(entries: Record<string, GDriveCachedMetadata>): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) return;
+
+    try {
+      const tx = this.db.transaction('gdriveMetadata', 'readwrite');
+      const store = tx.objectStore('gdriveMetadata');
+      await store.clear();
+      for (const [key, value] of Object.entries(entries)) {
+        await store.put({ key, ...value });
+      }
+      await tx.done;
+      logger.debug(`[IndexedDB] ✓ Atomically replaced Google Drive metadata (${Object.keys(entries).length} entries)`);
+    } catch (error) {
+      logger.error('[IndexedDB] Failed to atomically replace Google Drive metadata:', error);
+      throw error;
+    }
+  }
+
+  async clearGDriveMetadata(): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) return;
+
+    try {
+      await this.db.clear('gdriveMetadata');
+      logger.debug('[IndexedDB] Cleared Google Drive metadata');
+    } catch (error) {
+      logger.error('[IndexedDB] Failed to clear Google Drive metadata:', error);
+    }
+  }
+
+  // ========== Google Drive File List Snapshot Operations ==========
+
+  async getGDriveFileListSnapshot(): Promise<Record<string, GDriveFileSnapshotEntry> | null> {
+    await this.ensureInitialized();
+    if (!this.db) return null;
+
+    try {
+      const results = await this.db.getAll('gdriveFileListSnapshot');
+      if (results.length === 0) return null;
+      const entries: Record<string, GDriveFileSnapshotEntry> = {};
+      for (const result of results) {
+        const { key, ...data } = result;
+        entries[key] = data;
+      }
+      return entries;
+    } catch (error) {
+      logger.error('[IndexedDB] Failed to get Google Drive file list snapshot:', error);
+      return null;
+    }
+  }
+
+  async setGDriveFileListSnapshot(snapshot: Record<string, GDriveFileSnapshotEntry>): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) return;
+
+    try {
+      const tx = this.db.transaction('gdriveFileListSnapshot', 'readwrite');
+      await tx.store.clear();
+      for (const [key, data] of Object.entries(snapshot)) {
+        await tx.store.put({ key, ...data });
+      }
+      await tx.done;
+      logger.debug('[IndexedDB] ✓ Saved Google Drive file list snapshot (' + Object.keys(snapshot).length + ' files)');
+    } catch (error) {
+      logger.error('[IndexedDB] Failed to save Google Drive file list snapshot:', error);
+    }
+  }
+
+  async clearGDriveFileListSnapshot(): Promise<void> {
+    await this.ensureInitialized();
+    if (!this.db) return;
+
+    try {
+      await this.db.clear('gdriveFileListSnapshot');
+      logger.debug('[IndexedDB] Cleared Google Drive file list snapshot');
+    } catch (error) {
+      logger.error('[IndexedDB] Failed to clear Google Drive file list snapshot:', error);
     }
   }
 

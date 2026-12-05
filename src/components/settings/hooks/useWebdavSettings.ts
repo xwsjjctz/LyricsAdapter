@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { webdavClient } from '@/services/webdav/webdavClient';
+import { cloudSources } from '@/services/cloud/cloudSources';
 import { useTranslation } from 'react-i18next';
 import { logger } from '@/services/logger';
 import { useSettingsMessage, type SettingsMessageState } from './useSettingsMessage';
@@ -21,6 +22,8 @@ interface UseWebdavSettingsResult {
   message: SettingsMessageState | null;
   isTesting: boolean;
   isSaving: boolean;
+  /** A connection is stored, so the provider is configured (not necessarily reachable). */
+  configured: boolean;
   /** The form differs from the stored connection. */
   isDirty: boolean;
   setServerUrl: (v: string) => void;
@@ -28,6 +31,9 @@ interface UseWebdavSettingsResult {
   setPassword: (v: string) => void;
   handleSave: () => Promise<void>;
 }
+
+/** The WebDAV (shown as 123Pan) form's shape; exported so cards need no hook import. */
+export type WebdavSettingsModel = UseWebdavSettingsResult;
 
 function storedConfig(): WebdavFormConfig {
   const config = webdavClient.getConfig();
@@ -66,6 +72,8 @@ export function useWebdavSettings(): UseWebdavSettingsResult {
       setIsTesting(false);
       setIsSaving(true);
       await webdavClient.saveConfig(config);
+      // Tell the shell a cloud provider is ready (cloud view gating + connect guide).
+      cloudSources.refreshWebdav();
       setSaved(config);
       showMessage(t('settingsDialog.webdavConnectedSaved'), 'success');
     } catch (err) {
@@ -84,6 +92,7 @@ export function useWebdavSettings(): UseWebdavSettingsResult {
     message,
     isTesting,
     isSaving,
+    configured: Boolean(saved.serverUrl),
     isDirty,
     setServerUrl,
     setUsername,

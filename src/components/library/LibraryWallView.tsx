@@ -14,6 +14,7 @@ import { FLOATING_PLAYER_BOTTOM_INSET } from '../../constants/playerLayout';
 import WallSelectionBar from '../wall/WallSelectionBar';
 import WallStatusPill from '../wall/WallStatusPill';
 import WallWelcome from '../wall/WallWelcome';
+import WallCloudGuide from '../wall/WallCloudGuide';
 import type { OnlineProgress } from '../../types/onlineProgress';
 
 type Progress = { loaded: number; total: number } | null | undefined;
@@ -58,6 +59,12 @@ interface LibraryWallViewProps {
   importProgress?: Progress;
   /** Cloud metadata loading progress. */
   loadProgress?: Progress;
+  /** A cloud provider is ready; false shows the connect guide instead of "no tracks". */
+  cloudConfigured?: boolean;
+  /** Opens the settings sheet on the Google Drive card. */
+  onConfigureDrive?: (() => void) | undefined;
+  /** Opens the settings sheet on the WebDAV card. */
+  onConfigureWebdav?: (() => void) | undefined;
   /** Bumped by the palette's "select" command to enter multi-select. */
   selectionRequest?: number | undefined;
 }
@@ -74,6 +81,7 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
   savedScrollPosition, onScrollPositionChange,
   onSwapTracks, importDisabled = true, onImportClick, onImportFolderClick, onDropFiles, onDropFilePaths,
   importProgress, loadProgress, selectionRequest,
+  cloudConfigured = true, onConfigureDrive, onConfigureWebdav,
 }) => {
   const { t } = useTranslation();
   const { colors } = useCurrentTheme();
@@ -135,6 +143,8 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
     : progress ? `${t('library.loadingMetadata')}${progress.loaded}/${progress.total}` : '';
 
   // An empty local library is the first thing a new user sees, so it greets them.
+  // An unconfigured cloud library offers both providers side by side instead of
+  // the old WebDAV-only prompt.
   const emptyContent = dataSource === 'local'
     ? (
       <WallWelcome
@@ -142,7 +152,9 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
         onImportFolder={!importDisabled ? onImportFolderClick : undefined}
       />
     )
-    : undefined;
+    : dataSource === 'cloud' && !cloudConfigured
+      ? <WallCloudGuide onConfigureDrive={onConfigureDrive} onConfigureWebdav={onConfigureWebdav} />
+      : undefined;
 
   return (
     <div

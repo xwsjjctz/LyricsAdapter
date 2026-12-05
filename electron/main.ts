@@ -9,7 +9,9 @@ import {
 import { registerCoverProtocol } from './protocols/coverProtocol';
 import { registerAudioProtocol } from './protocols/audioProtocol';
 import { registerStreamProtocol } from './protocols/streamProtocol';
+import { registerGDriveProtocol } from './protocols/gdriveProtocol';
 import { registerAllSchemes, registerAppProtocolHandler } from './protocols/appProtocol';
+import { gdriveAuth } from './services/gdriveAuth';
 import { registerFileHandlers } from './ipc/fileHandlers';
 import { registerCoverHandlers } from './ipc/coverHandlers';
 import { registerWindowControls } from './ipc/windowHandlers';
@@ -30,6 +32,7 @@ import { registerNativePaletteHandlers } from './ipc/nativePaletteHandlers';
 import { registerPlaylistSwitcherHandlers } from './ipc/playlistSwitcherHandlers';
 import { registerNativeSettingsHandlers } from './ipc/nativeSettingsHandlers';
 import { settingsStore } from './services/persistence/settingsStore';
+import { filterRendererVisibleSettings, isMainProcessOnlySettingKey } from '../src/shared/persistencePolicy';
 import { registerContextMenuHandlers } from './ipc/contextMenuHandlers';
 import { initUpdater, scheduleStartupCheck, registerVersionIpc } from './updater';
 import { userStateRepository } from './services/persistence/userStateRepository';
@@ -69,7 +72,7 @@ if (process.platform === 'win32') {
 // Appending this switch explicitly is belt-and-braces: it guarantees the
 // renderer sees `app,cover,audio,stream` in its secure-schemes list
 // regardless of how Electron relays the privileged-scheme registration.
-app.commandLine.appendSwitch('secure-schemes', 'app,cover,audio,stream');
+app.commandLine.appendSwitch('secure-schemes', 'app,cover,audio,stream,gdrive');
 
 // Register all custom schemes in one call (Electron only honours the first call).
 registerAllSchemes();
@@ -129,6 +132,7 @@ app.whenReady().then(async () => {
   registerAudioProtocol();
   registerMusicPluginHandlers();
   registerStreamProtocol();
+  registerGDriveProtocol();
 
   // Register ALL IPC handlers BEFORE creating the window,
   // so the renderer can call settings:getAll and other IPC
@@ -143,9 +147,13 @@ app.whenReady().then(async () => {
   registerCleanupHandlers();
   registerSettingsHandlers((keys, senderId) => {
     if (!keys || keys.some(key => key === 'app-language' || key === 'app-shortcuts')) registerApplicationMenu(getWindow);
-    const entries = keys ? Object.fromEntries(keys.map(key => [key, settingsStore.get(key) ?? null])) : settingsStore.getAll();
+    const visibleKeys = keys ? keys.filter(key => !isMainProcessOnlySettingKey(key)) : null;
+    if (visibleKeys && visibleKeys.length === 0) return;
+    const entries = visibleKeys
+      ? Object.fromEntries(visibleKeys.map(key => [key, settingsStore.get(key) ?? null]))
+      : filterRendererVisibleSettings(settingsStore.getAll());
     for (const window of BrowserWindow.getAllWindows()) {
-      if (window.webContents.id !== senderId) sendIpc(window.webContents, 'settings-changed', entries, keys === null);
+      if (window.webContents.id !== senderId) sendIpc(window.webContents, 'settings-changed', entries, visibleKeys === null);
     }
   });
   registerUserDataHandlers();
@@ -194,6 +202,7 @@ app.on('second-instance', () => {
 });
 
 app.once('will-quit', () => {
+  gdriveAuth.cancelPendingAuth();
   systemLyricsCoordinator.stop();
   userStateRepository.close();
 });

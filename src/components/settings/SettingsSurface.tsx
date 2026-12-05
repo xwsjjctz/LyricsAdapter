@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getDesktopAPI, type DesktopAPI } from '../../services/desktopAdapter';
 import { useCommandPaletteState } from '../../hooks/useCommandPalette';
 import SettingsView, { type SettingsSectionId } from './SettingsView';
+import type { SettingsFocusBlock } from '../../types/settingsPanel';
 import NativeSettings, { nativeSettingsBuilt } from './native/NativeSettings';
 
 /** Darwin 25 is macOS 26, the first release with the Liquid Glass the native sheet is drawn on. */
@@ -41,12 +42,14 @@ export function NativeSettingsPrewarm() {
 
 interface SettingsSurfaceProps {
   initialSection: SettingsSectionId;
+  /** Card inside the section to scroll to (used by the cloud connect guide). */
+  initialBlock?: SettingsFocusBlock | null;
   onClose: () => void;
   /** Shows the first-launch welcome page in the player window; settings close first. */
   onPreviewWelcome: () => void;
 }
 
-export default function SettingsSurface({ initialSection, onClose, onPreviewWelcome }: SettingsSurfaceProps) {
+export default function SettingsSurface({ initialSection, initialBlock = null, onClose, onPreviewWelcome }: SettingsSurfaceProps) {
   const desktop = getDesktopAPI();
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -56,8 +59,8 @@ export default function SettingsSurface({ initialSection, onClose, onPreviewWelc
   useEffect(() => { if (palette.open) closeRef.current(); }, [palette.open]);
 
   const previewWelcome = () => { onClose(); onPreviewWelcome(); };
-  const web = () => <SettingsView initialSection={initialSection} onClose={onClose} usePaletteMaterial={desktop?.platform === 'darwin'}
-    onPreviewWelcome={previewWelcome} />;
+  const web = () => <SettingsView initialSection={initialSection} initialBlock={initialBlock} onClose={onClose}
+    usePaletteMaterial={desktop?.platform === 'darwin'} onPreviewWelcome={previewWelcome} />;
   if (!supportsNativeSettings(desktop)) return web();
-  return <NativeSettings initialSection={initialSection} onClose={onClose} onPreviewWelcome={previewWelcome} fallback={web} />;
+  return <NativeSettings initialSection={initialSection} initialBlock={initialBlock} onClose={onClose} onPreviewWelcome={previewWelcome} fallback={web} />;
 }

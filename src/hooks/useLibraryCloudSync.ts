@@ -6,6 +6,7 @@ import { useWebDAV, WebDAVDiffResult } from '../hooks/useWebDAV';
 import { parseMetadataFromBuffer, parseCoverFromRange } from '../services/metadata/metadataService';
 import { metadataFolderService, Manifest, ManifestEntry, Chunk, ChunkEntry, assignChunkId, DEFAULT_CHUNK_SIZE } from '../services/webdav/metadataFolderService';
 import { getEffectiveConfig } from '../services/webdav/providerConfig';
+import { cloudSourceHealth } from '../services/cloud/cloudSourceHealth';
 import { registerCommand } from '../services/debugCommands';
 
 interface UseLibraryCloudSyncParams {
@@ -30,6 +31,13 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
   });
 
   const applyDiffResult = useCallback((result: WebDAVDiffResult) => {
+    // A completed listing proves the account is reachable; a failed one is an
+    // outage (network, credentials, server) for the health/TTL bookkeeping.
+    if (result.type === 'error') {
+      cloudSourceHealth.markUnreachable('webdav');
+    } else {
+      cloudSourceHealth.markConnected('webdav');
+    }
     if (result.type === 'full') {
       onLoadCloudTracks(result.tracks);
     } else if (result.type === 'diff') {

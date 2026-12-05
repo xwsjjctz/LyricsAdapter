@@ -24,7 +24,9 @@ const control = z.discriminatedUnion('type', [
   z.object({ type: z.literal('switch'), id, on: z.boolean(), enabled: z.boolean(), label: text }),
   z.object({
     type: z.literal('popup'), id, value: text, enabled: z.boolean(), label: text,
-    options: z.array(z.object({ value: text, title: text })).max(NATIVE_SETTINGS_LIMITS.options),
+    size: z.enum(['small', 'regular']).optional(),
+    options: z.array(z.object({ value: text, title: text, symbol: symbol.optional(), tone: tone.optional() }))
+      .max(NATIVE_SETTINGS_LIMITS.options),
   }),
   z.object({
     type: z.literal('slider'), id, value: z.number().finite(), min: z.number().finite(), max: z.number().finite(),

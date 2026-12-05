@@ -24,9 +24,13 @@ export interface PersistedLibrarySong {
   playCount?: number;
   lastPlayed?: string | null;
   available?: boolean;
-  /** 'local', 'webdav', or a music-source plugin id. */
+  /** 'local', 'webdav', 'gdrive', or a music-source plugin id. */
   source?: string;
   webdavPath?: string;
+  /** Drive audio file id (the track id is `gdrive-<gdriveFileId>`). */
+  gdriveFileId?: string;
+  /** Drive sidecar `.lrc` file id, when one sits beside the audio. */
+  gdriveLrcFileId?: string;
   songmid?: string;
 }
 
@@ -66,6 +70,8 @@ export interface UserTrackRecord {
   slotId?: SlotId;
   filePath?: string;
   webdavPath?: string;
+  gdriveFileId?: string;
+  gdriveLrcFileId?: string;
   fileName?: string;
   fileSize?: number;
   lastModified?: number;

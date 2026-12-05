@@ -74,7 +74,6 @@ function DownloadPathRow({ theme }: { theme: SettingsTheme }) {
           <span className="material-symbols-rounded text-base" aria-hidden="true">folder_open</span>
         </button>
       </div>
-      <p className="text-xs" style={{ color: colors.textMuted }}>{t('settingsDialog.tip')}</p>
     </div>
   );
 }
@@ -114,19 +113,17 @@ export function useCoverCache() {
 function CoverCacheRow({ theme }: { theme: SettingsTheme }) {
   const { t } = useTranslation();
   const { colors } = theme;
-  const descriptionId = useId();
   const { info, size, busy, error, clear } = useCoverCache();
   if (!info) return null;
   return (
     <div className="settings-row" style={{ borderColor: colors.borderLight }}>
       <div className="min-w-0">
         <div className="settings-row__label" style={{ color: colors.textPrimary }}>{t('settings.coverCache')}</div>
-        <div id={descriptionId} className="mt-0.5 text-xs" style={{ color: colors.textMuted }}>{t('settings.coverCacheDesc')}</div>
         {error && <div role="alert" className="mt-0.5 text-xs" style={{ color: colors.error }}>{error}</div>}
       </div>
       <div className="flex flex-shrink-0 items-center gap-3">
         <span className="text-sm tabular-nums" style={{ color: colors.textMuted }} data-testid="cover-cache-size">{size}</span>
-        <Button size="sm" disabled={busy || !info.entries} aria-describedby={descriptionId} onClick={() => void clear()}>
+        <Button size="sm" disabled={busy || !info.entries} onClick={() => void clear()}>
           {t('settings.coverCacheClear')}
         </Button>
       </div>

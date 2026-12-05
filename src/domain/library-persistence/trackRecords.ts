@@ -25,8 +25,12 @@ export function minimalTrackToPersistedSong(
     playCount: record.playCount || 0,
     lastPlayed: record.lastPlayed ?? null,
     available: record.available ?? true,
-    source: record.source === 'webdav' || isOnlineTrackSource(record.source) ? record.source : 'local',
+    source: record.source === 'webdav' || record.source === 'gdrive' || isOnlineTrackSource(record.source)
+      ? record.source
+      : 'local',
     webdavPath: record.webdavPath || '',
+    gdriveFileId: record.gdriveFileId || '',
+    gdriveLrcFileId: record.gdriveLrcFileId || '',
     songmid: record.songmid || '',
   };
 }
@@ -41,6 +45,8 @@ function songsToMinimalRecords(
     slotId,
     ...(typeof song.filePath === 'string' && song.filePath ? { filePath: song.filePath } : undefined),
     ...(typeof song.webdavPath === 'string' && song.webdavPath ? { webdavPath: song.webdavPath } : undefined),
+    ...(typeof song.gdriveFileId === 'string' && song.gdriveFileId ? { gdriveFileId: song.gdriveFileId } : undefined),
+    ...(typeof song.gdriveLrcFileId === 'string' && song.gdriveLrcFileId ? { gdriveLrcFileId: song.gdriveLrcFileId } : undefined),
     ...(typeof song.fileName === 'string' && song.fileName ? { fileName: song.fileName } : undefined),
     ...(typeof song.fileSize === 'number' && Number.isFinite(song.fileSize) ? { fileSize: song.fileSize } : undefined),
     ...(typeof song.lastModified === 'number' && Number.isFinite(song.lastModified) ? { lastModified: song.lastModified } : undefined),

@@ -56,6 +56,12 @@ interface LibraryViewProps {
   /** Cloud sync is owned by the shell; the list shows its progress and can refresh it. */
   cloudLoadProgress?: { loaded: number; total: number } | null | undefined;
   onRefreshCloud?: (() => Promise<void>) | undefined;
+  /** A cloud provider is ready; false shows the connect guide instead of "no tracks". */
+  cloudConfigured?: boolean;
+  /** Opens the settings sheet on the Google Drive card. */
+  onConfigureDrive?: (() => void) | undefined;
+  /** Opens the settings sheet on the WebDAV card. */
+  onConfigureWebdav?: (() => void) | undefined;
   onLoadMorePlaylist?: () => void | Promise<void>;
   playlistLoading?: boolean;
   playlistHasMore?: boolean;
@@ -108,6 +114,9 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
   onCategoryChange,
   cloudLoadProgress: loadProgress,
   onRefreshCloud: refreshCloudTracks,
+  cloudConfigured = true,
+  onConfigureDrive,
+  onConfigureWebdav,
   onLoadMorePlaylist,
   playlistLoading = false,
   playlistHasMore = false,
@@ -255,6 +264,21 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
 
   const emptyState = useMemo<LibraryEmptyState>(() => {
     if (dataSource === 'cloud') {
+      // Nothing configured yet: offer both ways to connect instead of a
+      // WebDAV-only refresh prompt.
+      if (!cloudConfigured) {
+        return {
+          icon: 'cloud',
+          title: t('cloud.guideTitle'),
+          description: t('cloud.guideLead'),
+          primaryLabel: t('cloud.configureDrive'),
+          primaryIcon: 'cloud',
+          onPrimary: onConfigureDrive,
+          secondaryLabel: t('cloud.configureWebdav'),
+          secondaryIcon: 'dns',
+          onSecondary: onConfigureWebdav,
+        };
+      }
       return {
         icon: 'cloud_off',
         title: t('library.noCloudTracks'),
@@ -284,7 +308,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
       primaryIcon: 'add',
       onPrimary: onImportClick,
     };
-  }, [dataSource, handleRefreshCloud, onImportClick, onOpenSettings]);
+  }, [cloudConfigured, dataSource, handleRefreshCloud, onConfigureDrive, onConfigureWebdav, onImportClick, onOpenSettings]);
 
   // The header no longer overlays the track list, so no top inset is needed.
   // bottomInset still lets the final rows clear the optional glass ControlBar.
@@ -661,7 +685,13 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
         // The collection and the column labels stay put; only the songs scroll.
         // Wide lists put the collection in a column beside the songs.
         <div className="library-body">
-        {collection && tracks.length > 0 && <LibraryCollectionHeader collection={collection} tracks={tracks} onDoubleClick={handleScrollToTop} />}
+        {collection && tracks.length > 0 && (
+          <LibraryCollectionHeader
+            collection={collection}
+            tracks={tracks}
+            onDoubleClick={handleScrollToTop}
+          />
+        )}
         <div className="library-body__songs">
         <div className="library-track-header library-track-grid grid gap-4 px-4 py-2 mb-1 text-xs border-b select-none flex-shrink-0"
           onDoubleClick={handleScrollToTop}>

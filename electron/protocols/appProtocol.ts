@@ -25,6 +25,7 @@ function isInsideDirectory(filePath: string, rootDir: string): boolean {
  *   cover://  — serves cached album cover images
  *   audio://  — serves local audio files
  *   stream:// — serves proxied streaming audio
+ *   gdrive:// — serves authenticated Google Drive streaming audio
  */
 export function registerAllSchemes(): void {
   protocol.registerSchemesAsPrivileged([
@@ -61,6 +62,17 @@ export function registerAllSchemes(): void {
     },
     {
       scheme: 'stream',
+      privileges: {
+        secure: true,
+        standard: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+        bypassCSP: false,
+        stream: true,
+      },
+    },
+    {
+      scheme: 'gdrive',
       privileges: {
         secure: true,
         standard: true,

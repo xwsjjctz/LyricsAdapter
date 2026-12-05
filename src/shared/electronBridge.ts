@@ -28,6 +28,7 @@ export interface ElectronBridge {
   validateAllPaths: IpcInvoker<'validate-all-paths'>;
   saveCoverThumbnail: IpcInvoker<'save-cover-thumbnail'>;
   deleteCoverThumbnail: IpcInvoker<'delete-cover-thumbnail'>;
+  coverExists: IpcInvoker<'cover-exists'>;
 
   minimizeWindow: IpcInvoker<'window-minimize'>;
   maximizeWindow: IpcInvoker<'window-maximize'>;

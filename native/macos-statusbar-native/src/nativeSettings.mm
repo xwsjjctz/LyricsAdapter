@@ -165,6 +165,8 @@ NSString* DomKey(NSEvent* event) {
 
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
 static char kFillConstraint;
+/** The popup contents' signature, kept per control so its menu rebuilds only when it changes. */
+static char kPopupSignature;
 
 /** A label that wraps at the width layout gives it. */
 @interface LASettingsLabel : NSTextField
@@ -251,6 +253,21 @@ NSImage* Pixelated(NSImage* source, CGFloat size) {
     [source drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
     return YES;
   }];
+}
+/**
+ * A symbol drawn in `tone` and kept out of AppKit's template tinting, so a menu
+ * item shows the tone (a ready cloud provider's green check) instead of the
+ * menu's own label colour.
+ */
+NSImage* TintedSymbol(NSString* name, NSColor* tone, CGFloat size) {
+  if (!name.length) return nil;
+  NSImage* base = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+  if (!base) return nil;
+  NSImageSymbolConfiguration* shape = [NSImageSymbolConfiguration configurationWithPointSize:size weight:NSFontWeightMedium];
+  NSImageSymbolConfiguration* palette = [NSImageSymbolConfiguration configurationWithHierarchicalColor:tone ?: NSColor.labelColor];
+  NSImage* image = [base imageWithSymbolConfiguration:[shape configurationByApplyingConfiguration:palette]];
+  [image setTemplate:NO];
+  return image;
 }
 }
 
@@ -840,8 +857,10 @@ API_AVAILABLE(macos(26.0))
 - (NSString*)kindOf:(NSDictionary*)control {
   using namespace NativeSettings;
   NSString* type = Str(control, @"type");
-  if (![type isEqualToString:@"field"]) return type;
-  return [NSString stringWithFormat:@"field/%d/%d", Flag(control, @"secure"), (int)std::max<double>(1, Num(control, @"lines"))];
+  if ([type isEqualToString:@"field"]) return [NSString stringWithFormat:@"field/%d/%d", Flag(control, @"secure"), (int)std::max<double>(1, Num(control, @"lines"))];
+  // A regular popup heads a card (the cloud source switcher); the rest are small.
+  if ([type isEqualToString:@"popup"]) return [NSString stringWithFormat:@"popup/%@", Str(control, @"size")];
+  return type;
 }
 
 - (NSArray<NSView*>*)controlViewsFor:(NSArray*)controls row:(NSString*)rowId {
@@ -900,7 +919,9 @@ API_AVAILABLE(macos(26.0))
   }
   if ([type isEqualToString:@"popup"]) {
     NSPopUpButton* popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    popup.controlSize = NSControlSizeSmall; popup.font = [NSFont systemFontOfSize:12];
+    BOOL regular = [Str(control, @"size") isEqualToString:@"regular"];
+    popup.controlSize = regular ? NSControlSizeRegular : NSControlSizeSmall;
+    popup.font = [NSFont systemFontOfSize:regular ? 13 : 12];
     popup.target = self; popup.action = @selector(popupChanged:); popup.identifier = identifier;
     popup.translatesAutoresizingMaskIntoConstraints = NO; popup.refusesFirstResponder = YES; popup.accessibilityIdentifier = accessibility;
     [popup setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
@@ -1035,21 +1056,32 @@ API_AVAILABLE(macos(26.0))
   }
 }
 
+/** Everything a menu item shows, joined: a changed readiness rebuilds the menu. */
+- (NSString*)popupSignature:(NSArray*)options {
+  using namespace NativeSettings;
+  NSMutableArray<NSString*>* parts = [NSMutableArray arrayWithCapacity:options.count];
+  for (NSDictionary* option in options) {
+    [parts addObject:[NSString stringWithFormat:@"%@|%@|%@|%@", Str(option, @"value"), Str(option, @"title"), Str(option, @"symbol"), Str(option, @"tone")]];
+  }
+  return [parts componentsJoinedByString:@"\n"];
+}
+
 - (void)updatePopup:(NSPopUpButton*)popup with:(NSDictionary*)control {
   using namespace NativeSettings;
   NSArray* options = List(control, @"options");
-  BOOL same = (NSInteger)options.count == popup.numberOfItems;
-  for (NSUInteger index = 0; same && index < options.count; index++) {
-    NSMenuItem* item = [popup itemAtIndex:(NSInteger)index]; NSDictionary* option = options[index];
-    same = [item.title isEqualToString:Str(option, @"title")] && [item.representedObject isEqual:Str(option, @"value")];
-  }
-  if (!same) {
+  NSString* signature = [self popupSignature:options];
+  if (![objc_getAssociatedObject(popup, &kPopupSignature) isEqual:signature]) {
     [popup.menu removeAllItems];
     for (NSDictionary* option in options) {
       // A menu item, not addItemWithTitle:, so two options may share a title.
       NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:Str(option, @"title") action:nil keyEquivalent:@""];
-      item.representedObject = Str(option, @"value"); [popup.menu addItem:item];
+      item.representedObject = Str(option, @"value");
+      NSString* symbol = Str(option, @"symbol");
+      // Tinted, so the check keeps the provider's success tone in the menu.
+      if (symbol.length) item.image = TintedSymbol(symbol, ToneColor(Str(option, @"tone")), 12);
+      [popup.menu addItem:item];
     }
+    objc_setAssociatedObject(popup, &kPopupSignature, signature, OBJC_ASSOCIATION_COPY_NONATOMIC);
   }
   NSString* value = Str(control, @"value");
   for (NSMenuItem* item in popup.itemArray) {
