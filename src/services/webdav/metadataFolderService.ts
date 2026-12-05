@@ -41,6 +41,7 @@ export interface ManifestEntry {
   hasCover: boolean;
   hasLyrics: boolean;
   hasSyncedLyrics: boolean;
+  embeddedWordLyricsScanned?: boolean | undefined;
 }
 
 export interface Manifest {
@@ -131,7 +132,8 @@ export function manifestEntriesEqual(a?: ManifestEntry, b?: ManifestEntry): bool
     a.chunkId === b.chunkId &&
     a.hasCover === b.hasCover &&
     a.hasLyrics === b.hasLyrics &&
-    a.hasSyncedLyrics === b.hasSyncedLyrics
+    a.hasSyncedLyrics === b.hasSyncedLyrics &&
+    a.embeddedWordLyricsScanned === b.embeddedWordLyricsScanned
   );
 }
 

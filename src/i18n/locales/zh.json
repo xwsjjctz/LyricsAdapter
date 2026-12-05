@@ -160,6 +160,8 @@
   "settingsDialog.gdriveClientSecretPlaceholder": "仅在 Google 签发时填写",
   "settingsDialog.gdriveClientSecretStored": "已保存 Secret，留空则保留",
   "settingsDialog.gdriveClearSecret": "删除已保存的 Client Secret",
+  "settingsDialog.gdriveClearSecretConfirm": "删除已保存的 Client Secret 会断开 Google Drive 连接，之后可以重新授权。",
+  "settingsDialog.gdriveSecretRemoved": "已删除保存的 Client Secret",
   "settingsDialog.gdriveFillClientId": "请先填写 OAuth Client ID",
   "settingsDialog.gdriveConfigSaved": "OAuth 客户端已保存",
   "settingsDialog.gdriveAuthorize": "登录 Google Drive",

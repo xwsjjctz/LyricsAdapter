@@ -2,6 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SettingsTheme } from '../shared';
 import Button from '../../ui/Button';
+import ConfirmDialog from '../../ConfirmDialog';
 import SettingsMessage from '../SettingsMessage';
 import type { GDriveSettingsModel } from '../hooks/useGDriveSettings';
 
@@ -17,6 +18,7 @@ interface GDriveSectionProps {
 
 const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
   const { t } = useTranslation();
+  const [confirmSecretRemoval, setConfirmSecretRemoval] = React.useState(false);
   const { colors, inputStyle, inputFocus, inputBlur } = theme;
   if (!gdrive.available) return null;
 
@@ -25,7 +27,6 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
     clientId,
     clientSecret,
     hasStoredSecret,
-    clearStoredSecret,
     folderId,
     folderName,
     currentFolderSelected,
@@ -81,22 +82,28 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
           onFocus={inputFocus}
           onBlur={inputBlur}
         />
-        {hasStoredSecret && (
-          <label className="flex items-center gap-2 text-xs" style={{ color: colors.textMuted }}>
-            <input
-              type="checkbox"
-              checked={clearStoredSecret}
-              onChange={gdrive.toggleClearStoredSecret}
-            />
-            {t('settingsDialog.gdriveClearSecret')}
-          </label>
-        )}
-        <div className="flex items-center justify-end gap-3">
-          {isDirty && <span className="text-xs" role="status" style={{ color: colors.textMuted }}>{t('settingsDialog.unsaved')}</span>}
+        <div className="flex flex-wrap items-center gap-3">
           <Button variant="primary" size="sm" onClick={() => { void gdrive.saveCredentials(); }} disabled={isSaving || isAuthorizing}>
             {isSaving ? t('settingsDialog.saving') : t('settingsDialog.save')}
           </Button>
+          {hasStoredSecret && (
+            <Button variant="danger" size="sm" disabled={isSaving || isAuthorizing} onClick={() => setConfirmSecretRemoval(true)}>
+              {t('settingsDialog.gdriveClearSecret')}
+            </Button>
+          )}
+          {isDirty && <span className="text-xs" role="status" style={{ color: colors.textMuted }}>{t('settingsDialog.unsaved')}</span>}
         </div>
+        <ConfirmDialog
+          isOpen={confirmSecretRemoval}
+          title={t('settingsDialog.gdriveClearSecret')}
+          message={t('settingsDialog.gdriveClearSecretConfirm')}
+          confirmLabel={t('settingsDialog.gdriveClearSecret')}
+          onCancel={() => setConfirmSecretRemoval(false)}
+          onConfirm={() => {
+            setConfirmSecretRemoval(false);
+            void gdrive.removeStoredSecret();
+          }}
+        />
       </div>
 
       <div className="space-y-2">
@@ -122,7 +129,7 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
             size="sm"
             icon="logout"
             onClick={() => { void gdrive.disconnect(); }}
-            disabled={!authorized || isAuthorizing}
+            disabled={!authorized || isAuthorizing || isSaving}
           >
             {t('settingsDialog.gdriveDisconnect')}
           </Button>

@@ -237,7 +237,7 @@ describe('native settings snapshot', () => {
 function drive(overrides: Partial<GDriveCloudModel> = {}): GDriveCloudModel {
   return {
     clientId: 'abc.apps.googleusercontent.com', clientSecret: '', revision: 0, hasStoredSecret: true,
-    clearStoredSecret: false, isDirty: false, isSaving: false, isAuthorizing: false, isBrowsing: false,
+    isDirty: false, isSaving: false, isAuthorizing: false, isBrowsing: false,
     isSyncing: false, authorized: true, accountEmail: 'me@example.com', folderId: 'folder-1', folderName: 'Music',
     currentFolderId: 'folder-1', breadcrumb: 'My Drive / Music', folders: [{ id: 'folder-1', name: 'Holiday' }], folderError: '',
     syncProgress: '', syncError: '', message: null, ...overrides,

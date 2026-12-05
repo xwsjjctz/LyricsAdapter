@@ -90,8 +90,10 @@ export async function populateDetailsFromChunks(
         if (!rawEntry) continue;
         const { entry, healed } = await localChunkEntry(rawEntry, detail.path, workingTracks[detail.trackIndex], options.readCover);
         if (healed) legacyHealedCount += 1;
-        if (workingTracks[detail.trackIndex]) {
-          workingTracks[detail.trackIndex] = enrichFromChunk(workingTracks[detail.trackIndex]!, entry);
+        const track = workingTracks[detail.trackIndex];
+        const enriched = track && enrichFromChunk(track, entry);
+        if (enriched) {
+          workingTracks[detail.trackIndex] = enriched;
           updated = true;
         }
         const cached = workingCache.get(detail.path);
@@ -99,8 +101,8 @@ export async function populateDetailsFromChunks(
           workingCache.set(detail.path, {
             ...cached,
             ...(entry.coverUrl ? { coverUrl: entry.coverUrl } : {}),
-            ...(entry.lyrics ? { lyrics: entry.lyrics } : {}),
-            ...(entry.syncedLyrics ? { syncedLyrics: entry.syncedLyrics } : {}),
+            ...(enriched?.lyrics ? { lyrics: enriched.lyrics } : {}),
+            ...(enriched?.syncedLyrics ? { syncedLyrics: enriched.syncedLyrics } : {}),
           });
         }
       }

@@ -57,7 +57,7 @@ async function portableCovers(
 /** Rewrites each affected chunk with its updates; drops entries the manifest no longer references. */
 async function mergeChunks(
   affectedChunkIds: Set<string>,
-  heavyUpdates: Record<string, { chunkId: string; entry: ChunkEntry }>,
+  heavyUpdates: Record<string, { chunkId: string; entry: ChunkEntry; keepCachedLyrics: boolean }>,
   manifestEntries: Record<string, ManifestEntry>,
 ): Promise<Map<string, Chunk>> {
   const chunksToSave = new Map<string, Chunk>();
@@ -68,10 +68,13 @@ async function mergeChunks(
       if (update.chunkId !== chunkId) continue;
       // 防覆盖：本次没有可移植封面（本机缺失且重新解析也失败）时，
       // 保留切片里已有的 data: 封面，避免把好封面清空。
-      const existingCover = existingChunk?.entries[path]?.coverUrl;
-      mergedEntries[path] = !update.entry.coverUrl && existingCover?.startsWith('data:')
-        ? { ...update.entry, coverUrl: existingCover }
-        : update.entry;
+      const existing = existingChunk?.entries[path];
+      const existingCover = existing?.coverUrl;
+      mergedEntries[path] = {
+        ...(update.keepCachedLyrics ? existing : undefined),
+        ...(!update.entry.coverUrl && existingCover?.startsWith('data:') ? { coverUrl: existingCover } : {}),
+        ...update.entry,
+      };
     }
     // Fix 6：清理孤儿 chunk 条目——manifest 已不存在的路径一并删除，避免 chunk 无限膨胀。
     // chunk-first/manifest-last 协议保证清理安全：manifest 已不引用这些路径。
@@ -118,11 +121,13 @@ export function createManifestSync({ getProvider, readCover }: ManifestSyncOptio
 
     // IndexedDB 中有更新（含 coverUrl）的条目覆盖基线；新条目分配 chunkId
     const affectedChunkIds = new Set<string>();
-    const heavyUpdates: Record<string, { chunkId: string; entry: ChunkEntry }> = {};
+    const heavyUpdates: Record<string, { chunkId: string; entry: ChunkEntry; keepCachedLyrics: boolean }> = {};
     for (const [path, meta] of inScope) {
       const existingEntry = manifestEntries[path];
       const chunkId = existingEntry?.chunkId ?? assignChunkId(path, existingManifest, chunkSize);
       const portableCover = covers.get(path);
+      const keepCachedLyrics = Boolean(existingEntry && meta.chunkId === existingEntry.chunkId
+        && meta.fileSize === existingEntry.fileSize && meta.lastModified === existingEntry.lastModified);
       // hasCover：有可移植封面→true；IndexedDB 无 coverUrl 但服务端已标 hasCover=true→保留服务端值。
       // 新机器首连时 IndexedDB 尚无 coverUrl（封面待 chunk 补全/重新解析），
       // 若因此把服务端 hasCover 清成 false，会导致 manifest 误判"无封面"并触发下游反复重解析。
@@ -136,8 +141,9 @@ export function createManifestSync({ getProvider, readCover }: ManifestSyncOptio
         lastModified: meta.lastModified,
         chunkId,
         hasCover: portableCover ? true : (existingEntry?.hasCover ?? false),
-        hasLyrics: !!meta.lyrics,
-        hasSyncedLyrics: !!(meta.syncedLyrics && meta.syncedLyrics.length > 0),
+        hasLyrics: Boolean(meta.lyrics || (keepCachedLyrics && existingEntry?.hasLyrics)),
+        hasSyncedLyrics: Boolean(meta.syncedLyrics?.length || (keepCachedLyrics && existingEntry?.hasSyncedLyrics)),
+        embeddedWordLyricsScanned: meta.embeddedWordLyricsScanned,
       };
       if (!manifestEntriesEqual(existingEntry, nextEntry)) manifestChanged = true;
       manifestEntries[path] = nextEntry;
@@ -146,6 +152,7 @@ export function createManifestSync({ getProvider, readCover }: ManifestSyncOptio
       if (portableCover || meta.lyrics || meta.syncedLyrics) {
         heavyUpdates[path] = {
           chunkId,
+          keepCachedLyrics,
           entry: {
             ...(portableCover ? { coverUrl: portableCover } : {}),
             ...(meta.lyrics ? { lyrics: meta.lyrics } : {}),

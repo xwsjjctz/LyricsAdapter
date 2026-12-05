@@ -2,7 +2,8 @@ import { logger } from '../logger';
 // parseLRCLyrics 已收敛到 src/shared/lrcParser.ts（全项目唯一真身），
 // 此处 re-export 保持 `import { parseLRCLyrics } from './metadataService'` 兼容。
 export { parseLRCLyrics, parseLyrics } from '../../shared/lrcParser';
-import { parseLRCLyrics } from '../../shared/lrcParser';
+import { parseLRCLyrics, parseLyrics } from '../../shared/lrcParser';
+import type { SyncedLyricLine } from '../../types';
 
 interface CoverNeededRange {
   offset: number;
@@ -13,6 +14,8 @@ interface BufferParseContext {
   coverNeededRange?: CoverNeededRange | undefined;
   vorbisCommentNeededRange?: CoverNeededRange | undefined;
   bufferOffset: number;
+  id3TagEnd?: number | undefined;
+  flacNextBlockOffset?: number | undefined;
 }
 
 interface ParsedMetadata {
@@ -22,7 +25,7 @@ interface ParsedMetadata {
   duration: number;
   coverUrl: string;
   lyrics: string;
-  syncedLyrics?: { time: number; text: string }[] | undefined;
+  syncedLyrics?: SyncedLyricLine[] | undefined;
   audioUrl: string;
   file: File;
 }
@@ -32,7 +35,7 @@ interface WorkerMetadataResult {
   artist?: string | undefined;
   album?: string | undefined;
   lyrics?: string | undefined;
-  syncedLyrics?: { time: number; text: string }[] | undefined;
+  syncedLyrics?: SyncedLyricLine[] | undefined;
   coverData?: ArrayBuffer | undefined;
   coverMime?: string | undefined;
 }
@@ -193,6 +196,36 @@ function decodeTextFrame(buffer: ArrayBuffer): string {
     .trim();
 }
 
+type WordLyricTags = Partial<Record<'QRC' | 'YRC', string>>;
+
+function applyWordLyricTags(result: Partial<ParsedMetadata>, tags: WordLyricTags): void {
+  for (const field of ['QRC', 'YRC'] as const) {
+    const value = tags[field];
+    if (!value) continue;
+    try {
+      const parsed = parseLyrics('', value, field === 'QRC' ? 'qrc' : 'yrc');
+      if (!parsed.syncedLyrics?.some(line => line.words?.length)) continue;
+      result.lyrics = parsed.plainText;
+      result.syncedLyrics = parsed.syncedLyrics;
+      return;
+    } catch (error) {
+      logger.warn('[MetadataService] Invalid embedded word lyrics:', field, error);
+    }
+  }
+}
+
+function readId3WordLyricTag(buffer: ArrayBuffer, tags: WordLyricTags): void {
+  const encoding = new Uint8Array(buffer, 0, 1)[0];
+  const charset = ['iso-8859-1', 'utf-16', 'utf-16be', 'utf-8'][encoding ?? -1];
+  if (!charset) return;
+  const [description, value] = new TextDecoder(charset).decode(buffer.slice(1)).split('\0');
+  const field = description?.trim().toUpperCase();
+  if (field === 'QRC' || field === 'YRC') {
+    const text = value?.replace(/^\uFEFF/, '').trim();
+    if (text) tags[field] = text;
+  }
+}
+
 // Parse USLT (Unsynchronized Lyrics) frame
 // Structure: <text encoding> $xx <language> $xx xx xx <content descriptor> <text>
 function parseUSLTFrame(buffer: ArrayBuffer): string {
@@ -299,6 +332,9 @@ function parseID3v2(buffer: ArrayBuffer, ctx?: BufferParseContext, fileSize?: nu
   const view = new DataView(buffer);
   const result: Partial<ParsedMetadata> = {};
 
+  if (buffer.byteLength < 10) return result;
+  const wordLyricTags: WordLyricTags = {};
+
   // Check for ID3v2 header
   const header = getStringFromView(view, 0, 3);
   if (header !== 'ID3') {
@@ -308,15 +344,17 @@ function parseID3v2(buffer: ArrayBuffer, ctx?: BufferParseContext, fileSize?: nu
   const majorVersion = view.getUint8(3);
   const flags = view.getUint8(5);
   const size = decodeSynchsafe(view.getUint32(6));
+  if (ctx && size + 10 > buffer.byteLength) ctx.id3TagEnd = size + 10;
 
   // Check for extended header (ID3v2.3 and ID3v2.4)
   let offset = 10;
   if (flags & 0x40) {
     // Extended header present, skip it
+    if (buffer.byteLength < offset + 4) return result;
     const extSize = majorVersion === 4 
       ? decodeSynchsafe(view.getUint32(offset))
       : view.getUint32(offset);
-    offset += extSize + 4;
+    offset += majorVersion === 4 ? extSize : extSize + 4;
   }
 
   const end = Math.min(size + 10, buffer.byteLength);
@@ -324,7 +362,7 @@ function parseID3v2(buffer: ArrayBuffer, ctx?: BufferParseContext, fileSize?: nu
   // ID3v2.3 uses non-synchsafe frame sizes, ID3v2.4 uses synchsafe
   const isV23 = majorVersion === 3;
 
-  while (offset < end) {
+  while (offset + 10 <= end) {
     // Read frame header
     const frameId = getStringFromView(view, offset, 4);
 
@@ -344,7 +382,9 @@ function parseID3v2(buffer: ArrayBuffer, ctx?: BufferParseContext, fileSize?: nu
     const frameAvailable = offset + 10 + frameSize <= end;
     const frameData = buffer.slice(offset + 10, Math.min(offset + 10 + frameSize, end));
 
-    if (frameId.startsWith('T')) {
+    if (frameId === 'TXXX') {
+      if (frameAvailable) readId3WordLyricTag(frameData, wordLyricTags);
+    } else if (frameId.startsWith('T')) {
       const text = decodeTextFrame(frameData);
       if (text) {
         switch (frameId) {
@@ -398,6 +438,8 @@ function parseID3v2(buffer: ArrayBuffer, ctx?: BufferParseContext, fileSize?: nu
       break;
     }
   }
+
+  applyWordLyricTags(result, wordLyricTags);
 
   // If duration not found via TLEN frame, try Xing/Info header (VBR/CBR fallback)
   if (!result.duration && size > 0) {
@@ -558,7 +600,7 @@ function parseSYLTFrame(buffer: ArrayBuffer): { time: number; text: string }[] {
     }
 
     // Parse synchronized text entries
-    while (offset < buffer.byteLength - 4) {
+    while (offset + 4 <= buffer.byteLength) {
       // Read text until null terminator
       let text = '';
       while (offset < buffer.byteLength) {
@@ -636,6 +678,7 @@ function parseFLAC(buffer: ArrayBuffer, ctx?: BufferParseContext): Partial<Parse
   }
 
   let offset = 4; // Skip signature
+  let hasVorbisComment = false;
 
   // Parse metadata blocks
   while (offset < buffer.byteLength - 4) {
@@ -655,7 +698,7 @@ function parseFLAC(buffer: ArrayBuffer, ctx?: BufferParseContext): Partial<Parse
 
     if (blockType === 0) {
       // STREAMINFO block (34 bytes)
-      if (blockSize >= 18) {
+      if (blockData.byteLength >= 18) {
         const blockView = new DataView(blockData);
         const sampleRate = (blockView.getUint16(10, false) << 4) |
                            ((blockView.getUint8(12) >> 4) & 0x0F);
@@ -667,6 +710,7 @@ function parseFLAC(buffer: ArrayBuffer, ctx?: BufferParseContext): Partial<Parse
         }
       }
     } else if (blockType === 4) {
+      hasVorbisComment = true;
       if (blockTruncated && ctx) {
         ctx.vorbisCommentNeededRange = {
           offset: offset,
@@ -688,6 +732,9 @@ function parseFLAC(buffer: ArrayBuffer, ctx?: BufferParseContext): Partial<Parse
     }
 
     offset += blockSize;
+    if (ctx && !hasVorbisComment && !isLast && offset + 4 > buffer.byteLength) {
+      ctx.flacNextBlockOffset = offset;
+    }
 
     if (isLast) break;
   }
@@ -698,6 +745,7 @@ function parseFLAC(buffer: ArrayBuffer, ctx?: BufferParseContext): Partial<Parse
 // Parse VORBIS_COMMENT block
 export function parseVorbisComment(buffer: ArrayBuffer): Partial<ParsedMetadata> {
   const result: Partial<ParsedMetadata> = {};
+  const wordLyricTags: WordLyricTags = {};
   const view = new DataView(buffer);
   let offset = 0;
 
@@ -742,6 +790,10 @@ export function parseVorbisComment(buffer: ArrayBuffer): Partial<ParsedMetadata>
           case 'ALBUM':
             result.album = value;
             break;
+          case 'QRC':
+          case 'YRC':
+            if (value.trim()) wordLyricTags[field] = value;
+            break;
           case 'LYRICS':
           case 'UNSYNCEDLYRICS':
           case 'LYRIC':
@@ -773,6 +825,7 @@ export function parseVorbisComment(buffer: ArrayBuffer): Partial<ParsedMetadata>
     logger.error('Error parsing VORBIS_COMMENT:', e);
   }
 
+  applyWordLyricTags(result, wordLyricTags);
   return result;
 }
 
@@ -862,7 +915,7 @@ function getAudioDuration(file: File): Promise<number> {
   });
 }
 
-export function parseMetadataFromBuffer(buffer: ArrayBuffer, fileName: string, fileSize?: number): Partial<ParsedMetadata> & { coverNeededRange?: CoverNeededRange | undefined; vorbisCommentNeededRange?: CoverNeededRange | undefined } {
+export function parseMetadataFromBuffer(buffer: ArrayBuffer, fileName: string, fileSize?: number): Partial<ParsedMetadata> & { coverNeededRange?: CoverNeededRange | undefined; vorbisCommentNeededRange?: CoverNeededRange | undefined; id3TagEnd?: number | undefined; flacNextBlockOffset?: number | undefined } {
   const ctx: BufferParseContext = { bufferOffset: 0 };
   const lowerName = fileName.toLowerCase();
   let result: Partial<ParsedMetadata> = {};
@@ -873,7 +926,65 @@ export function parseMetadataFromBuffer(buffer: ArrayBuffer, fileName: string, f
   } else if (lowerName.endsWith('.flac')) {
     result = parseFLAC(buffer, ctx);
   }
-  return { ...result, coverNeededRange: ctx.coverNeededRange, vorbisCommentNeededRange: ctx.vorbisCommentNeededRange };
+  return {
+    ...result,
+    ...(ctx.id3TagEnd ? { id3TagEnd: ctx.id3TagEnd } : {}),
+    ...(ctx.flacNextBlockOffset ? { flacNextBlockOffset: ctx.flacNextBlockOffset } : {}),
+    coverNeededRange: ctx.coverNeededRange, vorbisCommentNeededRange: ctx.vorbisCommentNeededRange,
+  };
+}
+
+/** The cloud range readers support embedded QRC/YRC in these tag containers. */
+export function supportsEmbeddedWordLyrics(fileName: string): boolean {
+  return /\.(flac|mp3)$/i.test(fileName);
+}
+
+type RangeReader = (start: number, endInclusive: number) => Promise<ArrayBuffer | null>;
+
+/** Completes lyric tags that extend beyond the initial audio header range. */
+export async function completeCloudLyricTags(
+  parsed: ReturnType<typeof parseMetadataFromBuffer>,
+  buffer: ArrayBuffer,
+  fileName: string,
+  fileSize: number,
+  readRange: RangeReader,
+): Promise<ReturnType<typeof parseMetadataFromBuffer>> {
+  const tagEnd = parsed.id3TagEnd;
+  if (tagEnd && tagEnd <= 2 * 1024 * 1024 && (!fileSize || tagEnd <= fileSize)) {
+    const tail = await readRange(buffer.byteLength, tagEnd - 1);
+    if (tail && buffer.byteLength + tail.byteLength >= tagEnd) {
+      const combined = new Uint8Array(buffer.byteLength + tail.byteLength);
+      combined.set(new Uint8Array(buffer));
+      combined.set(new Uint8Array(tail), buffer.byteLength);
+      // The original parse can have an in-memory APIC cover before the truncated tag.
+      if (parsed.coverUrl) URL.revokeObjectURL(parsed.coverUrl);
+      parsed = parseMetadataFromBuffer(combined.buffer, fileName, fileSize);
+    }
+  }
+
+  let commentRange = parsed.vorbisCommentNeededRange;
+  let offset = parsed.flacNextBlockOffset;
+  // FLAC tags can follow a large PICTURE block. Read block headers without
+  // transferring their payload unless the block contains Vorbis comments.
+  for (let count = 0; !commentRange && offset !== undefined && count < 16; count++) {
+    if (fileSize > 0 && offset + 4 > fileSize) break;
+    const header = await readRange(offset, offset + 3);
+    if (!header || header.byteLength < 4) break;
+    const block = new DataView(header).getUint32(0);
+    const length = block & 0xffffff;
+    if ((block >>> 24 & 0x7f) === 4) {
+      commentRange = { offset: offset + 4, length };
+    }
+    offset = block >>> 31 ? undefined : offset + 4 + length;
+  }
+  if (commentRange && commentRange.length > 0) {
+    const { offset: start, length } = commentRange;
+    const comments = await readRange(start, start + length - 1);
+    if (comments?.byteLength && comments.byteLength >= length) {
+      return { ...parsed, ...parseVorbisComment(comments) };
+    }
+  }
+  return parsed;
 }
 
 export function parseCoverFromRange(buffer: ArrayBuffer, fileName: string, _rangeOffset: number): string {

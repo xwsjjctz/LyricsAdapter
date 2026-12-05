@@ -126,6 +126,11 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
           meta = fallbackToFilename(file);
         }
         if (isCancelled()) return;
+        const previous = metadataCache.get(file.path);
+        if (meta.duration <= 0 && !meta.embeddedWordLyricsScanned
+          && previous && previous.duration > 0 && isCacheValid(previous, file)) {
+          meta = previous;
+        }
         metadataCache.set(file.path, meta);
         progress.done += 1;
         setLoadProgress({ loaded: Math.min(progress.done, progress.total), total: progress.total });
@@ -164,9 +169,12 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
 
       // 1. 服务端 manifest 命中（指纹匹配 + duration>0 且有封面）→ 秒出列表（封面待 chunk 补全）
       const serverEntry = manifest?.entries[file.path];
-      if (serverEntry && serverEntry.fileSize === file.size && serverEntry.lastModified === file.lastModified && serverEntry.duration > 0) {
+      const localEntry = metadataCache.get(file.path);
+      if (serverEntry && isCacheValid(serverEntry, file, true) && serverEntry.duration > 0) {
         if (serverEntry.hasCover) {
-          metadataCache.set(file.path, {
+          const localDetails = localEntry && isCacheValid(localEntry, file, true) ? localEntry : undefined;
+          const meta: CachedMetadata = {
+            ...localDetails,
             title: serverEntry.title,
             artist: serverEntry.artist,
             album: serverEntry.album,
@@ -174,14 +182,17 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
             fileSize: serverEntry.fileSize,
             lastModified: serverEntry.lastModified,
             chunkId: serverEntry.chunkId,
-          });
-          readyTracks[i] = enrichFromManifest(fileToPlaceholderTrack(file), serverEntry);
+            embeddedWordLyricsScanned: serverEntry.embeddedWordLyricsScanned,
+          };
+          metadataCache.set(file.path, meta);
+          readyTracks[i] = localDetails
+            ? enrichTrack(fileToPlaceholderTrack(file), meta)
+            : enrichFromManifest(fileToPlaceholderTrack(file), serverEntry);
           continue;
         }
         // hasCover=false：服务端明确无封面。本地已有解析结果则直接使用，避免每次冷启动重新解析；
         // 无缓存 → 重新解析（可能是历史 scan 解析失败/新文件未解析过）。
-        const localEntry = metadataCache.get(file.path);
-        if (localEntry && isCacheValid(localEntry, file) && localEntry.duration > 0) {
+        if (localEntry && isCacheValid(localEntry, file, provider.useMetadataFolder()) && localEntry.duration > 0) {
           readyTracks[i] = enrichTrack(fileToPlaceholderTrack(file), localEntry);
         } else {
           toFetch.push({ file, index: i });
@@ -191,7 +202,7 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
 
       // 2. 本地 IndexedDB 缓存（含已补全的封面），迁移旧 data: 封面到磁盘
       const cached = metadataCache.get(file.path);
-      if (cached && isCacheValid(cached, file) && cached.duration > 0) {
+      if (cached && isCacheValid(cached, file, provider.useMetadataFolder()) && cached.duration > 0) {
         const migrated = await migrateCachedCover(cached, file.path, storeCoverLocally);
         if (isCancelled()) return { type: 'error', error: 'WebDAV load cancelled' };
         if (migrated !== cached) metadataCache.set(file.path, migrated);
@@ -260,7 +271,7 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
     for (const file of audioFiles) {
       const cached = metaCache.get(file.path);
       // 缓存不完整 → 走 loadFullMode 重新加载 manifest + chunk
-      if (!cached || cached.duration <= 0) return loadFullMode(audioFiles, runId);
+      if (!cached || !isCacheValid(cached, file, provider.useMetadataFolder()) || cached.duration <= 0) return loadFullMode(audioFiles, runId);
       cachedTracks.push(enrichTrack(fileToPlaceholderTrack(file), cached));
     }
     if (provider.useMetadataFolder()) {
@@ -336,12 +347,21 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
 
       const filesToFetch: WebDAVFile[] = [...diff.added, ...diff.changed];
       const metadataCache = await loadMetadataCache();
+      if (provider.useMetadataFolder()) {
+        const unchangedPaths = new Set(diff.unchanged);
+        const needsLyricRefresh = audioFiles.some(file => {
+          if (!unchangedPaths.has(file.path)) return false;
+          const cached = metadataCache.get(file.path);
+          return Boolean(cached && !isCacheValid(cached, file, true));
+        });
+        if (needsLyricRefresh) return await loadFullMode(audioFiles, runId);
+      }
       const toFetch: WebDAVFile[] = [];
       const enrichedNewTracks: Track[] = [];
 
       for (const file of filesToFetch) {
         const cached = metadataCache.get(file.path);
-        if (cached && isCacheValid(cached, file) && cached.duration > 0) {
+        if (cached && isCacheValid(cached, file, provider.useMetadataFolder()) && cached.duration > 0) {
           // 迁移旧 data: 封面到磁盘，换成 cover:// URL
           const migrated = await migrateCachedCover(cached, file.path, storeCoverLocally);
           if (migrated !== cached) metadataCache.set(file.path, migrated);

@@ -460,7 +460,6 @@ export interface GDriveCloudModel {
   /** Replaces the field text even while it is being edited (after a save). */
   revision: number;
   hasStoredSecret: boolean;
-  clearStoredSecret: boolean;
   isDirty: boolean;
   isSaving: boolean;
   isAuthorizing: boolean;
@@ -566,19 +565,15 @@ function driveRows(model: GDriveCloudModel, t: TFunction): NativeSettingsRow[] {
       })],
     }),
   ];
-  if (model.hasStoredSecret) {
-    rows.push(row('cloud:drive:secret-clear', 'inline', {
-      title: t('settingsDialog.gdriveClearSecret'),
-      controls: [toggle('cloud:drive:secret-clear', model.clearStoredSecret, { label: t('settingsDialog.gdriveClearSecret') })],
-    }));
-  }
-  rows.push(row('cloud:drive:save', 'inline', {
+  rows.push(row('cloud:drive:save', 'actions', {
     controls: [
-      ...(model.isDirty ? [{ type: 'label', text: clip(t('settingsDialog.unsaved')), tone: 'muted' } as NativeSettingsControl] : []),
-      ...(model.isSaving ? [SPINNER] : []),
       button('cloud:drive:save', model.isSaving ? t('settingsDialog.saving') : t('settingsDialog.save'), {
         style: 'primary', enabled: !model.isSaving && !model.isAuthorizing,
       }),
+      ...(model.hasStoredSecret ? [button('cloud:drive:secret-clear', t('settingsDialog.gdriveClearSecret'), {
+        style: 'destructive', enabled: !model.isSaving && !model.isAuthorizing,
+      })] : []),
+      ...(model.isDirty ? [{ type: 'label', text: clip(t('settingsDialog.unsaved')), tone: 'muted' } as NativeSettingsControl] : []),
     ],
   }));
   rows.push(row('cloud:drive:account', 'stacked', {
@@ -592,7 +587,7 @@ function driveRows(model: GDriveCloudModel, t: TFunction): NativeSettingsRow[] {
         : t(model.authorized ? 'settingsDialog.gdriveReauthorize' : 'settingsDialog.gdriveAuthorize'), {
         style: model.authorized ? 'secondary' : 'primary', enabled: !model.isAuthorizing && !model.isSaving, symbol: 'person.crop.circle',
       }),
-      button('cloud:drive:disconnect', t('settingsDialog.gdriveDisconnect'), { enabled: model.authorized && !model.isAuthorizing }),
+      button('cloud:drive:disconnect', t('settingsDialog.gdriveDisconnect'), { enabled: model.authorized && !model.isAuthorizing && !model.isSaving }),
     ],
   }));
   // The browser's own toolbar keeps the path on its own line: the full width

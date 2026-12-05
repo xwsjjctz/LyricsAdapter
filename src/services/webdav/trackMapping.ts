@@ -1,6 +1,7 @@
-import type { MetaJson, Track } from '../../types';
+import type { MetaJson, SyncedLyricLine, Track } from '../../types';
 import type { WebDAVFile } from './webdavClient';
 import type { ChunkEntry, ManifestEntry } from './metadataFolderService';
+import { supportsEmbeddedWordLyrics } from '../metadata/metadataService';
 import { parseArtistTitleFromFilename } from '../../shared/audioFileName';
 
 /** Pure mapping between WebDAV listings, cached metadata and library tracks. */
@@ -18,7 +19,8 @@ export interface CachedMetadata {
   coverUrl?: string;
   duration: number;
   lyrics?: string;
-  syncedLyrics?: { time: number; text: string }[];
+  syncedLyrics?: SyncedLyricLine[];
+  embeddedWordLyricsScanned?: boolean | undefined;
   fileSize: number;
   lastModified: string;
   /** 详情所在 chunkId（恢复时记录，增量上传时保留分配） */
@@ -105,12 +107,18 @@ export function isMetaJsonValid(meta: MetaJson, file: WebDAVFile): boolean {
   return meta.fileSize === file.size && meta.lastModified === file.lastModified;
 }
 
-export function isCacheValid(cached: CachedMetadata, file: WebDAVFile): boolean {
-  return cached.fileSize === file.size && cached.lastModified === file.lastModified;
+export function isCacheValid(
+  cached: Pick<CachedMetadata, 'fileSize' | 'lastModified' | 'embeddedWordLyricsScanned'>,
+  file: WebDAVFile,
+  refreshEmbeddedLyrics = false,
+): boolean {
+  return cached.fileSize === file.size && cached.lastModified === file.lastModified
+    && (!refreshEmbeddedLyrics || cached.embeddedWordLyricsScanned === true || !supportsEmbeddedWordLyrics(file.name));
 }
 
 // The parser is shared with the Google Drive source; re-exported so existing
-// `import { parseArtistTitleFromFilename } from './trackMapping'` call sites
+// `import { supportsEmbeddedWordLyrics } from '../metadata/metadataService';
+import { parseArtistTitleFromFilename } from './trackMapping'` call sites
 // and tests keep working.
 export { parseArtistTitleFromFilename } from '../../shared/audioFileName';
 
@@ -166,10 +174,11 @@ export function enrichFromManifest(track: Track, entry: ManifestEntry): Track {
 
 /** 从 chunk entry 补全封面/歌词。manifest entry 提供 chunkId 关联。 */
 export function enrichFromChunk(track: Track, chunkEntry: ChunkEntry): Track {
+  const hasWordTiming = track.syncedLyrics?.some(line => line.words?.length);
   return {
     ...track,
     coverUrl: chunkEntry.coverUrl ?? track.coverUrl,
-    lyrics: chunkEntry.lyrics ?? track.lyrics,
-    syncedLyrics: chunkEntry.syncedLyrics ?? track.syncedLyrics,
+    lyrics: hasWordTiming ? track.lyrics : chunkEntry.lyrics ?? track.lyrics,
+    syncedLyrics: hasWordTiming ? track.syncedLyrics : chunkEntry.syncedLyrics ?? track.syncedLyrics,
   };
 }

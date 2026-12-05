@@ -1,6 +1,6 @@
 import { indexedDBStorage } from '../storage/indexedDBStorage';
 import { logger } from '../logger';
-import { parseCoverFromRange, parseMetadataFromBuffer, parseVorbisComment } from '../metadata/metadataService';
+import { completeCloudLyricTags, parseCoverFromRange, parseMetadataFromBuffer } from '../metadata/metadataService';
 import { webdavClient, type WebDAVFile } from './webdavClient';
 import { blobUrlToDataUrl, storeCoverLocally } from './coverStore';
 import type { getEffectiveConfig } from './providerConfig';
@@ -31,8 +31,8 @@ export function createMetadataReader(provider: WebDAVProvider): WebDAVMetadataRe
     for (let attempt = 0; attempt <= HEADER_RETRIES; attempt++) {
       try {
         const buffer = provider.useDirectHeaderRead()
-          ? await webdavClient.fetchFileRangeDirect(file.path, offset, offset + length)
-          : await webdavClient.fetchFileRange(file.path, offset, offset + length);
+          ? await webdavClient.fetchFileRangeDirect(file.path, offset, offset + length - 1)
+          : await webdavClient.fetchFileRange(file.path, offset, offset + length - 1);
         if (buffer) return buffer;
       } catch (err) {
         logger.warn(`[WebDAVReader] Header fetch failed for ${file.name} (attempt ${attempt + 1}/${HEADER_RETRIES + 1}):`, err);
@@ -58,6 +58,7 @@ export function createMetadataReader(provider: WebDAVProvider): WebDAVMetadataRe
       ...(sidecarMeta.syncedLyrics != null && { syncedLyrics: sidecarMeta.syncedLyrics }),
       ...(sidecarMeta.wordLyrics != null && { wordLyrics: sidecarMeta.wordLyrics }),
       ...(sidecarMeta.wordLyricsFormat != null && { wordLyricsFormat: sidecarMeta.wordLyricsFormat }),
+      embeddedWordLyricsScanned: true,
       fileSize: file.size,
       lastModified: file.lastModified,
     };
@@ -93,24 +94,11 @@ export function createMetadataReader(provider: WebDAVProvider): WebDAVMetadataRe
       return fallbackToFilename(file);
     }
 
-    const parsed = parseMetadataFromBuffer(buffer, file.name, file.size);
+    const parsed = await completeCloudLyricTags(
+      parseMetadataFromBuffer(buffer, file.name, file.size), buffer, file.name, file.size,
+      (start, end) => fetchRange(file, start, end - start + 1),
+    );
     const { artist, title } = parseArtistTitleFromFilename(file.name);
-
-    // VORBIS_COMMENT 截断：拉取完整块再解析
-    if (parsed.vorbisCommentNeededRange) {
-      const { offset, length } = parsed.vorbisCommentNeededRange;
-      const vcBuffer = await fetchRange(file, offset, length);
-      if (vcBuffer) {
-        const vcResult = parseVorbisComment(vcBuffer);
-        if (vcResult.title) parsed.title = vcResult.title;
-        if (vcResult.artist) parsed.artist = vcResult.artist;
-        if (vcResult.album) parsed.album = vcResult.album;
-        if (vcResult.lyrics) parsed.lyrics = vcResult.lyrics;
-        if (vcResult.syncedLyrics) parsed.syncedLyrics = vcResult.syncedLyrics;
-      } else {
-        logger.warn('[WebDAVReader] VORBIS_COMMENT refetch returned null for', file.name);
-      }
-    }
 
     const dataUrl = await readCoverFromHeader(file, parsed);
     const coverUrl = dataUrl ? await storeCoverLocally(dataUrl, file.path) : '';
@@ -123,6 +111,7 @@ export function createMetadataReader(provider: WebDAVProvider): WebDAVMetadataRe
       ...(coverUrl ? { coverUrl } : {}),
       ...(parsed.lyrics !== undefined && { lyrics: parsed.lyrics }),
       ...(parsed.syncedLyrics !== undefined && { syncedLyrics: parsed.syncedLyrics }),
+      embeddedWordLyricsScanned: true,
       fileSize: file.size,
       lastModified: file.lastModified,
     };

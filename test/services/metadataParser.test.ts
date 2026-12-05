@@ -55,11 +55,40 @@ function toArrayBuffer(buf: Buffer): ArrayBuffer {
   return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
 }
 
-import { parseMetadataFromBuffer } from '@/services/metadata/metadataService';
+import { completeCloudLyricTags, parseMetadataFromBuffer } from '@/services/metadata/metadataService';
 
 // =====================
 // ID3v2 / MP3 tests
 // =====================
+
+describe('embedded word lyrics in cloud audio', () => {
+  it('completes an MP3 range and reads a UTF-16 TXXX YRC frame', async () => {
+    const data = Buffer.concat([
+      Buffer.from([1, 0xff, 0xfe]),
+      Buffer.from('YRC\0\uFEFF[0,500](0,500,0)晴', 'utf16le'),
+    ]);
+    const mp3 = buildMinimalID3v2([
+      buildID3v2Frame('USLT', encodeUSLTPayload('[00:00.00]Line fallback')),
+      buildID3v2Frame('TXXX', data),
+    ]);
+    const first = toArrayBuffer(mp3.subarray(0, mp3.length - 5));
+    const parsed = await completeCloudLyricTags(
+      parseMetadataFromBuffer(first, 'cloud.mp3'), first, 'cloud.mp3', mp3.length,
+      async (start, end) => toArrayBuffer(mp3.subarray(start, end + 1)),
+    );
+    expect(parsed.syncedLyrics?.[0]?.words).toEqual([{ text: '晴', time: 0, duration: 0.5 }]);
+  });
+
+  it('prefers FLAC QRC timing over the line lyrics and YRC', () => {
+    const flac = buildFLACWithVorbis(44100, 44100, [
+      'YRC=[0,500](0,500,0)雨',
+      'QRC=<QrcInfos><Lyric_1 LyricContent="[0,500]晴(0,500)"/></QrcInfos>',
+      'LYRICS=[00:00.00]Line fallback',
+    ]);
+    const parsed = parseMetadataFromBuffer(toArrayBuffer(flac), 'cloud.flac');
+    expect(parsed.syncedLyrics?.[0]?.words).toEqual([{ text: '晴', time: 0, duration: 0.5 }]);
+  });
+});
 
 describe('ID3v2 header parsing', () => {
   it('should decode synchsafe size and find TIT2 frame', () => {

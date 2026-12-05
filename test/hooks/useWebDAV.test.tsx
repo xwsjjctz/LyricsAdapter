@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
       hasCover: boolean;
       hasLyrics: boolean;
       hasSyncedLyrics: boolean;
+      embeddedWordLyricsScanned?: boolean;
     }>;
   } | null,
   readMetadata: vi.fn(),
@@ -204,6 +205,7 @@ describe('useWebDAV loading', () => {
           hasCover: true,
           hasLyrics: false,
           hasSyncedLyrics: false,
+          embeddedWordLyricsScanned: true,
         },
       },
     };
