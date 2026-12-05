@@ -48,6 +48,8 @@ import type { QQCredential } from './qqCredential';
 import type { UpdaterState } from './updater';
 import type { WindowChromeAppearance } from './windowsChrome';
 import type {
+  GDriveChangesCheckPayload,
+  GDriveChangesCheckResult,
   GDriveDisconnectOptions,
   GDriveFolderItem,
   GDriveSaveConfigPayload,
@@ -175,6 +177,7 @@ export interface IpcInvokeContract {
   'ipc:gdrive:cancelScan': [[], IpcResult<{ cancelled: boolean }>];
   'ipc:gdrive:getRange': [[payload: { fileId: string; start: number; end: number }], IpcResult<{ data: ArrayBuffer }>];
   'ipc:gdrive:getText': [[payload: { fileId: string }], IpcResult<{ text: string }>];
+  'ipc:gdrive:checkChanges': [[payload: GDriveChangesCheckPayload], IpcResult<GDriveChangesCheckResult>];
   'ipc:settings:get': [[payload: { key: string }], IpcResult<string | undefined>];
   'ipc:settings:getAll': [[], IpcResult<Record<string, string>>];
   'ipc:settings:set': [[payload: { key: string; value: string }], IpcResult<void>];

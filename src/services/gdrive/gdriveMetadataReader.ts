@@ -13,11 +13,49 @@ import type { GDriveCachedMetadata } from './types';
  * the main process only serves the authenticated byte ranges.
  */
 
-/** Bytes read from the start of an audio file to parse its tags. */
-const HEADER_RANGE_BYTES = 1024 * 1024;
+/** Initial bytes read from the start of an audio file for fast header parsing. */
+const INITIAL_HEADER_BYTES = 256 * 1024;
+/** Fallback header size when the initial 256 KB does not yield complete tags/duration. */
+const FALLBACK_HEADER_BYTES = 1024 * 1024;
+/** Upper cap when expanding past a large ID3v2 header (e.g. big embedded cover art). */
+const MAX_EXPANDED_HEADER_BYTES = 2 * 1024 * 1024;
+/** Tail window probed for non-faststart M4A/MP4 files whose `moov` atom sits at EOF. */
+const TAIL_PROBE_BYTES = 256 * 1024;
+const ID3_HEADER_SIZE = 10;
+const ID3_MPEG_FRAME_PROBE_BYTES = 16 * 1024;
 const HEADER_RETRIES = 2;
 /** Drive `.lrc` sidecars are small; a larger file is not a lyric sheet. */
 const MAX_LYRIC_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Parses an ID3v2.2/v2.3/v2.4 header's synchsafe tag size (excluding the 10-byte
+ * header itself), or returns null if the buffer does not start with a valid ID3v2 header.
+ */
+function readId3v2TagSize(buffer: ArrayBuffer): number | null {
+  if (buffer.byteLength < ID3_HEADER_SIZE) return null;
+  const bytes = new Uint8Array(buffer, 0, ID3_HEADER_SIZE);
+  // 'I', 'D', '3'
+  if (bytes[0] !== 0x49 || bytes[1] !== 0x44 || bytes[2] !== 0x33) return null;
+  // v2.2, v2.3, or v2.4
+  const majorVersion = bytes[3];
+  if (majorVersion !== 2 && majorVersion !== 3 && majorVersion !== 4) return null;
+  const b6 = bytes[6] ?? 0;
+  const b7 = bytes[7] ?? 0;
+  const b8 = bytes[8] ?? 0;
+  const b9 = bytes[9] ?? 0;
+  // Synchsafe integers always have MSB = 0 in all 4 bytes.
+  if ((b6 & 0x80) !== 0 || (b7 & 0x80) !== 0 || (b8 & 0x80) !== 0 || (b9 & 0x80) !== 0) {
+    return null;
+  }
+  return ((b6 & 0x7f) << 21) | ((b7 & 0x7f) << 14) | ((b8 & 0x7f) << 7) | (b9 & 0x7f);
+}
+
+function concatArrayBuffers(first: ArrayBuffer, second: ArrayBuffer): ArrayBuffer {
+  const combined = new Uint8Array(first.byteLength + second.byteLength);
+  combined.set(new Uint8Array(first), 0);
+  combined.set(new Uint8Array(second), first.byteLength);
+  return combined.buffer;
+}
 
 export interface GDriveLyrics {
   lyrics: string;
@@ -96,13 +134,58 @@ export async function readGDriveMetadata(file: GDriveAudioFile): Promise<GDriveC
     md5Checksum: file.md5Checksum,
   };
 
-  const buffer = await readRange(file.id, 0, HEADER_RANGE_BYTES);
+  const initialBytes = file.size > 0
+    ? Math.min(file.size, INITIAL_HEADER_BYTES)
+    : INITIAL_HEADER_BYTES;
+  let buffer = await readRange(file.id, 0, Math.max(0, initialBytes - 1));
   if (!buffer) {
     logger.warn('[GDriveReader] Header fetch returned null for', file.name);
     return base;
   }
 
-  const parsed = parseMetadataFromBuffer(buffer, file.name, file.size);
+  const lowerName = file.name.toLowerCase();
+  let parsed = parseMetadataFromBuffer(buffer, file.name, file.size);
+
+  // If the initial 256 KB did not contain complete metadata (e.g. large embedded cover
+  // pushing tags/MPEG frames past 256 KB), fetch only the incremental slice [loaded, targetEnd)
+  // and concatenate without re-downloading the initial bytes.
+  if ((!parsed.duration || !parsed.title) && file.size > buffer.byteLength) {
+    let targetEnd = Math.min(file.size, FALLBACK_HEADER_BYTES);
+    if (lowerName.endsWith('.mp3')) {
+      const id3TagSize = readId3v2TagSize(buffer);
+      if (id3TagSize !== null) {
+        targetEnd = Math.min(
+          file.size,
+          Math.max(FALLBACK_HEADER_BYTES, ID3_HEADER_SIZE + id3TagSize + ID3_MPEG_FRAME_PROBE_BYTES),
+          MAX_EXPANDED_HEADER_BYTES,
+        );
+      }
+    }
+
+    if (targetEnd > buffer.byteLength) {
+      const extraBuffer = await readRange(file.id, buffer.byteLength, targetEnd - 1);
+      if (extraBuffer && extraBuffer.byteLength > 0) {
+        buffer = concatArrayBuffers(buffer, extraBuffer);
+        parsed = parseMetadataFromBuffer(buffer, file.name, file.size);
+      }
+    }
+  }
+
+  // Non-faststart M4A/MP4 files place their `moov` atom at the end of the file.
+  if ((lowerName.endsWith('.m4a') || lowerName.endsWith('.mp4')) && !parsed.duration && file.size > buffer.byteLength) {
+    const tailStart = Math.max(0, file.size - TAIL_PROBE_BYTES);
+    const tailBuffer = await readRange(file.id, tailStart, file.size - 1);
+    if (tailBuffer && tailBuffer.byteLength > 0) {
+      const tailParsed = parseMetadataFromBuffer(tailBuffer, file.name, file.size);
+      if (!parsed.title && tailParsed.title) parsed.title = tailParsed.title;
+      if (!parsed.artist && tailParsed.artist) parsed.artist = tailParsed.artist;
+      if (!parsed.album && tailParsed.album) parsed.album = tailParsed.album;
+      if (!parsed.duration && tailParsed.duration) parsed.duration = tailParsed.duration;
+      if (!parsed.coverUrl && tailParsed.coverUrl) parsed.coverUrl = tailParsed.coverUrl;
+      if (parsed.lyrics === undefined && tailParsed.lyrics !== undefined) parsed.lyrics = tailParsed.lyrics;
+      if (parsed.syncedLyrics === undefined && tailParsed.syncedLyrics !== undefined) parsed.syncedLyrics = tailParsed.syncedLyrics;
+    }
+  }
 
   // A truncated VORBIS_COMMENT block (long tag set) needs a second read.
   if (parsed.vorbisCommentNeededRange) {

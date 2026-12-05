@@ -1,7 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Track } from '@/types';
-import type { GDriveAudioFile, GDriveStatus } from '@/shared/gdrive';
-import type { GDriveCachedMetadata, GDriveFileSnapshotEntry } from '@/services/gdrive/types';
+import type {
+  GDriveAudioFile,
+  GDriveChangesCheckPayload,
+  GDriveChangesCheckResult,
+  GDriveScanResult,
+  GDriveStatus,
+} from '@/shared/gdrive';
+import type {
+  GDriveCachedMetadata,
+  GDriveFileSnapshotEntry,
+  GDriveSyncCursor,
+} from '@/services/gdrive/types';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -24,11 +34,37 @@ const mocks = vi.hoisted(() => ({
     folderName: 'Music',
   } as GDriveStatus,
   scanFiles: [] as GDriveAudioFile[],
+  scanResultExtra: {} as Partial<GDriveScanResult>,
   snapshot: null as Record<string, GDriveFileSnapshotEntry> | null,
   cachedMetadata: {} as Record<string, GDriveCachedMetadata>,
+  syncCursor: null as GDriveSyncCursor | null,
   readGDriveMetadata: vi.fn(),
-  replaceAllGDriveMetadata: vi.fn(async () => undefined),
+  putGDriveMetadataBatch: vi.fn(async (entries: Record<string, GDriveCachedMetadata>) => {
+    Object.assign(mocks.cachedMetadata, entries);
+  }),
+  replaceAllGDriveMetadata: vi.fn(async (entries: Record<string, GDriveCachedMetadata>) => {
+    mocks.cachedMetadata = { ...entries };
+  }),
   setGDriveFileListSnapshot: vi.fn(async () => undefined),
+  setGDriveSyncCursor: vi.fn(async (cursor: GDriveSyncCursor) => {
+    mocks.syncCursor = cursor;
+  }),
+  clearGDriveSyncCursor: vi.fn(async () => {
+    mocks.syncCursor = null;
+  }),
+  gdriveScanFolder: vi.fn(async (): Promise<GDriveScanResult> => ({
+    files: mocks.scanFiles,
+    truncated: false,
+    foldersScanned: 1,
+    startPageToken: 'token-initial',
+    visitedFolderIds: ['folder-1'],
+    hasShortcuts: false,
+    ...mocks.scanResultExtra,
+  })),
+  gdriveCheckChanges: vi.fn(async (_payload: GDriveChangesCheckPayload): Promise<{ success: boolean; result?: GDriveChangesCheckResult; error?: string }> => ({
+    success: true,
+    result: { status: 'changed' },
+  })),
   gdriveCancelScan: vi.fn(async () => undefined),
   coverExists: vi.fn(async () => true),
 }));
@@ -36,7 +72,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/services/desktopAdapter', () => ({
   getDesktopAPI: () => ({
     gdriveGetStatus: async () => mocks.status,
-    gdriveScanFolder: async () => ({ files: mocks.scanFiles, truncated: false, foldersScanned: 1 }),
+    gdriveScanFolder: mocks.gdriveScanFolder,
+    gdriveCheckChanges: mocks.gdriveCheckChanges,
     gdriveCancelScan: mocks.gdriveCancelScan,
     coverExists: mocks.coverExists,
   }),
@@ -47,10 +84,18 @@ vi.mock('@/services/storage/indexedDBStorage', () => ({
     initialize: async () => undefined,
     getGDriveFileListSnapshot: async () => mocks.snapshot,
     getAllGDriveMetadata: async () => ({ ...mocks.cachedMetadata }),
+    putGDriveMetadataBatch: mocks.putGDriveMetadataBatch,
     replaceAllGDriveMetadata: mocks.replaceAllGDriveMetadata,
     setGDriveFileListSnapshot: mocks.setGDriveFileListSnapshot,
-    clearGDriveMetadata: vi.fn(async () => undefined),
-    clearGDriveFileListSnapshot: vi.fn(async () => undefined),
+    clearGDriveMetadata: vi.fn(async () => {
+      mocks.cachedMetadata = {};
+    }),
+    clearGDriveFileListSnapshot: vi.fn(async () => {
+      mocks.snapshot = null;
+    }),
+    getGDriveSyncCursor: async () => mocks.syncCursor,
+    setGDriveSyncCursor: mocks.setGDriveSyncCursor,
+    clearGDriveSyncCursor: mocks.clearGDriveSyncCursor,
   },
 }));
 
@@ -86,9 +131,25 @@ const flushMicrotasks = () => new Promise<void>(resolve => setTimeout(resolve, 0
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.readGDriveMetadata.mockReset();
+  mocks.status = {
+    configured: true,
+    hasClientSecret: false,
+    clientId: 'cid',
+    authorized: true,
+    accountEmail: 'user@example.com',
+    folderId: 'folder-1',
+    folderName: 'Music',
+  };
   mocks.scanFiles = [];
+  mocks.scanResultExtra = {};
   mocks.snapshot = null;
   mocks.cachedMetadata = {};
+  mocks.syncCursor = null;
+  mocks.coverExists.mockResolvedValue(true);
+  mocks.gdriveCheckChanges.mockResolvedValue({
+    success: true,
+    result: { status: 'changed' },
+  });
 });
 
 describe('GDriveSyncService progressive per-track enqueue', () => {
@@ -235,5 +296,233 @@ describe('GDriveSyncService progressive per-track enqueue', () => {
 
     expect(applied.at(-1)?.map(t => t.title)).toEqual(['Broken', 'Untagged']);
     expect(mocks.replaceAllGDriveMetadata).toHaveBeenCalledWith({});
+  });
+});
+
+describe('GDriveSyncService sliding concurrency pool & incremental flush', () => {
+  it('runs up to 6 concurrent parses and does not block remaining slots behind a slow file', async () => {
+    const files = Array.from({ length: 10 }, (_, idx) => makeFile(`f${idx}`, `Track ${idx}.flac`));
+    mocks.scanFiles = files;
+
+    const gates = files.map(() => deferred<GDriveCachedMetadata>());
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const startedIds: string[] = [];
+
+    mocks.readGDriveMetadata.mockImplementation(async (file: GDriveAudioFile) => {
+      const idx = Number(file.id.slice(1));
+      startedIds.push(file.id);
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try {
+        return await gates[idx]!.promise;
+      } finally {
+        inFlight -= 1;
+      }
+    });
+
+    const service = new GDriveSyncService();
+    const syncPromise = service.syncNow();
+    await flushMicrotasks();
+
+    // Peak concurrency should be 6 (strictly > 3 and <= 6).
+    expect(maxInFlight).toBe(6);
+    expect(startedIds).toEqual(['f0', 'f1', 'f2', 'f3', 'f4', 'f5']);
+
+    // Keep f0 slow while resolving f1..f5 -> slots immediately pick up f6..f9.
+    for (let i = 1; i <= 5; i++) {
+      gates[i]!.resolve(makeMeta(files[i]!, `Title ${i}`));
+    }
+    await flushMicrotasks();
+    expect(startedIds).toEqual(['f0', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9']);
+    expect(maxInFlight).toBeLessThanOrEqual(6);
+
+    // Resolve remaining files including slow f0.
+    for (let i = 6; i < 10; i++) {
+      gates[i]!.resolve(makeMeta(files[i]!, `Title ${i}`));
+    }
+    gates[0]!.resolve(makeMeta(files[0]!, 'Title 0'));
+
+    const finalState = await syncPromise;
+    expect(finalState).toMatchObject({ status: 'done', loaded: 10, total: 10 });
+  });
+
+  it('flushes metadata incrementally every 5 parsed tracks and preserves flushed entries after cancelSync()', async () => {
+    const files = Array.from({ length: 7 }, (_, idx) => makeFile(`t${idx}`, `Song ${idx}.flac`));
+    mocks.scanFiles = files;
+
+    const gates = files.map(() => deferred<GDriveCachedMetadata>());
+    mocks.readGDriveMetadata.mockImplementation((file: GDriveAudioFile) => {
+      const idx = Number(file.id.slice(1));
+      return gates[idx]!.promise;
+    });
+
+    const service = new GDriveSyncService();
+    const applied: Track[][] = [];
+    service.setApplier(tracks => applied.push(tracks));
+
+    const firstRun = service.syncNow();
+    await flushMicrotasks();
+
+    // Resolve first 4 -> not flushed yet.
+    for (let i = 0; i < 4; i++) {
+      gates[i]!.resolve(makeMeta(files[i]!, `Song ${i}`));
+    }
+    await flushMicrotasks();
+    expect(mocks.putGDriveMetadataBatch).not.toHaveBeenCalled();
+
+    // Resolve 5th -> triggers first incremental batch flush of 5 entries.
+    gates[4]!.resolve(makeMeta(files[4]!, 'Song 4'));
+    await flushMicrotasks();
+    expect(mocks.putGDriveMetadataBatch).toHaveBeenCalledTimes(1);
+    expect(Object.keys(mocks.cachedMetadata).sort()).toEqual(['t0', 't1', 't2', 't3', 't4']);
+
+    // Cancel mid-sync; late t5 and t6 must NOT flush or pollute state.
+    const callsBeforeCancel = applied.length;
+    service.cancelSync();
+    gates[5]!.resolve(makeMeta(files[5]!, 'Late Song 5'));
+    gates[6]!.resolve(makeMeta(files[6]!, 'Late Song 6'));
+    await firstRun;
+    await flushMicrotasks();
+
+    expect(mocks.putGDriveMetadataBatch).toHaveBeenCalledTimes(1);
+    expect(mocks.replaceAllGDriveMetadata).not.toHaveBeenCalled();
+    expect(applied.length).toBe(callsBeforeCancel);
+    expect(Object.keys(mocks.cachedMetadata).sort()).toEqual(['t0', 't1', 't2', 't3', 't4']);
+
+    // Next sync resumes from the 5 flushed entries and only parses t5 and t6.
+    mocks.readGDriveMetadata.mockReset();
+    mocks.readGDriveMetadata.mockImplementation(async (file: GDriveAudioFile) => makeMeta(file, `Resumed ${file.id}`));
+
+    const secondRun = await service.syncNow();
+    expect(secondRun).toMatchObject({ status: 'done', loaded: 7, total: 7 });
+    expect(mocks.readGDriveMetadata).toHaveBeenCalledTimes(2);
+    expect(mocks.readGDriveMetadata.mock.calls.map(c => (c[0] as GDriveAudioFile).id)).toEqual(['t5', 't6']);
+  });
+});
+
+describe('GDriveSyncService changes.list fast-path', () => {
+  it('skips scanFolder and range reads when changes.list reports unchanged, and updates pageToken', async () => {
+    const f1 = makeFile('f1', 'One.flac');
+    const f2 = makeFile('f2', 'Two.flac');
+    mocks.cachedMetadata = {
+      f1: makeMeta(f1, 'One Title', 180),
+      f2: makeMeta(f2, 'Two Title', 200),
+    };
+    mocks.syncCursor = {
+      folderId: 'folder-1',
+      pageToken: 'tok-100',
+      visitedFolderIds: ['folder-1', 'sub-1'],
+      hasShortcuts: false,
+      files: [f1, f2],
+    };
+    mocks.gdriveCheckChanges.mockResolvedValueOnce({
+      success: true,
+      result: { status: 'unchanged', newStartPageToken: 'tok-105' },
+    });
+
+    const service = new GDriveSyncService();
+    const applied: Track[][] = [];
+    service.setApplier(tracks => applied.push(tracks));
+
+    const finalState = await service.syncNow();
+
+    expect(finalState).toMatchObject({
+      status: 'done',
+      loaded: 2,
+      total: 2,
+      summary: { total: 2, added: 0, removed: 0, updated: 0, parsed: 0 },
+    });
+    expect(mocks.gdriveCheckChanges).toHaveBeenCalledWith({
+      pageToken: 'tok-100',
+      knownFolderIds: ['folder-1', 'sub-1'],
+      knownFileIds: ['f1', 'f2'],
+    });
+    expect(mocks.gdriveScanFolder).not.toHaveBeenCalled();
+    expect(mocks.readGDriveMetadata).not.toHaveBeenCalled();
+    expect(mocks.setGDriveSyncCursor).toHaveBeenCalledWith(expect.objectContaining({
+      pageToken: 'tok-105',
+    }));
+    expect(applied.at(-1)?.map(t => t.title)).toEqual(['One Title', 'Two Title']);
+  });
+
+  it('falls back to full scan when changes.list reports changed or rescan-required', async () => {
+    const f1 = makeFile('f1', 'One.flac');
+    const f2 = makeFile('f2', 'Two.flac');
+    mocks.scanFiles = [f1, f2];
+    mocks.scanResultExtra = { startPageToken: 'tok-200', visitedFolderIds: ['folder-1'], hasShortcuts: false };
+    mocks.cachedMetadata = { f1: makeMeta(f1, 'One Title', 180) };
+    mocks.syncCursor = {
+      folderId: 'folder-1',
+      pageToken: 'tok-100',
+      visitedFolderIds: ['folder-1'],
+      hasShortcuts: false,
+      files: [f1],
+    };
+    mocks.gdriveCheckChanges.mockResolvedValueOnce({
+      success: true,
+      result: { status: 'changed', newStartPageToken: 'tok-150' },
+    });
+    mocks.readGDriveMetadata.mockResolvedValueOnce(makeMeta(f2, 'Two Title', 200));
+
+    const service = new GDriveSyncService();
+    const state = await service.syncNow();
+
+    expect(state.status).toBe('done');
+    expect(mocks.gdriveScanFolder).toHaveBeenCalledTimes(1);
+    expect(mocks.setGDriveSyncCursor).toHaveBeenCalledWith(expect.objectContaining({
+      folderId: 'folder-1',
+      pageToken: 'tok-200',
+    }));
+  });
+
+  it('bypasses fast-path when hasShortcuts is true, local cover is missing, or folderId changed', async () => {
+    const f1 = makeFile('f1', 'One.flac');
+    mocks.scanFiles = [f1];
+    mocks.cachedMetadata = { f1: makeMeta(f1, 'One Title', 180) };
+    mocks.readGDriveMetadata.mockResolvedValue(makeMeta(f1, 'One Title', 180));
+
+    const service = new GDriveSyncService();
+
+    // Case 1: hasShortcuts = true
+    mocks.syncCursor = {
+      folderId: 'folder-1',
+      pageToken: 'tok-100',
+      visitedFolderIds: ['folder-1'],
+      hasShortcuts: true,
+      files: [f1],
+    };
+    await service.syncNow();
+    expect(mocks.gdriveCheckChanges).not.toHaveBeenCalled();
+    expect(mocks.gdriveScanFolder).toHaveBeenCalledTimes(1);
+
+    // Case 2: missing local cover
+    vi.clearAllMocks();
+    mocks.syncCursor = {
+      folderId: 'folder-1',
+      pageToken: 'tok-100',
+      visitedFolderIds: ['folder-1'],
+      hasShortcuts: false,
+      files: [f1],
+    };
+    mocks.coverExists.mockResolvedValueOnce(false);
+    await service.syncNow();
+    expect(mocks.gdriveCheckChanges).not.toHaveBeenCalled();
+    expect(mocks.gdriveScanFolder).toHaveBeenCalledTimes(1);
+
+    // Case 3: switched folderId
+    vi.clearAllMocks();
+    mocks.coverExists.mockResolvedValue(true);
+    mocks.status = { ...mocks.status, folderId: 'folder-2' };
+    mocks.syncCursor = {
+      folderId: 'folder-1',
+      pageToken: 'tok-100',
+      visitedFolderIds: ['folder-1'],
+      hasShortcuts: false,
+      files: [f1],
+    };
+    await service.syncNow();
+    expect(mocks.gdriveCheckChanges).not.toHaveBeenCalled();
+    expect(mocks.gdriveScanFolder).toHaveBeenCalledWith('folder-2');
   });
 });

@@ -313,5 +313,15 @@ export function registerTypedIpcHandlers(): void {
     }
   });
 
+  handleIpc('ipc:gdrive:checkChanges', async (_event, payload: unknown) => {
+    const parsed = parsePayload(typedIpcSchemas.gdriveCheckChanges, payload);
+    if (!parsed.ok) return parsed;
+    try {
+      return ok(await gdriveClient.checkChanges(parsed.data));
+    } catch (error) {
+      return fail(formatGDriveError(error));
+    }
+  });
+
   logger.info('[TypedIPC] handlers registered');
 }

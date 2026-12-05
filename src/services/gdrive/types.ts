@@ -41,3 +41,12 @@ export interface GDriveFileDiff {
   unchanged: GDriveAudioFile[];
   removedIds: string[];
 }
+
+/** Persisted Drive Changes API cursor for O(1) unchanged-library fast path. */
+export interface GDriveSyncCursor {
+  folderId: string;
+  pageToken: string;
+  visitedFolderIds: string[];
+  hasShortcuts: boolean;
+  files: GDriveAudioFile[];
+}

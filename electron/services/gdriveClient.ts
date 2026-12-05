@@ -5,11 +5,14 @@ import {
   isGDriveAudioFileName,
   isValidGDriveFileId,
   type GDriveAudioFile,
+  type GDriveChangesCheckPayload,
+  type GDriveChangesCheckResult,
   type GDriveFolderItem,
   type GDriveScanResult,
 } from '../../src/shared/gdrive';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3/files';
+const DRIVE_CHANGES_API_BASE = 'https://www.googleapis.com/drive/v3/changes';
 const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
 /** My Drive shows a shared folder as a shortcut; its target holds the real tree. */
 const SHORTCUT_MIME_TYPE = 'application/vnd.google-apps.shortcut';
@@ -17,6 +20,8 @@ const PAGE_SIZE = 1000;
 const MAX_SCAN_FOLDERS = 500;
 /** Upper bound for one folder listing; a repeated or endless page token aborts it. */
 const MAX_PAGES_PER_LIST = 100;
+/** Cap on `changes.list` pages before falling back to a full folder scan. */
+const MAX_CHANGE_PAGES = 5;
 const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024; // 2 MB cap for sidecar .lrc
 const API_REQUEST_TIMEOUT_MS = 30_000;
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503]);
@@ -45,6 +50,33 @@ interface DriveFileResource {
 interface DriveListResponse {
   nextPageToken?: string;
   files?: DriveFileResource[];
+}
+
+interface DriveChangeResource {
+  fileId?: string;
+  removed?: boolean;
+  file?: {
+    id?: string;
+    parents?: string[];
+    trashed?: boolean;
+    mimeType?: string;
+  };
+}
+
+interface DriveChangesListResponse {
+  nextPageToken?: string;
+  newStartPageToken?: string;
+  changes?: DriveChangeResource[];
+}
+
+class DriveApiHttpError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'DriveApiHttpError';
+  }
 }
 
 export interface MediaStreamRequestOptions {
@@ -319,7 +351,7 @@ async function fetchDriveJsonWithRetry<T>(url: string, signal?: AbortSignal): Pr
     }
 
     await response.body?.cancel().catch(() => {});
-    throw new Error(`Google Drive API request failed: HTTP ${response.status}`);
+    throw new DriveApiHttpError(response.status, `Google Drive API request failed: HTTP ${response.status}`);
   }
 
   throw new Error(`Google Drive API request failed after retries: HTTP ${lastStatus}`);
@@ -396,6 +428,115 @@ export async function getDriveTextFile(
   }
 
   return readTextWithLimit(response, maxBytes);
+}
+
+/**
+ * Fetches the current Drive Changes API `startPageToken`.
+ * Returns `null` on non-abort failure so full folder scans degrade gracefully.
+ */
+export async function getStartPageToken(signal?: AbortSignal): Promise<string | null> {
+  const url = new URL(`${DRIVE_CHANGES_API_BASE}/startPageToken`);
+  url.searchParams.set('supportsAllDrives', 'true');
+  url.searchParams.set('includeItemsFromAllDrives', 'true');
+  try {
+    const data = await fetchDriveJsonWithRetry<{ startPageToken?: string }>(url.toString(), signal);
+    const token = typeof data.startPageToken === 'string' ? data.startPageToken.trim() : '';
+    return token || null;
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    logger.warn('[GDriveClient] Failed to fetch changes startPageToken; fast-path disabled for this scan:', error);
+    return null;
+  }
+}
+
+/**
+ * Checks whether any Drive change since `payload.pageToken` touched a known
+ * music folder or file. Safely falls back to `rescan-required` on expired/invalid
+ * tokens (HTTP 400/410) or when the change stream exceeds `MAX_CHANGE_PAGES`.
+ */
+export async function checkFolderChanges(
+  payload: GDriveChangesCheckPayload,
+  signal?: AbortSignal,
+): Promise<GDriveChangesCheckResult> {
+  const initialToken = payload.pageToken.trim();
+  if (!initialToken) {
+    return { status: 'rescan-required' };
+  }
+
+  const knownFolders = new Set(payload.knownFolderIds);
+  const knownFiles = new Set(payload.knownFileIds);
+  const usedTokens = new Set<string>();
+  let currentToken: string | undefined = initialToken;
+  let pagesFetched = 0;
+  let relevantChangeDetected = false;
+
+  while (currentToken) {
+    if (signal?.aborted) {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    }
+    if (usedTokens.has(currentToken) || pagesFetched >= MAX_CHANGE_PAGES) {
+      return { status: 'rescan-required' };
+    }
+    usedTokens.add(currentToken);
+
+    const url = new URL(DRIVE_CHANGES_API_BASE);
+    url.searchParams.set('pageToken', currentToken);
+    url.searchParams.set('pageSize', String(PAGE_SIZE));
+    url.searchParams.set('includeRemoved', 'true');
+    url.searchParams.set('supportsAllDrives', 'true');
+    url.searchParams.set('includeItemsFromAllDrives', 'true');
+    url.searchParams.set(
+      'fields',
+      'nextPageToken,newStartPageToken,changes(fileId,removed,file(id,parents,trashed,mimeType))',
+    );
+
+    let data: DriveChangesListResponse;
+    try {
+      data = await fetchDriveJsonWithRetry<DriveChangesListResponse>(url.toString(), signal);
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      if (error instanceof DriveApiHttpError && (error.status === 400 || error.status === 410)) {
+        logger.info(`[GDriveClient] Changes pageToken expired/invalid (HTTP ${error.status}); rescan required`);
+        return { status: 'rescan-required' };
+      }
+      throw error;
+    }
+
+    pagesFetched += 1;
+
+    for (const change of data.changes ?? []) {
+      const changedId = change.fileId ?? change.file?.id;
+      if (changedId && (knownFolders.has(changedId) || knownFiles.has(changedId))) {
+        relevantChangeDetected = true;
+        break;
+      }
+      const parents = change.file?.parents;
+      if (Array.isArray(parents) && parents.some(parentId => knownFolders.has(parentId))) {
+        relevantChangeDetected = true;
+        break;
+      }
+    }
+
+    if (data.nextPageToken) {
+      if (relevantChangeDetected) {
+        return { status: 'changed' };
+      }
+      if (pagesFetched >= MAX_CHANGE_PAGES) {
+        return { status: 'rescan-required' };
+      }
+      currentToken = data.nextPageToken;
+    } else {
+      const newStartPageToken = typeof data.newStartPageToken === 'string' && data.newStartPageToken.trim()
+        ? data.newStartPageToken.trim()
+        : undefined;
+      return {
+        status: relevantChangeDetected ? 'changed' : 'unchanged',
+        ...(newStartPageToken ? { newStartPageToken } : {}),
+      };
+    }
+  }
+
+  return { status: 'rescan-required' };
 }
 
 // ---- Layer B: File Discovery Strategy (drive.readonly recursive scan) ------
@@ -483,7 +624,10 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
   }
 
   async scanAudioFiles(folderId: string, signal?: AbortSignal): Promise<GDriveScanResult> {
-    const rootId = await resolveMusicRootFolder(folderId, signal);
+    const requestedFolderId = assertValidFileId(folderId, 'folderId');
+    // Capture startPageToken BEFORE walking folders so edits made mid-scan are never missed.
+    const startPageToken = await getStartPageToken(signal);
+    const rootId = await resolveMusicRootFolder(requestedFolderId, signal);
     const visited = new Set<string>([rootId]);
     const queue: string[] = [rootId];
     const discovered: GDriveAudioFile[] = [];
@@ -491,6 +635,8 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
     let truncated = false;
     // Folder shortcuts are followed to their target folder (see resolveFolderEntry).
     let folderShortcuts = 0;
+    // Any shortcut (root, subfolder, or file) disables the changes.list fast-path.
+    let hasShortcuts = rootId !== requestedFolderId;
 
     while (queue.length > 0) {
       if (signal?.aborted) {
@@ -522,6 +668,10 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
         const data = await fetchDriveJsonWithRetry<DriveListResponse>(url.toString(), signal);
         for (const item of data.files ?? []) {
           if (!item.id || !item.name || !isValidGDriveFileId(item.id)) continue;
+
+          if (item.mimeType === SHORTCUT_MIME_TYPE) {
+            hasShortcuts = true;
+          }
 
           if (item.mimeType === FOLDER_MIME_TYPE || item.mimeType === SHORTCUT_MIME_TYPE) {
             // A shortcut to a folder must be walked through its target id; the
@@ -584,7 +734,14 @@ export class RecursiveFolderDiscoveryStrategy implements GDriveDiscoveryStrategy
       + (folderShortcuts > 0 ? `, followed ${folderShortcuts} folder shortcut(s)` : '')
       + (truncated ? ' (truncated)' : ''),
     );
-    return { files: discovered, truncated, foldersScanned: visited.size };
+    return {
+      files: discovered,
+      truncated,
+      foldersScanned: visited.size,
+      ...(startPageToken ? { startPageToken } : {}),
+      visitedFolderIds: [...visited],
+      hasShortcuts,
+    };
   }
 }
 
@@ -636,6 +793,10 @@ export class GDriveClient {
 
   getTextFile(fileId: string, maxBytes = MAX_TEXT_FILE_BYTES, signal?: AbortSignal): Promise<string> {
     return getDriveTextFile(fileId, maxBytes, signal);
+  }
+
+  checkChanges(payload: GDriveChangesCheckPayload, signal?: AbortSignal): Promise<GDriveChangesCheckResult> {
+    return checkFolderChanges(payload, signal);
   }
 
   fetchMediaStream(fileId: string, options?: MediaStreamRequestOptions): Promise<Response> {

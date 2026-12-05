@@ -424,7 +424,7 @@ const AppContent: React.FC = () => {
   }, [refreshCloudTracks]);
   // The cloud progress bar serves whichever provider is currently loading.
   const cloudLoadProgress = cloudSync.loadProgress
-    ?? (gdriveSyncState.status === 'syncing' && gdriveSyncState.total > 0
+    ?? (gdriveSyncState.status === 'syncing'
       ? { loaded: gdriveSyncState.loaded, total: gdriveSyncState.total }
       : null);
   const cloud = useCloudViewModel({

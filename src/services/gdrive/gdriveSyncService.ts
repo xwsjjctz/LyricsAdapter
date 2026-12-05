@@ -30,7 +30,9 @@ import type { GDriveCachedMetadata } from './types';
  * patching state or the library.
  */
 
-const PARSE_CONCURRENCY = 3;
+const PARSE_CONCURRENCY = 6;
+/** Flush parsed metadata to IndexedDB every N completed tracks for crash/cancel resume. */
+const PROGRESS_FLUSH_COUNT = 5;
 /** Cover-existence checks are one local stat each; keep them bounded. */
 const COVER_CHECK_CONCURRENCY = 6;
 
@@ -221,6 +223,7 @@ export class GDriveSyncService {
   async clearCache(): Promise<void> {
     await indexedDBStorage.clearGDriveMetadata();
     await indexedDBStorage.clearGDriveFileListSnapshot();
+    await indexedDBStorage.clearGDriveSyncCursor();
   }
 
   private async run(id: number): Promise<GDriveSyncState> {
@@ -239,7 +242,33 @@ export class GDriveSyncService {
     try {
       const status = await this.requireAuthorized(api);
       this.assertCurrentRun(id);
-      const scan = await api.gdriveScanFolder(status.folderId ?? undefined);
+      const folderId = status.folderId!;
+
+      const fastTracks = await this.tryChangesFastPath(id, api, folderId);
+      if (fastTracks !== null) {
+        this.assertCurrentRun(id);
+        this.applier?.(fastTracks);
+        const fastSummary: GDriveSyncSummary = {
+          total: fastTracks.length,
+          added: 0,
+          removed: 0,
+          updated: 0,
+          parsed: 0,
+        };
+        this.patchRun(id, {
+          status: 'done',
+          message: '',
+          errorCode: null,
+          loaded: fastTracks.length,
+          total: fastTracks.length,
+          summary: fastSummary,
+          lastSyncAt: Date.now(),
+        });
+        logger.info(`[GDriveSync] Fast-path unchanged (${fastTracks.length} files, skipped scan & range reads)`);
+        return this.state;
+      }
+
+      const scan = await api.gdriveScanFolder(folderId);
       this.assertCurrentRun(id);
 
       if (scan.truncated) {
@@ -281,6 +310,20 @@ export class GDriveSyncService {
         if (id === this.runCounter) this.applier?.(next);
       });
       this.assertCurrentRun(id);
+
+      if (scan.startPageToken && scan.visitedFolderIds && scan.visitedFolderIds.length > 0) {
+        await indexedDBStorage.setGDriveSyncCursor({
+          folderId,
+          pageToken: scan.startPageToken,
+          visitedFolderIds: scan.visitedFolderIds,
+          hasShortcuts: Boolean(scan.hasShortcuts),
+          files,
+        });
+      } else {
+        await indexedDBStorage.clearGDriveSyncCursor();
+      }
+      this.assertCurrentRun(id);
+
       this.applier?.(tracks);
 
       const summary = this.state.summary;
@@ -299,6 +342,90 @@ export class GDriveSyncService {
       this.patchRun(id, { status: 'error', message, errorCode: errorCode(error) });
       return this.state;
     }
+  }
+
+  /**
+   * Attempts the O(1) Drive Changes API fast-path when a valid cursor, complete
+   * metadata cache, and intact local covers are all present for `folderId`.
+   * Returns the ready tracks when unchanged, or `null` to fall back to a full scan.
+   */
+  private async tryChangesFastPath(
+    runId: number,
+    api: DesktopAPI,
+    folderId: string,
+  ): Promise<Track[] | null> {
+    if (!api.gdriveCheckChanges) return null;
+
+    await indexedDBStorage.initialize();
+    this.assertCurrentRun(runId);
+
+    const [cursor, cachedMetadata] = await Promise.all([
+      indexedDBStorage.getGDriveSyncCursor(),
+      indexedDBStorage.getAllGDriveMetadata(),
+    ]);
+    this.assertCurrentRun(runId);
+
+    if (
+      !cursor
+      || cursor.folderId !== folderId
+      || !cursor.pageToken
+      || cursor.hasShortcuts
+      || cursor.files.length === 0
+      || cursor.visitedFolderIds.length === 0
+    ) {
+      return null;
+    }
+
+    for (const file of cursor.files) {
+      if (!isGDriveCacheValid(cachedMetadata[file.id], file)) {
+        return null;
+      }
+    }
+
+    const healCandidates = cursor.files.flatMap(file => {
+      const coverId = coverFileIdFromUrl(cachedMetadata[file.id]?.coverUrl);
+      return coverId ? [{ fileId: file.id, coverId }] : [];
+    });
+    if (healCandidates.length > 0) {
+      const missingCoverFileIds = await this.findMissingCoverFiles(runId, healCandidates);
+      if (missingCoverFileIds.size > 0) {
+        logger.info(`[GDriveSync] ${missingCoverFileIds.size} cached cover file(s) missing; bypassing changes fast-path`);
+        return null;
+      }
+    }
+
+    const knownFileIds = [
+      ...cursor.files.map(file => file.id),
+      ...cursor.files.flatMap(file => (file.lrcFileId ? [file.lrcFileId] : [])),
+    ];
+
+    let checkRes: Awaited<ReturnType<DesktopAPI['gdriveCheckChanges']>>;
+    try {
+      checkRes = await api.gdriveCheckChanges({
+        pageToken: cursor.pageToken,
+        knownFolderIds: cursor.visitedFolderIds,
+        knownFileIds,
+      });
+    } catch (error) {
+      logger.warn('[GDriveSync] changes.list fast-path threw; falling back to full scan:', errorMessage(error));
+      return null;
+    }
+    this.assertCurrentRun(runId);
+
+    if (!checkRes.success || checkRes.result?.status !== 'unchanged') {
+      return null;
+    }
+
+    const nextPageToken = checkRes.result.newStartPageToken;
+    if (nextPageToken && nextPageToken !== cursor.pageToken) {
+      await indexedDBStorage.setGDriveSyncCursor({
+        ...cursor,
+        pageToken: nextPageToken,
+      });
+      this.assertCurrentRun(runId);
+    }
+
+    return cursor.files.map(file => enrichGDriveTrack(fileToGDriveTrack(file), cachedMetadata[file.id]!));
   }
 
   /** Reads the stored configuration and fails clearly when it cannot sync yet. */
@@ -343,37 +470,32 @@ export class GDriveSyncService {
 
     const tracksById = new Map<string, Track>();
     const metadata: Record<string, GDriveCachedMetadata> = {};
-    // A file needs a network read when its fingerprint changed, and also when
-    // its cached tags went missing (e.g. after clearing only the metadata store).
-    const needsParse = new Set<string>([
-      ...diff.added.map(file => file.id),
-      ...diff.changed.map(file => file.id),
-    ]);
 
     // A cached cover whose file vanished (an older startup cleanup could treat a
     // live cover as an orphan) must be rebuilt from the audio header: unchanged
     // tracks otherwise keep a dead `cover://` URL after every restart.
     const healCandidates = files.flatMap(file => {
-      if (needsParse.has(file.id)) return [];
-      const coverId = coverFileIdFromUrl(cachedMetadata[file.id]?.coverUrl);
+      const cached = cachedMetadata[file.id];
+      if (!isGDriveCacheValid(cached, file)) return [];
+      const coverId = coverFileIdFromUrl(cached?.coverUrl);
       return coverId ? [{ fileId: file.id, coverId }] : [];
     });
-    if (healCandidates.length > 0) {
-      const missingCoverFileIds = await this.findMissingCoverFiles(runId, healCandidates);
-      for (const fileId of missingCoverFileIds) needsParse.add(fileId);
-      if (missingCoverFileIds.size > 0) {
-        logger.info(`[GDriveSync] ${missingCoverFileIds.size} cached cover file(s) missing; re-reading their metadata`);
-      }
+    const missingCoverFileIds = healCandidates.length > 0
+      ? await this.findMissingCoverFiles(runId, healCandidates)
+      : new Set<string>();
+    if (missingCoverFileIds.size > 0) {
+      logger.info(`[GDriveSync] ${missingCoverFileIds.size} cached cover file(s) missing; re-reading their metadata`);
     }
 
     const toParse: GDriveAudioFile[] = [];
     let loaded = 0;
 
-    // Seed only files whose cached metadata and cover are already complete.
+    // Seed only files whose cached metadata and cover are already complete
+    // (including entries incrementally flushed before a cancelled earlier run).
     // Uncached files wait until their own parse finishes instead of filling the list with 0:00 placeholders.
     for (const file of files) {
       const cached = cachedMetadata[file.id];
-      if (!needsParse.has(file.id) && isGDriveCacheValid(cached, file)) {
+      if (!missingCoverFileIds.has(file.id) && isGDriveCacheValid(cached, file)) {
         metadata[file.id] = cached!;
         tracksById.set(file.id, enrichGDriveTrack(fileToGDriveTrack(file), cached!));
         loaded++;
@@ -389,6 +511,25 @@ export class GDriveSyncService {
 
     let parsed = 0;
     let nextIndex = 0;
+    let pendingFlush: Record<string, GDriveCachedMetadata> = {};
+    let pendingFlushCount = 0;
+    let flushChain: Promise<void> = Promise.resolve();
+
+    const enqueueIncrementalFlush = (): void => {
+      if (pendingFlushCount === 0) return;
+      const batch = pendingFlush;
+      pendingFlush = {};
+      pendingFlushCount = 0;
+      flushChain = flushChain.then(async () => {
+        if (runId !== this.runCounter) return;
+        try {
+          await indexedDBStorage.putGDriveMetadataBatch(batch);
+        } catch (error) {
+          logger.warn('[GDriveSync] Incremental metadata flush failed:', errorMessage(error));
+        }
+      });
+    };
+
     const workerCount = Math.min(PARSE_CONCURRENCY, toParse.length);
     const workers = Array.from({ length: workerCount }, async () => {
       while (nextIndex < toParse.length) {
@@ -405,6 +546,11 @@ export class GDriveSyncService {
           // only after the parse attempt ends, and is not cached so the next sync retries it.
           if (meta.title || meta.duration > 0) {
             metadata[file.id] = meta;
+            pendingFlush[file.id] = meta;
+            pendingFlushCount += 1;
+            if (pendingFlushCount >= PROGRESS_FLUSH_COUNT) {
+              enqueueIncrementalFlush();
+            }
             track = enrichGDriveTrack(fileToGDriveTrack(file), meta);
           } else {
             track = fileToGDriveTrack(file);
@@ -423,6 +569,7 @@ export class GDriveSyncService {
       }
     });
     await Promise.all(workers);
+    await flushChain;
 
     this.assertCurrentRun(runId);
     await indexedDBStorage.replaceAllGDriveMetadata(metadata);

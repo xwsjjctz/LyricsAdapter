@@ -7,7 +7,7 @@
 
 import { openDB, deleteDB, DBSchema, IDBPDatabase } from 'idb';
 import type { SyncedLyricLine } from '../../types';
-import type { GDriveCachedMetadata, GDriveFileSnapshotEntry } from '../gdrive/types';
+import type { GDriveCachedMetadata, GDriveFileSnapshotEntry, GDriveSyncCursor } from '../gdrive/types';
 import {
   validateMetadata,
   validateMetadataMap,
@@ -612,6 +612,27 @@ class IndexedDBStorageService {
     }
   }
 
+  /** Incrementally upserts a batch of Google Drive metadata entries without clearing existing rows. */
+  async putGDriveMetadataBatch(entries: Record<string, GDriveCachedMetadata>): Promise<void> {
+    const items = Object.entries(entries);
+    if (items.length === 0) return;
+    await this.ensureInitialized();
+    if (!this.db) return;
+
+    try {
+      const tx = this.db.transaction('gdriveMetadata', 'readwrite');
+      const store = tx.objectStore('gdriveMetadata');
+      for (const [key, value] of items) {
+        await store.put({ key, ...value });
+      }
+      await tx.done;
+      logger.debug(`[IndexedDB] ✓ Incrementally saved Google Drive metadata (${items.length} entries)`);
+    } catch (error) {
+      logger.error('[IndexedDB] Failed to incrementally save Google Drive metadata:', error);
+      throw error;
+    }
+  }
+
   /** Atomic replace so a crash mid-save cannot leave half a metadata table. */
   async replaceAllGDriveMetadata(entries: Record<string, GDriveCachedMetadata>): Promise<void> {
     await this.ensureInitialized();
@@ -692,6 +713,42 @@ class IndexedDBStorageService {
     } catch (error) {
       logger.error('[IndexedDB] Failed to clear Google Drive file list snapshot:', error);
     }
+  }
+
+  // ========== Google Drive Changes Cursor Operations ==========
+
+  private static readonly GDRIVE_SYNC_CURSOR_KEY = 'gdrive-sync-cursor';
+
+  async getGDriveSyncCursor(): Promise<GDriveSyncCursor | null> {
+    const raw = await this.getSetting(IndexedDBStorageService.GDRIVE_SYNC_CURSOR_KEY);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as Partial<GDriveSyncCursor>;
+      if (
+        !parsed
+        || typeof parsed.folderId !== 'string'
+        || !parsed.folderId
+        || typeof parsed.pageToken !== 'string'
+        || !parsed.pageToken
+        || !Array.isArray(parsed.visitedFolderIds)
+        || typeof parsed.hasShortcuts !== 'boolean'
+        || !Array.isArray(parsed.files)
+      ) {
+        return null;
+      }
+      return parsed as GDriveSyncCursor;
+    } catch (error) {
+      logger.warn('[IndexedDB] Failed to parse Google Drive sync cursor:', error);
+      return null;
+    }
+  }
+
+  async setGDriveSyncCursor(cursor: GDriveSyncCursor): Promise<void> {
+    await this.setSetting(IndexedDBStorageService.GDRIVE_SYNC_CURSOR_KEY, JSON.stringify(cursor));
+  }
+
+  async clearGDriveSyncCursor(): Promise<void> {
+    await this.deleteSetting(IndexedDBStorageService.GDRIVE_SYNC_CURSOR_KEY);
   }
 
   // ========== Library Operations ==========

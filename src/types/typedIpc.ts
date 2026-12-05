@@ -141,6 +141,7 @@ export interface TypedElectronIPC {
     cancelScan: IpcInvoker<'ipc:gdrive:cancelScan'>;
     getRange: IpcInvoker<'ipc:gdrive:getRange'>;
     getText: IpcInvoker<'ipc:gdrive:getText'>;
+    checkChanges: IpcInvoker<'ipc:gdrive:checkChanges'>;
   };
   settings: {
     onChanged?: (callback: (entries: Record<string, string | null>, replaced: boolean) => void) => () => void;

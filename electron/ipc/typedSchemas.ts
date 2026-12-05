@@ -53,6 +53,7 @@ const systemLyricsCoverUrlSchema = z.string().max(8192).refine(value => {
 const webdavCredentialsSchema = z.enum(['stored', 'none']);
 
 const MAX_GDRIVE_RANGE_BYTES = 16 * 1024 * 1024;
+const MAX_GDRIVE_KNOWN_IDS = 50_000;
 const gdriveFileIdSchema = z.string().min(1).max(128).refine(
   isValidGDriveFileId,
   'Invalid Google Drive file ID',
@@ -139,6 +140,11 @@ export const typedIpcSchemas = {
   ),
   gdriveText: z.object({
     fileId: gdriveFileIdSchema,
+  }),
+  gdriveCheckChanges: z.object({
+    pageToken: z.string().trim().min(1).max(512),
+    knownFolderIds: z.array(gdriveFileIdSchema).max(MAX_GDRIVE_KNOWN_IDS),
+    knownFileIds: z.array(gdriveFileIdSchema).max(MAX_GDRIVE_KNOWN_IDS),
   }),
   systemLyricsState: z.object({
     trackId: z.string().max(4096).nullable(),

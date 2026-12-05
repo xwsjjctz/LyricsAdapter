@@ -138,4 +138,23 @@ export interface GDriveScanResult {
   truncated: boolean;
   /** Folders actually listed (the root included). */
   foldersScanned: number;
+  /** Drive Changes API startPageToken captured BEFORE walking folders. */
+  startPageToken?: string | undefined;
+  /** All folder IDs visited during the scan (root + subfolders). */
+  visitedFolderIds?: string[] | undefined;
+  /** True when any shortcut (file or folder) was encountered during the scan. */
+  hasShortcuts?: boolean | undefined;
+}
+
+export interface GDriveChangesCheckPayload {
+  pageToken: string;
+  knownFolderIds: string[];
+  knownFileIds: string[];
+}
+
+export type GDriveChangesCheckStatus = 'unchanged' | 'changed' | 'rescan-required';
+
+export interface GDriveChangesCheckResult {
+  status: GDriveChangesCheckStatus;
+  newStartPageToken?: string | undefined;
 }

@@ -135,6 +135,7 @@ const typedIpc = {
     cancelScan: invoker('ipc:gdrive:cancelScan'),
     getRange: invoker('ipc:gdrive:getRange'),
     getText: invoker('ipc:gdrive:getText'),
+    checkChanges: invoker('ipc:gdrive:checkChanges'),
   },
   settings: {
     onChanged: callback => listen('settings-changed', callback),

@@ -32,6 +32,8 @@ import type { AudioPathScan } from '../shared/audioFormats';
 import type { LyricsMatchQuery } from '../domain/lyricsMatch';
 import type { OnlineLyricsResult } from '../shared/onlineMusic';
 import type {
+  GDriveChangesCheckPayload,
+  GDriveChangesCheckResult,
   GDriveDisconnectOptions,
   GDriveFolderItem,
   GDriveSaveConfigPayload,
@@ -137,6 +139,7 @@ export interface DesktopAPI {
   gdriveCancelScan: () => Promise<boolean>;
   gdriveGetRange: (fileId: string, start: number, end: number) => Promise<{ success: boolean; data?: ArrayBuffer; error?: string }>;
   gdriveGetText: (fileId: string) => Promise<{ success: boolean; text?: string; error?: string }>;
+  gdriveCheckChanges: (payload: GDriveChangesCheckPayload) => Promise<{ success: boolean; result?: GDriveChangesCheckResult; error?: string }>;
   /** Tracks whose cached rows may be removed, and the cover files those rows use. */
   runStartupCleanup: (activeTrackIds: string[], activeCoverIds?: string[]) => Promise<{ success: boolean; message?: string; error?: string }>;
   // Auto-updater APIs
@@ -494,6 +497,13 @@ class ElectronAdapter implements FullDesktopAPI {
   async gdriveGetText(fileId: string): Promise<{ success: boolean; text?: string; error?: string }> {
     const result = await this.typed('gdrive', 'getText').getText({ fileId });
     return result.ok ? { success: true, text: result.data.text } : { success: false, error: result.error };
+  }
+
+  async gdriveCheckChanges(
+    payload: GDriveChangesCheckPayload,
+  ): Promise<{ success: boolean; result?: GDriveChangesCheckResult; error?: string }> {
+    const result = await this.typed('gdrive', 'checkChanges').checkChanges(payload);
+    return result.ok ? { success: true, result: result.data } : { success: false, error: result.error };
   }
 
   async runStartupCleanup(activeTrackIds: string[], activeCoverIds?: string[]): Promise<{ success: boolean; message?: string; error?: string }> {
