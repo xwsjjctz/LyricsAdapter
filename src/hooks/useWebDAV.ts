@@ -43,6 +43,8 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
   const [error, setError] = useState<string | null>(null);
   const [loadProgress, setLoadProgress] = useState<{ loaded: number; total: number } | null>(null);
   const abortRef = useRef(false);
+  /** 递增加载代际计数器，防止取消或新一轮加载后旧任务继续写回状态 */
+  const loadGenRef = useRef(0);
   /** 递增代际计数器，防止 populateDetailsFromChunks 在并发 loadWebDAVFiles 后覆盖新状态 */
   const populateGenRef = useRef(0);
 
@@ -100,17 +102,22 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
     });
   };
 
-  /** Parses files in provider-sized batches, reporting progress; aborts on cancel. */
-  const fetchInBatches = async (
+  /** Parses files with bounded provider concurrency, emitting each track as soon as it finishes. */
+  const fetchWithConcurrency = async (
     files: WebDAVFile[],
     metadataCache: Map<string, CachedMetadata>,
     progress: { done: number; total: number },
-    onBatch: (results: { file: WebDAVFile; meta: CachedMetadata }[]) => void,
+    runId: number,
+    onItem: (result: { file: WebDAVFile; meta: CachedMetadata }) => void,
   ): Promise<boolean> => {
-    for (let batch = 0; batch < files.length; batch += BATCH_SIZE) {
-      if (abortRef.current) return false;
-      const batchItems = files.slice(batch, batch + BATCH_SIZE);
-      const results = await Promise.all(batchItems.map(async file => {
+    const isCancelled = () => abortRef.current || runId !== loadGenRef.current;
+    let nextIndex = 0;
+    const workerCount = Math.min(Math.max(1, BATCH_SIZE), files.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (nextIndex < files.length) {
+        if (isCancelled()) return;
+        const file = files[nextIndex++];
+        if (!file) continue;
         let meta: CachedMetadata;
         try {
           meta = await reader.readMetadata(file);
@@ -118,33 +125,38 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
           logger.error(`[useWebDAV] Failed to parse ${file.name}, falling back to filename:`, err);
           meta = fallbackToFilename(file);
         }
+        if (isCancelled()) return;
         metadataCache.set(file.path, meta);
-        return { file, meta };
-      }));
-      progress.done += batchItems.length;
-      setLoadProgress({ loaded: Math.min(progress.done, progress.total), total: progress.total });
-      onBatch(results);
-    }
-    return true;
+        progress.done += 1;
+        setLoadProgress({ loaded: Math.min(progress.done, progress.total), total: progress.total });
+        onItem({ file, meta });
+      }
+    });
+    await Promise.all(workers);
+    return !isCancelled();
   };
 
-  const loadFullMode = async (audioFiles: WebDAVFile[]): Promise<WebDAVDiffResult> => {
-    const placeholderTracks = audioFiles.map(fileToPlaceholderTrack);
-    setWebdavTracks(placeholderTracks);
-
+  const loadFullMode = async (audioFiles: WebDAVFile[], runId: number): Promise<WebDAVDiffResult> => {
+    const isCancelled = () => abortRef.current || runId !== loadGenRef.current;
     const audioPaths = new Set(audioFiles.map(f => f.path));
 
     // 加载服务端 manifest（含 v2→v3 迁移；只读模式不迁移，只读 v3）
     let manifest: Manifest | null = null;
     if (provider.useMetadataFolder()) {
       manifest = await metadataFolderService.loadManifest(provider.allowWrite());
+      if (isCancelled()) return { type: 'error', error: 'WebDAV load cancelled' };
       if (manifest) {
         logger.info('[useWebDAV] loadFullMode: loaded manifest with', Object.keys(manifest.entries).length, 'entries');
       }
     }
 
     const metadataCache = await loadMetadataCache();
+    if (isCancelled()) return { type: 'error', error: 'WebDAV load cancelled' };
+
+    const readyTracks: (Track | undefined)[] = new Array(audioFiles.length);
     const toFetch: { file: WebDAVFile; index: number }[] = [];
+    const orderedReadyTracks = (): Track[] =>
+      readyTracks.filter((track): track is Track => track !== undefined);
 
     for (let i = 0; i < audioFiles.length; i++) {
       const file = audioFiles[i];
@@ -163,14 +175,14 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
             lastModified: serverEntry.lastModified,
             chunkId: serverEntry.chunkId,
           });
-          placeholderTracks[i] = enrichFromManifest(placeholderTracks[i]!, serverEntry);
+          readyTracks[i] = enrichFromManifest(fileToPlaceholderTrack(file), serverEntry);
           continue;
         }
         // hasCover=false：服务端明确无封面。本地已有解析结果则直接使用，避免每次冷启动重新解析；
         // 无缓存 → 重新解析（可能是历史 scan 解析失败/新文件未解析过）。
         const localEntry = metadataCache.get(file.path);
         if (localEntry && isCacheValid(localEntry, file) && localEntry.duration > 0) {
-          placeholderTracks[i] = enrichTrack(placeholderTracks[i]!, localEntry);
+          readyTracks[i] = enrichTrack(fileToPlaceholderTrack(file), localEntry);
         } else {
           toFetch.push({ file, index: i });
         }
@@ -181,8 +193,9 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
       const cached = metadataCache.get(file.path);
       if (cached && isCacheValid(cached, file) && cached.duration > 0) {
         const migrated = await migrateCachedCover(cached, file.path, storeCoverLocally);
+        if (isCancelled()) return { type: 'error', error: 'WebDAV load cancelled' };
         if (migrated !== cached) metadataCache.set(file.path, migrated);
-        placeholderTracks[i] = enrichTrack(placeholderTracks[i]!, migrated);
+        readyTracks[i] = enrichTrack(fileToPlaceholderTrack(file), migrated);
       } else {
         toFetch.push({ file, index: i });
       }
@@ -196,37 +209,43 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
     }
 
     if (toFetch.length === 0) {
-      setWebdavTracks(placeholderTracks);
+      const ready = orderedReadyTracks();
+      setWebdavTracks(ready);
+      onTracksUpdated?.(ready);
       setIsLoading(false);
       setLoadProgress(null);
       await saveMetadataCache(metadataCache);
       await persistSnapshotAfterManifest(audioFiles, audioPaths, 'Failed to upload Metadata/ after full cache load');
       // 后台补全封面/歌词（从 chunks 饥饿式拉取）
-      if (manifest) fillDetailsInBackground(placeholderTracks, manifest, metadataCache);
-      return { type: 'full', tracks: [...placeholderTracks] };
+      if (manifest) fillDetailsInBackground(ready, manifest, metadataCache);
+      return { type: 'full', tracks: [...ready] };
     }
 
-    setLoadProgress({ loaded: audioFiles.length - toFetch.length, total: audioFiles.length });
-    setWebdavTracks([...placeholderTracks]);
+    const initialReady = orderedReadyTracks();
+    setLoadProgress({ loaded: initialReady.length, total: audioFiles.length });
+    setWebdavTracks(initialReady);
+    onTracksUpdated?.(initialReady);
 
     const indexByPath = new Map(toFetch.map(({ file, index }) => [file.path, index]));
-    const completed = await fetchInBatches(
+    const completed = await fetchWithConcurrency(
       toFetch.map(({ file }) => file),
       metadataCache,
-      { done: audioFiles.length - toFetch.length, total: audioFiles.length },
-      results => {
-        for (const { file, meta } of results) {
-          const index = indexByPath.get(file.path)!;
-          placeholderTracks[index] = enrichTrack(placeholderTracks[index]!, meta);
-        }
-        setWebdavTracks([...placeholderTracks]);
+      { done: initialReady.length, total: audioFiles.length },
+      runId,
+      ({ file, meta }) => {
+        const index = indexByPath.get(file.path);
+        if (index === undefined) return;
+        readyTracks[index] = enrichTrack(fileToPlaceholderTrack(file), meta);
+        const next = orderedReadyTracks();
+        setWebdavTracks(next);
+        onTracksUpdated?.(next);
       },
     );
     if (!completed) return { type: 'error', error: 'WebDAV load cancelled' };
 
     await saveMetadataCache(metadataCache);
     setLoadProgress(null);
-    const finalTracks = [...placeholderTracks];
+    const finalTracks = orderedReadyTracks();
     setWebdavTracks(finalTracks);
     await persistSnapshotAfterManifest(audioFiles, audioPaths, 'Failed to upload Metadata/ after full load');
     // 后台补全封面/歌词（对 manifest 命中但缺封面的曲目）
@@ -235,13 +254,13 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
   };
 
   /** PROPFIND, snapshot and IndexedDB all agree: build the list from cache without network reads. */
-  const loadFromConsistentCache = async (audioFiles: WebDAVFile[], audioPaths: Set<string>): Promise<WebDAVDiffResult> => {
+  const loadFromConsistentCache = async (audioFiles: WebDAVFile[], audioPaths: Set<string>, runId: number): Promise<WebDAVDiffResult> => {
     const metaCache = await loadMetadataCache();
     const cachedTracks: Track[] = [];
     for (const file of audioFiles) {
       const cached = metaCache.get(file.path);
       // 缓存不完整 → 走 loadFullMode 重新加载 manifest + chunk
-      if (!cached || cached.duration <= 0) return loadFullMode(audioFiles);
+      if (!cached || cached.duration <= 0) return loadFullMode(audioFiles, runId);
       cachedTracks.push(enrichTrack(fileToPlaceholderTrack(file), cached));
     }
     if (provider.useMetadataFolder()) {
@@ -252,7 +271,7 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
         const entry = repairManifest.entries[t.webdavPath || ''];
         return !!entry && !entry.hasCover;
       });
-      if (hasMissingCover) return loadFullMode(audioFiles);
+      if (hasMissingCover) return loadFullMode(audioFiles, runId);
     }
     setWebdavTracks(cachedTracks);
     setIsLoading(false);
@@ -276,11 +295,13 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
     }
 
     abortRef.current = false;
+    const runId = ++loadGenRef.current;
     setIsLoading(true);
     setError(null);
 
     try {
       const files = await webdavClient.listFiles('/');
+      if (abortRef.current || runId !== loadGenRef.current) return { type: 'error', error: 'WebDAV load cancelled' };
       const audioFiles = files.filter(f => !f.isDirectory);
 
       if (audioFiles.length === 0) {
@@ -291,8 +312,9 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
       }
 
       const snapshotRaw = await indexedDBStorage.getFileListSnapshot();
+      if (abortRef.current || runId !== loadGenRef.current) return { type: 'error', error: 'WebDAV load cancelled' };
       // 无 snapshot（首次启动/清缓存后）→ 冷启动 loadFullMode
-      if (!snapshotRaw) return await loadFullMode(audioFiles);
+      if (!snapshotRaw) return await loadFullMode(audioFiles, runId);
 
       const diff = diffFileLists(audioFiles, new Map(Object.entries(snapshotRaw)));
       logger.info('[useWebDAV] Diff result: added=' + diff.added.length + ' removed=' + diff.removed.length + ' changed=' + diff.changed.length + ' unchanged=' + diff.unchanged.length);
@@ -309,7 +331,7 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
       }
 
       if (diff.added.length === 0 && diff.removed.length === 0 && diff.changed.length === 0) {
-        return await loadFromConsistentCache(audioFiles, audioPaths);
+        return await loadFromConsistentCache(audioFiles, audioPaths, runId);
       }
 
       const filesToFetch: WebDAVFile[] = [...diff.added, ...diff.changed];
@@ -344,12 +366,13 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
       }
 
       setLoadProgress({ loaded: enrichedNewTracks.length, total: filesToFetch.length });
-      const completed = await fetchInBatches(
+      const completed = await fetchWithConcurrency(
         toFetch,
         metadataCache,
         { done: enrichedNewTracks.length, total: filesToFetch.length },
-        results => {
-          for (const { file, meta } of results) enrichedNewTracks.push(enrichTrack(fileToPlaceholderTrack(file), meta));
+        runId,
+        ({ file, meta }) => {
+          enrichedNewTracks.push(enrichTrack(fileToPlaceholderTrack(file), meta));
         },
       );
       if (!completed) return { type: 'error', error: 'WebDAV load cancelled' };
@@ -365,7 +388,7 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
       setError(message);
       return { type: 'error', error: message };
     } finally {
-      setIsLoading(false);
+      if (runId === loadGenRef.current) setIsLoading(false);
     }
   }, [webdavTracks]);
 
@@ -392,6 +415,8 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
 
   const cancelLoad = useCallback(() => {
     abortRef.current = true;
+    loadGenRef.current += 1;
+    setLoadProgress(null);
   }, []);
 
   return {

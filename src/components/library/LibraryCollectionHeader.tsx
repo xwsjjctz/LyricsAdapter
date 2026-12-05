@@ -13,9 +13,17 @@ export interface LibraryCollection {
   trackCount: number;
 }
 
+/** Active import or cloud metadata loading progress shown inside the collection header. */
+export interface LibraryCollectionProgress {
+  label: string;
+  loaded: number;
+  total: number;
+}
+
 interface LibraryCollectionHeaderProps {
   collection: LibraryCollection;
   tracks: readonly Track[];
+  progress?: LibraryCollectionProgress | null | undefined;
   onDoubleClick?: () => void;
 }
 
@@ -31,17 +39,31 @@ function totalDuration(tracks: readonly Track[], t: TFunction): string {
 
 /**
  * Apple Music's playlist header above the song list: the artwork (or a mosaic
- * of the first covers), the name and a short count. It scrolls with the list.
+ * of the first covers), the name, a short count, and any active loading progress.
  */
-const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHeaderProps>(({ collection, tracks, onDoubleClick }, ref) => {
+const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHeaderProps>(({
+  collection,
+  tracks,
+  progress = null,
+  onDoubleClick,
+}, ref) => {
   const { t } = useTranslation();
   const mosaic = !collection.coverUrl && tracks.length >= MOSAIC_SIZE ? tracks.slice(0, MOSAIC_SIZE) : null;
   const first = tracks[0];
-  const complete = tracks.length >= collection.trackCount;
-  const details = [
-    t('library.playlistSongCount', { count: collection.trackCount }),
-    ...(complete && tracks.length > 0 ? [totalDuration(tracks, t)] : []),
-  ].join(' · ');
+  const isLoading = progress !== null;
+  // Never display an incomplete duration while metadata or tracks are still streaming in.
+  const complete = !isLoading && tracks.length >= collection.trackCount;
+  const showCount = collection.trackCount > 0 || !isLoading;
+  const details = showCount
+    ? [
+      t('library.playlistSongCount', { count: collection.trackCount }),
+      ...(complete && tracks.length > 0 ? [totalDuration(tracks, t)] : []),
+    ].join(' · ')
+    : '';
+  const hasKnownTotal = progress !== null && progress.total > 0;
+  const clampedLoaded = hasKnownTotal ? Math.min(progress.loaded, progress.total) : 0;
+  const percent = hasKnownTotal ? Math.min(100, Math.max(0, (clampedLoaded / progress.total) * 100)) : 0;
+
   return (
     <div ref={ref} className="library-collection-header" onDoubleClick={onDoubleClick}>
       <div className="library-collection-header__art" aria-hidden="true">
@@ -55,11 +77,40 @@ const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHead
           </div>
         ) : first ? (
           <TrackCover trackId={first.id} filePath={first.filePath} fallbackUrl={first.coverUrl} className="h-full w-full object-cover" />
-        ) : null}
+        ) : (
+          <div className="library-collection-header__placeholder">
+            <span className="material-symbols-rounded">music_note</span>
+          </div>
+        )}
       </div>
       <div className="library-collection-header__text">
         <h2 className="library-collection-header__title">{collection.title}</h2>
-        <p className="library-collection-header__details">{details}</p>
+        {details && <p className="library-collection-header__details">{details}</p>}
+        {progress && (
+          <div className="library-collection-header__progress" role="status" aria-live="polite">
+            <div className="library-collection-header__progress-meta">
+              <span className="library-collection-header__progress-label">{progress.label}</span>
+              {hasKnownTotal && (
+                <span className="library-collection-header__progress-count">
+                  {clampedLoaded}/{progress.total}
+                </span>
+              )}
+            </div>
+            <div
+              className="library-collection-header__progress-track"
+              role="progressbar"
+              aria-label={progress.label}
+              aria-valuemin={0}
+              aria-valuemax={hasKnownTotal ? progress.total : undefined}
+              aria-valuenow={hasKnownTotal ? clampedLoaded : undefined}
+            >
+              <div
+                className={`library-collection-header__progress-fill${hasKnownTotal ? '' : ' library-collection-header__progress-fill--indeterminate'}`}
+                style={hasKnownTotal ? { width: `${percent}%` } : undefined}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

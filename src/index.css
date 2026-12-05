@@ -951,7 +951,19 @@ textarea:focus-visible {
   display: grid;
   grid-template-columns: 1fr 1fr;
 }
+.library-collection-header__placeholder {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--library-text-muted);
+}
+.library-collection-header__placeholder .material-symbols-rounded {
+  font-size: clamp(32px, 8cqw, 48px);
+  opacity: 0.45;
+}
 .library-collection-header__text {
+  flex: 1;
   min-width: 0;
   padding-bottom: 4px;
 }
@@ -970,6 +982,63 @@ textarea:focus-visible {
   margin-top: 6px;
   color: var(--library-text-secondary);
   font-size: 13px;
+}
+.library-collection-header__progress {
+  margin-top: 10px;
+  width: 100%;
+  max-width: 360px;
+}
+.library-collection-header__progress-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--library-text-secondary);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.library-collection-header__progress-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.library-collection-header__progress-count {
+  flex-shrink: 0;
+  color: var(--library-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.library-collection-header__progress-track {
+  position: relative;
+  margin-top: 6px;
+  overflow: hidden;
+  background-color: var(--theme-control-slider-track);
+  height: var(--theme-progress-height);
+  border-radius: var(--theme-progress-radius);
+}
+.library-collection-header__progress-fill {
+  height: 100%;
+  background-color: var(--theme-control-slider-fill);
+  border-radius: var(--theme-progress-radius);
+  transition: width 220ms ease;
+}
+.library-collection-header__progress-fill--indeterminate {
+  width: 36%;
+  animation: library-progress-indeterminate 1.4s ease-in-out infinite;
+}
+@keyframes library-progress-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-collection-header__progress-fill {
+    transition: none;
+  }
+  .library-collection-header__progress-fill--indeterminate {
+    width: 100%;
+    opacity: 0.45;
+    animation: none;
+  }
 }
 
 

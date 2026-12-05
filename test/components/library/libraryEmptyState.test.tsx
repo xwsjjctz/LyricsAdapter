@@ -187,6 +187,45 @@ describe('LibraryView unified empty states', () => {
     expect(fab).toHaveClass('right-4', 'sm:right-6');
     expect(fab).not.toHaveClass('right-28');
   });
+
+  it('renders collection header progress and suppresses the empty state while cloud metadata is loading at 0 tracks', () => {
+    const { container } = renderListView(
+      'cloud',
+      {
+        tracks: [],
+        cloudConfigured: true,
+        collection: { title: 'Cloud', coverUrl: null, trackCount: 0 },
+        cloudLoadProgress: { loaded: 0, total: 123 },
+      },
+      'local',
+    );
+
+    expect(container.querySelector('.library-collection-header .library-collection-header__progress')).toBeInTheDocument();
+    expect(screen.getByText('0/123')).toBeInTheDocument();
+    expect(screen.getByTestId('library-loading-stage')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByTestId('library-cloud-empty')).toBeNull();
+    expect(screen.queryByTestId('wall-cloud-guide')).toBeNull();
+    expect(container.querySelector('.library-track-header')).toBeNull();
+    // Only one progress status (inside the header, not duplicated above it).
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+  });
+
+  it('falls back to the top progress bar in artist/album filter view where no collection header exists', () => {
+    const { container } = renderListView(
+      'cloud',
+      {
+        tracks: sampleTracks,
+        cloudConfigured: true,
+        collection: { title: 'Cloud', coverUrl: null, trackCount: 1 },
+        cloudLoadProgress: { loaded: 1, total: 10 },
+      },
+      'local',
+      'artist',
+    );
+
+    expect(container.querySelector('.library-collection-header')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('1/10');
+  });
 });
 
 describe('LibraryWallView unified empty states', () => {
@@ -196,6 +235,22 @@ describe('LibraryWallView unified empty states', () => {
     onTrackSelect: vi.fn(),
     onRemoveTrack: vi.fn(),
   };
+
+  it('suppresses the cloud empty state in poster wall view while metadata is loading at 0 tracks', () => {
+    const { container } = render(
+      <LibraryWallView
+        {...baseWallProps}
+        dataSource="cloud"
+        cloudConfigured
+        loadProgress={{ loaded: 0, total: 123 }}
+      />,
+    );
+
+    expect(screen.queryByTestId('wall-cloud-empty')).toBeNull();
+    expect(screen.queryByTestId('wall-cloud-guide')).toBeNull();
+    expect(container.querySelector('.poster-wall')).toHaveAttribute('aria-busy', 'true');
+    expect(container.querySelector('.wall-status-pill')).toHaveTextContent('0/123');
+  });
 
   it('keeps local welcome import actions rendered and disabled when importDisabled is true', () => {
     render(
