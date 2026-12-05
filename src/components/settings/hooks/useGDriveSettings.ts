@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { getDesktopAPI } from '@/services/desktopAdapter';
 import { logger } from '@/services/logger';
 import { gdriveSyncService, type GDriveSyncState } from '@/services/gdrive/gdriveSyncService';
+import { gdriveSyncErrorText } from '@/services/gdrive/syncErrorText';
 import { cloudSources } from '@/services/cloud/cloudSources';
 import type { GDriveFolderItem, GDriveStatus } from '@/shared/gdrive';
 import { useSettingsMessage, type SettingsMessageState } from './useSettingsMessage';
@@ -31,6 +32,10 @@ interface UseGDriveSettingsResult {
   clearStoredSecret: boolean;
   folderId: string | null;
   folderName: string | null;
+  /** Id of the folder the browser is showing; "use this folder" targets it. */
+  currentFolderId: string;
+  /** The browsed folder is already the music folder. */
+  currentFolderSelected: boolean;
   crumbs: GDriveFolderCrumb[];
   folders: GDriveFolderItem[];
   /** Last folder-listing failure, shown inline under the browser. */
@@ -41,6 +46,8 @@ interface UseGDriveSettingsResult {
   isBrowsing: boolean;
   isSyncing: boolean;
   isDirty: boolean;
+  /** Localized failure of the last sync run; empty unless that run failed. */
+  syncError: string;
   message: SettingsMessageState | null;
   setClientId: (value: string) => void;
   setClientSecret: (value: string) => void;
@@ -251,9 +258,11 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
     try {
       const next = await api.gdriveDisconnect({ clearConfig: false });
       applyStatus(next);
-      // Signed out: an old folder list would be stale and unusable.
+      // Signed out: an old folder list would be stale and unusable, and a
+      // previous "not authorized" failure no longer describes the panel.
       setFolders([]);
       setFolderError(null);
+      gdriveSyncService.clearError();
       await gdriveSyncService.clearCache();
       showMessage(t('settingsDialog.gdriveDisconnected'), 'success');
     } catch (error) {
@@ -292,10 +301,17 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
     if (folder.id !== current.id) gdriveSyncService.cancelSync();
     try {
       const next = await api.gdriveSaveConfig({ folderId: current.id, folderName: current.name });
+      // The saved folder must be the one the browser showed: a mismatch would
+      // leave "no music folder selected" in place while claiming success.
+      if (!next.folderId) {
+        showMessage(t('settingsDialog.gdriveFolderSaveFailed'), 'error');
+        return;
+      }
       applyStatus(next);
       showMessage(t('settingsDialog.gdriveFolderSelected'), 'success');
       // Selecting the music folder is the moment a Drive library becomes useful.
       if (next.authorized) void gdriveSyncService.syncNow();
+      else gdriveSyncService.clearError();
     } catch (error) {
       logger.warn('[GDriveSettings] Saving music folder failed:', error);
       showMessage(messageForError(error), 'error');
@@ -304,15 +320,22 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
 
   const syncNow = useCallback(async () => {
     clearMessage();
+    // The button stays disabled without a music folder; this guard keeps a
+    // programmatic trigger from starting a run that can only fail.
+    if (!status?.authorized || !folder.id) {
+      showMessage(t('settingsDialog.gdriveSelectFolderFirst'), 'error');
+      return;
+    }
     const next = await gdriveSyncService.syncNow();
     // A newer run superseded this one; it owns the final message.
     if (next.status === 'syncing') return;
-    if (next.status === 'error') {
-      showMessage(next.message || t('settingsDialog.gdriveSyncFailed'), 'error');
-      return;
-    }
+    // A failed run already renders from the sync state (`syncError`) only:
+    // repeating it here would show the same error twice.
+    if (next.status === 'error') return;
     showMessage(t('settingsDialog.gdriveSyncDone', { count: next.summary?.total ?? 0 }), 'success');
-  }, [clearMessage, showMessage, t]);
+  }, [clearMessage, folder.id, showMessage, status?.authorized, t]);
+
+  const currentFolder = crumbs[crumbs.length - 1] ?? ROOT_CRUMB;
 
   return {
     available,
@@ -323,6 +346,8 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
     clearStoredSecret,
     folderId: folder.id,
     folderName: folder.name,
+    currentFolderId: currentFolder.id,
+    currentFolderSelected: folder.id === currentFolder.id,
     crumbs,
     folders,
     folderError,
@@ -332,6 +357,7 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
     isBrowsing,
     isSyncing: syncState.status === 'syncing',
     isDirty,
+    syncError: syncState.status === 'error' ? gdriveSyncErrorText(t, syncState) : '',
     message,
     setClientId,
     setClientSecret,

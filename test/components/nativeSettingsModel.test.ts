@@ -154,10 +154,12 @@ describe('native settings snapshot', () => {
     expect(control(rows, 'cloud:drive:client-id')).toMatchObject({ type: 'field', value: 'abc.apps.googleusercontent.com' });
     expect(control(rows, 'cloud:drive:client-secret')).toMatchObject({ type: 'field', secure: true, placeholder: 'settingsDialog.gdriveClientSecretStored' });
     expect(control(rows, 'cloud:drive:secret-clear')).toMatchObject({ type: 'switch', on: false });
+    // The account line takes the full width so the e-mail never wraps letter by letter.
     expect(rows.find(entry => entry.id === 'cloud:drive:account')).toMatchObject({
+      layout: 'stacked',
       title: 'settingsDialog.gdriveAccountConnected {"account":"me@example.com"}',
     });
-    expect(control(rows, 'cloud:drive:authorize')).toMatchObject({ style: 'secondary' });
+    expect(control(rows, 'cloud:drive:authorize')).toMatchObject({ style: 'secondary', title: 'settingsDialog.gdriveReauthorize' });
     expect(control(rows, 'cloud:drive:disconnect')).toMatchObject({ enabled: true });
     expect(control(rows, 'cloud:drive:sync')).toMatchObject({ enabled: true });
     // Each listed folder enters itself; the folder being browsed is a status line.
@@ -167,11 +169,49 @@ describe('native settings snapshot', () => {
     });
   });
 
+  it('keeps the folder toolbar to its two icon buttons so the path keeps the row', () => {
+    const rows = cloud({ source: 'gdrive', gdrive: drive({ currentFolderId: 'folder-2', breadcrumb: 'My Drive / LyricsAdapterPOC' }) }).rows;
+    const toolbar = rows.find(entry => entry.id === 'cloud:drive:folder')!;
+    expect(toolbar).toMatchObject({ layout: 'stacked', detail: 'My Drive / LyricsAdapterPOC' });
+    expect(toolbar.controls.flatMap(entry => ('id' in entry ? [entry.id] : [])))
+      .toEqual(['cloud:drive:folder-up', 'cloud:drive:folder-refresh']);
+    // Icon-only buttons are named by `label`, never by a title or a tooltip.
+    expect(control(rows, 'cloud:drive:folder-up')).toMatchObject({ title: '', symbol: 'arrow.up', label: 'settingsDialog.gdriveFolderUp' });
+    expect(control(rows, 'cloud:drive:folder-refresh')).toMatchObject({ title: '', label: 'settingsDialog.gdriveFolderRefresh' });
+    // Choosing the folder is its own step, beside the folder it applies to.
+    expect(rows.find(entry => entry.id === 'cloud:drive:current-folder')).toMatchObject({
+      detail: 'settingsDialog.gdriveUseFolderHint',
+      controls: [{ type: 'button', id: 'cloud:drive:folder-use', enabled: true, title: 'settingsDialog.gdriveUseFolder' }],
+    });
+  });
+
+  it('stops offering "use this folder" once the browsed folder is the music folder', () => {
+    const rows = cloud({ source: 'gdrive', gdrive: drive({ currentFolderId: 'folder-1' }) }).rows;
+    expect(control(rows, 'cloud:drive:folder-use')).toMatchObject({ enabled: false });
+    expect(rows.find(entry => entry.id === 'cloud:drive:current-folder')).toMatchObject({ detail: '' });
+  });
+
+  it('offers no sync until a music folder is selected', () => {
+    const rows = cloud({ source: 'gdrive', gdrive: drive({ folderId: null, folderName: null, currentFolderId: 'folder-2' }) }).rows;
+    expect(control(rows, 'cloud:drive:sync')).toMatchObject({ enabled: false });
+    expect(control(rows, 'cloud:drive:folder-use')).toMatchObject({ enabled: true });
+    expect(rows.find(entry => entry.id === 'cloud:drive:sync-needs-folder')).toMatchObject({ layout: 'note' });
+  });
+
+  it('shows one error line per failed action', () => {
+    const syncFailure = cloud({ source: 'gdrive', gdrive: drive({ syncError: 'settingsDialog.gdriveErrorNoFolder' }) }).rows;
+    expect(syncFailure.filter(entry => entry.layout === 'message').map(entry => entry.id)).toEqual(['cloud:drive:sync-error']);
+    // A sync failure never repeats through the shared message line.
+    const both = cloud({ source: 'gdrive', gdrive: drive({ syncError: 'settingsDialog.gdriveErrorNoFolder', message: { text: 'saved', tone: 'success' } }) }).rows;
+    expect(both.filter(entry => entry.layout === 'message').map(entry => entry.id)).toEqual(['cloud:drive:sync-error', 'cloud:drive:message']);
+  });
+
   it('asks for a sign-in instead of offering folders while Drive is signed out', () => {
     const rows = cloud({ source: 'gdrive', gdrive: drive({ authorized: false, hasStoredSecret: false, folders: [] }) }).rows;
     expect(control(rows, 'cloud:drive:secret-clear')).toBeUndefined();
     expect(control(rows, 'cloud:drive:folder-use')).toMatchObject({ enabled: false });
-    expect(control(rows, 'cloud:drive:authorize')).toMatchObject({ style: 'primary' });
+    expect(control(rows, 'cloud:drive:authorize')).toMatchObject({ style: 'primary', title: 'settingsDialog.gdriveAuthorize' });
+    expect(control(rows, 'cloud:drive:sync')).toMatchObject({ enabled: false });
     expect(rows.find(entry => entry.id === 'cloud:drive:folder-signin')).toMatchObject({ layout: 'note' });
   });
 
@@ -189,8 +229,8 @@ function drive(overrides: Partial<GDriveCloudModel> = {}): GDriveCloudModel {
   return {
     clientId: 'abc.apps.googleusercontent.com', clientSecret: '', revision: 0, hasStoredSecret: true,
     clearStoredSecret: false, isDirty: false, isSaving: false, isAuthorizing: false, isBrowsing: false,
-    isSyncing: false, authorized: true, accountEmail: 'me@example.com', folderName: 'Music',
-    breadcrumb: 'My Drive / Music', folders: [{ id: 'folder-1', name: 'Holiday' }], folderError: '',
+    isSyncing: false, authorized: true, accountEmail: 'me@example.com', folderId: 'folder-1', folderName: 'Music',
+    currentFolderId: 'folder-1', breadcrumb: 'My Drive / Music', folders: [{ id: 'folder-1', name: 'Holiday' }], folderError: '',
     syncProgress: '', syncError: '', message: null, ...overrides,
   };
 }

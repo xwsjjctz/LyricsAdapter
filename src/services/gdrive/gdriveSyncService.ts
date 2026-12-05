@@ -46,10 +46,24 @@ export interface GDriveSyncSummary {
 
 export type GDriveSyncStatus = 'idle' | 'syncing' | 'done' | 'error';
 
+/**
+ * Why a run failed, for the states the UI can explain itself. `sync-failed`
+ * covers everything the service cannot name (network, Drive API, main process)
+ * and keeps its raw `message` as the technical detail.
+ */
+export type GDriveSyncErrorCode =
+  | 'not-configured'
+  | 'not-authorized'
+  | 'no-folder'
+  | 'scan-truncated'
+  | 'sync-failed';
+
 export interface GDriveSyncState {
   status: GDriveSyncStatus;
-  /** Human-readable progress or failure text; empty while idle. */
+  /** Technical detail of the last failure (never translated); empty while idle. */
   message: string;
+  /** Known failure the UI localizes itself; null unless `status` is `error`. */
+  errorCode: GDriveSyncErrorCode | null;
   loaded: number;
   total: number;
   summary: GDriveSyncSummary | null;
@@ -59,6 +73,7 @@ export interface GDriveSyncState {
 const INITIAL_STATE: GDriveSyncState = {
   status: 'idle',
   message: '',
+  errorCode: null,
   loaded: 0,
   total: 0,
   summary: null,
@@ -76,8 +91,23 @@ class SyncSupersededError extends Error {
   }
 }
 
+/** A failure the settings panel explains with a localized message. */
+class GDriveSyncError extends Error {
+  constructor(
+    public readonly code: GDriveSyncErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'GDriveSyncError';
+  }
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function errorCode(error: unknown): GDriveSyncErrorCode {
+  return error instanceof GDriveSyncError ? error.code : 'sync-failed';
 }
 
 function truncatedScanMessage(foldersScanned: number): string {
@@ -176,8 +206,17 @@ export class GDriveSyncService {
       }
     }
     if (this.state.status === 'syncing') {
-      this.patch({ status: 'idle', message: '', loaded: 0, total: 0 });
+      this.patch({ status: 'idle', message: '', errorCode: null, loaded: 0, total: 0 });
     }
+  }
+
+  /**
+   * Forgets a failed run once its cause was addressed (a folder was selected,
+   * the account was signed out), so the panel does not keep an outdated error.
+   */
+  clearError(): void {
+    if (this.state.status !== 'error') return;
+    this.patch({ status: 'idle', message: '', errorCode: null, loaded: 0, total: 0 });
   }
 
   /** Forgets every cached Drive entry; the next sync reparses from scratch. */
@@ -189,11 +228,15 @@ export class GDriveSyncService {
   private async run(id: number): Promise<GDriveSyncState> {
     const api = getDesktopAPI();
     if (!api) {
-      this.patchRun(id, { status: 'error', message: 'Google Drive is available in the desktop app only' });
+      this.patchRun(id, {
+        status: 'error',
+        message: 'Google Drive is available in the desktop app only',
+        errorCode: 'sync-failed',
+      });
       return this.state;
     }
 
-    this.patchRun(id, { status: 'syncing', message: '', loaded: 0, total: 0 });
+    this.patchRun(id, { status: 'syncing', message: '', errorCode: null, loaded: 0, total: 0 });
 
     try {
       const status = await this.requireAuthorized(api);
@@ -210,6 +253,7 @@ export class GDriveSyncService {
         this.patchRun(id, {
           status: 'error',
           message: truncatedScanMessage(scan.foldersScanned),
+          errorCode: 'scan-truncated',
           loaded: 0,
           total: 0,
         });
@@ -225,6 +269,7 @@ export class GDriveSyncService {
         this.patchRun(id, {
           status: 'done',
           message: '',
+          errorCode: null,
           loaded: 0,
           total: 0,
           summary: { total: 0, added: 0, removed: 0, updated: 0, parsed: 0 },
@@ -241,7 +286,7 @@ export class GDriveSyncService {
       this.applier?.(tracks);
 
       const summary = this.state.summary;
-      this.patchRun(id, { status: 'done', loaded: files.length, lastSyncAt: Date.now(), summary });
+      this.patchRun(id, { status: 'done', message: '', errorCode: null, loaded: files.length, lastSyncAt: Date.now(), summary });
       logger.info(
         '[GDriveSync] Synced'
         + ` ${files.length} files (added=${summary?.added ?? 0} removed=${summary?.removed ?? 0}`
@@ -253,7 +298,7 @@ export class GDriveSyncService {
       if (error instanceof SyncSupersededError || id !== this.runCounter) return this.state;
       const message = errorMessage(error);
       logger.warn('[GDriveSync] Sync failed:', message);
-      this.patchRun(id, { status: 'error', message });
+      this.patchRun(id, { status: 'error', message, errorCode: errorCode(error) });
       return this.state;
     }
   }
@@ -261,9 +306,9 @@ export class GDriveSyncService {
   /** Reads the stored configuration and fails clearly when it cannot sync yet. */
   private async requireAuthorized(api: DesktopAPI): Promise<GDriveStatus> {
     const status = await api.gdriveGetStatus();
-    if (!status.configured) throw new Error('Google Drive OAuth client ID is not configured');
-    if (!status.authorized) throw new Error('Google Drive account is not connected');
-    if (!status.folderId) throw new Error('No Google Drive music folder is selected');
+    if (!status.configured) throw new GDriveSyncError('not-configured', 'Google Drive OAuth client ID is not configured');
+    if (!status.authorized) throw new GDriveSyncError('not-authorized', 'Google Drive account is not connected');
+    if (!status.folderId) throw new GDriveSyncError('no-folder', 'No Google Drive music folder is selected');
     return status;
   }
 

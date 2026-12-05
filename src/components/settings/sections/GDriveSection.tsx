@@ -26,7 +26,9 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
     clientSecret,
     hasStoredSecret,
     clearStoredSecret,
+    folderId,
     folderName,
+    currentFolderSelected,
     crumbs,
     folders,
     folderError,
@@ -36,6 +38,7 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
     isBrowsing,
     isSyncing,
     isDirty,
+    syncError,
     message,
   } = gdrive;
 
@@ -108,7 +111,9 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
             onClick={() => { void gdrive.authorize(); }}
             disabled={isAuthorizing || isSaving}
           >
-            {isAuthorizing ? t('settingsDialog.gdriveAuthorizing') : t('settingsDialog.gdriveAuthorize')}
+            {isAuthorizing
+              ? t('settingsDialog.gdriveAuthorizing')
+              : t(authorized ? 'settingsDialog.gdriveReauthorize' : 'settingsDialog.gdriveAuthorize')}
           </Button>
           <Button
             variant="secondary"
@@ -126,6 +131,7 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
         <div className="text-xs font-medium" style={{ color: colors.textSecondary }}>
           {t('settingsDialog.gdriveFolderTitle')}
         </div>
+        {/* The path gets its own line: the toolbar must never squeeze it. */}
         <div className="flex items-center gap-2">
           <Button
             variant="ghost"
@@ -143,9 +149,9 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
             disabled={isBrowsing || !authorized}
             aria-label={t('settingsDialog.gdriveFolderRefresh')}
           />
-          <span className="text-xs truncate" style={{ color: colors.textMuted }}>{breadcrumb}</span>
           {(isBrowsing || isSyncing) && <span className="material-symbols-rounded animate-spin text-sm" aria-hidden="true">refresh</span>}
         </div>
+        <span className="block text-xs break-words" style={{ color: colors.textMuted }}>{breadcrumb}</span>
         <div className="max-h-48 overflow-y-auto no-scrollbar border" style={{ borderColor: colors.borderLight }}>
           {isBrowsing && folders.length === 0 && (
             <div className="px-3 py-2 text-xs" style={{ color: colors.textMuted }} role="status">
@@ -182,17 +188,24 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
           </SettingsMessage>
         )}
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xs truncate" style={{ color: colors.textMuted }}>
-            {folderName
-              ? t('settingsDialog.gdriveCurrentFolder', { name: folderName })
-              : t('settingsDialog.gdriveNoFolder')}
-          </span>
+          <div className="min-w-0">
+            <span className="block text-xs" style={{ color: colors.textMuted }}>
+              {folderName
+                ? t('settingsDialog.gdriveCurrentFolder', { name: folderName })
+                : t('settingsDialog.gdriveNoFolder')}
+            </span>
+            {authorized && !currentFolderSelected && (
+              <span className="block text-xs" style={{ color: colors.textMuted }}>
+                {t('settingsDialog.gdriveUseFolderHint')}
+              </span>
+            )}
+          </div>
           <Button
             variant="secondary"
             size="sm"
             icon="check"
             onClick={() => { void gdrive.selectCurrentFolder(); }}
-            disabled={isBrowsing || !authorized}
+            disabled={isBrowsing || !authorized || currentFolderSelected}
           >
             {t('settingsDialog.gdriveUseFolder')}
           </Button>
@@ -206,7 +219,8 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
             size="sm"
             icon="sync"
             onClick={() => { void gdrive.syncNow(); }}
-            disabled={isSyncing || isBrowsing || !authorized}
+            /* Without a music folder a sync can only fail, so the button waits for one. */
+            disabled={isSyncing || isBrowsing || !authorized || !folderId}
           >
             {isSyncing ? t('settingsDialog.gdriveSyncing') : t('settingsDialog.gdriveSync')}
           </Button>
@@ -214,9 +228,13 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
             {isSyncing && syncProgress ? t('settingsDialog.gdriveSyncProgress', { progress: syncProgress }) : ''}
           </span>
         </div>
-        {syncState.status === 'error' && syncState.message && (
-          <SettingsMessage tone="error">{syncState.message}</SettingsMessage>
+        {authorized && !folderId && (
+          <div className="text-xs" style={{ color: colors.textMuted }}>
+            {t('settingsDialog.gdriveSyncNeedsFolder')}
+          </div>
         )}
+        {/* One line per outcome: the sync failure comes from `syncError` only. */}
+        {syncError && <SettingsMessage tone="error">{syncError}</SettingsMessage>}
       </div>
 
       {message && <SettingsMessage tone={message.tone}>{message.text}</SettingsMessage>}
