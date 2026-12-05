@@ -198,6 +198,15 @@ describe('native settings snapshot', () => {
     expect(rows.find(entry => entry.id === 'cloud:drive:sync-needs-folder')).toMatchObject({ layout: 'note' });
   });
 
+  it('labels a folder saved without a name by its id, matching the sync gate', () => {
+    const rows = cloud({ source: 'gdrive', gdrive: drive({ folderId: 'folder-1', folderName: null }) }).rows;
+    expect(rows.find(entry => entry.id === 'cloud:drive:current-folder')).toMatchObject({
+      title: 'settingsDialog.gdriveCurrentFolder {"name":"folder-1"}',
+    });
+    // The same id keeps the sync button enabled.
+    expect(control(rows, 'cloud:drive:sync')).toMatchObject({ enabled: true });
+  });
+
   it('shows one error line per failed action', () => {
     const syncFailure = cloud({ source: 'gdrive', gdrive: drive({ syncError: 'settingsDialog.gdriveErrorNoFolder' }) }).rows;
     expect(syncFailure.filter(entry => entry.layout === 'message').map(entry => entry.id)).toEqual(['cloud:drive:sync-error']);

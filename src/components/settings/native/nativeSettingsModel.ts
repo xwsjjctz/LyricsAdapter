@@ -625,9 +625,12 @@ function driveRows(model: GDriveCloudModel, t: TFunction): NativeSettingsRow[] {
   }
   if (model.folderError) rows.push(message('cloud:drive:folder-error', t('settingsDialog.gdriveFolderError', { error: model.folderError }), 'error'));
   // Choosing the folder is its own step, next to the folder it applies to.
+  // The label falls back to the id, like the sync gate: a folder saved without
+  // a name is still selected.
+  const folderLabel = model.folderName || model.folderId;
   rows.push(row('cloud:drive:current-folder', 'inline', {
-    title: model.folderName
-      ? t('settingsDialog.gdriveCurrentFolder', { name: model.folderName })
+    title: folderLabel
+      ? t('settingsDialog.gdriveCurrentFolder', { name: folderLabel })
       : t('settingsDialog.gdriveNoFolder'),
     detail: canUseFolder ? t('settingsDialog.gdriveUseFolderHint') : '',
     tone: 'secondary',

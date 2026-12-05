@@ -193,6 +193,8 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
       applyStatus(next);
       // The tokens and any listing in flight belong to the previous client.
       if (credentialsChanged) gdriveSyncService.cancelSync();
+      // A "not configured" failure described the credentials just replaced.
+      gdriveSyncService.clearError();
       showMessage(t('settingsDialog.gdriveConfigSaved'), 'success');
     } catch (error) {
       logger.warn('[GDriveSettings] Saving OAuth client failed:', error);
@@ -239,8 +241,10 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
         const children = await listFolders(next.folderId ?? ROOT_CRUMB.id);
         if (children) setFolders(children);
       }
-      // A previously selected folder can be listed right away.
+      // A previously selected folder can be listed right away; without one the
+      // old failure (e.g. "not authorized") no longer describes the account.
       if (next.folderId) void gdriveSyncService.syncNow();
+      else gdriveSyncService.clearError();
     } catch (error) {
       logger.warn('[GDriveSettings] Authorization failed:', error);
       showMessage(messageForError(error), 'error');
@@ -301,9 +305,9 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
     if (folder.id !== current.id) gdriveSyncService.cancelSync();
     try {
       const next = await api.gdriveSaveConfig({ folderId: current.id, folderName: current.name });
-      // The saved folder must be the one the browser showed: a mismatch would
-      // leave "no music folder selected" in place while claiming success.
-      if (!next.folderId) {
+      // The saved folder must be the one the browser showed: an older folder or
+      // a write that never reached the store would otherwise look like success.
+      if (next.folderId !== current.id) {
         showMessage(t('settingsDialog.gdriveFolderSaveFailed'), 'error');
         return;
       }
@@ -322,16 +326,19 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
     clearMessage();
     // The button stays disabled without a music folder; this guard keeps a
     // programmatic trigger from starting a run that can only fail.
-    if (!status?.authorized || !folder.id) {
+    if (!status?.authorized) {
+      showMessage(t('settingsDialog.gdriveErrorNotAuthorized'), 'error');
+      return;
+    }
+    if (!folder.id) {
       showMessage(t('settingsDialog.gdriveSelectFolderFirst'), 'error');
       return;
     }
     const next = await gdriveSyncService.syncNow();
-    // A newer run superseded this one; it owns the final message.
-    if (next.status === 'syncing') return;
-    // A failed run already renders from the sync state (`syncError`) only:
-    // repeating it here would show the same error twice.
-    if (next.status === 'error') return;
+    // Only a finished run has something to report. `syncing` belongs to a newer
+    // run, and `idle` means this one was cancelled (credentials saved or the
+    // account signed out): "synced 0 files" would overwrite that outcome.
+    if (next.status !== 'done') return;
     showMessage(t('settingsDialog.gdriveSyncDone', { count: next.summary?.total ?? 0 }), 'success');
   }, [clearMessage, folder.id, showMessage, status?.authorized, t]);
 

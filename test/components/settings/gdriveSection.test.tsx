@@ -114,4 +114,15 @@ describe('GDriveSection failures', () => {
     render(<GDriveSection theme={theme} gdrive={model()} />);
     expect(button('settingsDialog.gdriveReauthorize')).toBeEnabled();
   });
+
+  it('labels a folder saved without a name by its id, like the sync gate', () => {
+    render(<GDriveSection theme={theme} gdrive={model({
+      folderId: 'folder-2',
+      folderName: null,
+      currentFolderSelected: true,
+      status: status({ folderId: 'folder-2', folderName: null }),
+    })} />);
+    expect(screen.getByText('settingsDialog.gdriveCurrentFolder {"name":"folder-2"}')).toBeInTheDocument();
+    expect(button('settingsDialog.gdriveSync')).toBeEnabled();
+  });
 });

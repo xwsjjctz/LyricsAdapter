@@ -45,6 +45,8 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
   const authorized = Boolean(status?.authorized);
   const breadcrumb = crumbs.map(crumb => crumb.name).join(' / ');
   const syncProgress = syncState.total > 0 ? `${syncState.loaded}/${syncState.total}` : '';
+  // Same label as the sync gate: a folder saved without a name is still selected.
+  const folderLabel = folderName || folderId;
 
   return (
     <section className="r-card p-4 border space-y-4" style={{ backgroundColor: colors.backgroundCard, borderColor: colors.borderLight }}>
@@ -190,8 +192,8 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <span className="block text-xs" style={{ color: colors.textMuted }}>
-              {folderName
-                ? t('settingsDialog.gdriveCurrentFolder', { name: folderName })
+              {folderLabel
+                ? t('settingsDialog.gdriveCurrentFolder', { name: folderLabel })
                 : t('settingsDialog.gdriveNoFolder')}
             </span>
             {authorized && !currentFolderSelected && (

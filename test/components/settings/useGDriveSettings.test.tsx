@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GDriveFolderItem, GDriveSaveConfigPayload, GDriveStatus } from '@/shared/gdrive';
+import type { GDriveDisconnectOptions, GDriveFolderItem, GDriveSaveConfigPayload, GDriveStatus } from '@/shared/gdrive';
 import type { GDriveSyncState } from '@/services/gdrive/gdriveSyncService';
 
 // The panel's own copy stays under test here: translations are asserted as keys,
@@ -29,8 +29,15 @@ const mocks = vi.hoisted(() => {
     },
     getStatus: vi.fn<() => Promise<GDriveStatus | null>>(async () => null),
     syncNow: vi.fn(async () => sync.state),
-    cancelSync: vi.fn(),
-    clearError: vi.fn(),
+    cancelSync: vi.fn(() => {
+      if (sync.state.status !== 'syncing') return;
+      sync.publish({ status: 'idle', message: '', errorCode: null, loaded: 0, total: 0 });
+    }),
+    // Mirrors the service: only a failed run is forgotten.
+    clearError: vi.fn(() => {
+      if (sync.state.status !== 'error') return;
+      sync.publish({ status: 'idle', message: '', errorCode: null, loaded: 0, total: 0 });
+    }),
     clearCache: vi.fn(async () => undefined),
   };
   const api = {
@@ -40,6 +47,12 @@ const mocks = vi.hoisted(() => {
     gdriveListFolders: vi.fn<(parentId?: string) => Promise<GDriveFolderItem[]>>(async () => []),
     gdriveSaveConfig: vi.fn<(payload: GDriveSaveConfigPayload) => Promise<GDriveStatus>>(async () => {
       throw new Error('gdriveSaveConfig was not stubbed');
+    }),
+    gdriveAuthorize: vi.fn<() => Promise<GDriveStatus>>(async () => {
+      throw new Error('gdriveAuthorize was not stubbed');
+    }),
+    gdriveDisconnect: vi.fn<(options?: GDriveDisconnectOptions) => Promise<GDriveStatus>>(async () => {
+      throw new Error('gdriveDisconnect was not stubbed');
     }),
   };
   return { listeners, sync, api };
@@ -95,6 +108,12 @@ beforeEach(() => {
   mocks.sync.cancelSync.mockClear();
   mocks.sync.clearError.mockClear();
   mocks.sync.clearCache.mockClear();
+  mocks.api.gdriveAuthorize.mockImplementation(async () => {
+    throw new Error('gdriveAuthorize was not stubbed');
+  });
+  mocks.api.gdriveDisconnect.mockImplementation(async () => {
+    throw new Error('gdriveDisconnect was not stubbed');
+  });
 });
 
 describe('useGDriveSettings sync gate', () => {
@@ -119,6 +138,16 @@ describe('useGDriveSettings sync gate', () => {
     await act(async () => { await result.current.syncNow(); });
 
     expect(mocks.sync.syncNow).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for a sign-in, not a folder, when no account is connected', async () => {
+    bridge({ stored: status({ authorized: false, accountEmail: null }) });
+    const { result } = await open();
+
+    await act(async () => { await result.current.syncNow(); });
+
+    expect(mocks.sync.syncNow).not.toHaveBeenCalled();
+    expect(result.current.message).toEqual({ text: 'settingsDialog.gdriveErrorNotAuthorized', tone: 'error' });
   });
 });
 
@@ -150,6 +179,54 @@ describe('useGDriveSettings sync failures', () => {
     expect(result.current.syncError).toBe('settingsDialog.gdriveSyncFailedDetail {"error":"Drive is offline"}');
 
     act(() => { mocks.sync.publish({ status: 'syncing', message: '', errorCode: null }); });
+    expect(result.current.syncError).toBe('');
+  });
+
+  it('reports nothing when the awaited run was cancelled instead of finishing', async () => {
+    bridge({ stored: status({ folderId: FOLDER.id, folderName: FOLDER.name }) });
+    // Saving credentials or signing out cancels the run; it settles as `idle`.
+    mocks.sync.syncNow.mockImplementation(async () => {
+      mocks.sync.publish({ status: 'idle', message: '', errorCode: null });
+      return mocks.sync.state;
+    });
+
+    const { result } = await open();
+    await act(async () => { await result.current.syncNow(); });
+
+    // "Synced 0 files" here would overwrite "credentials saved" / "disconnected".
+    expect(result.current.message).toBeNull();
+  });
+
+  it('clears a stale failure when a sign-in succeeds without a music folder', async () => {
+    bridge();
+    // First connect: the account works, but no folder has been chosen yet.
+    mocks.api.gdriveAuthorize.mockImplementation(async () => status());
+
+    const { result } = await open();
+    act(() => {
+      mocks.sync.publish({ status: 'error', message: 'Google Drive account is not connected', errorCode: 'not-authorized' });
+    });
+    expect(result.current.syncError).toBe('settingsDialog.gdriveErrorNotAuthorized');
+
+    await act(async () => { await result.current.authorize(); });
+
+    expect(result.current.message).toEqual({ text: 'settingsDialog.gdriveAuthorized', tone: 'success' });
+    // The red "not connected" line must not sit under the green success line.
+    expect(result.current.syncError).toBe('');
+  });
+
+  it('clears the failure when the account is signed out', async () => {
+    bridge({ stored: status({ folderId: FOLDER.id, folderName: FOLDER.name }) });
+    mocks.api.gdriveDisconnect.mockImplementation(async () => status({ authorized: false, accountEmail: null }));
+
+    const { result } = await open();
+    act(() => {
+      mocks.sync.publish({ status: 'error', message: 'Google Drive account is not connected', errorCode: 'not-authorized' });
+    });
+
+    await act(async () => { await result.current.disconnect(); });
+
+    expect(result.current.message).toEqual({ text: 'settingsDialog.gdriveDisconnected', tone: 'success' });
     expect(result.current.syncError).toBe('');
   });
 });
@@ -190,6 +267,24 @@ describe('useGDriveSettings folder selection', () => {
     await act(async () => { await result.current.selectCurrentFolder(); });
 
     expect(result.current.folderId).toBeNull();
+    expect(result.current.message).toEqual({ text: 'settingsDialog.gdriveFolderSaveFailed', tone: 'error' });
+    expect(mocks.sync.syncNow).not.toHaveBeenCalled();
+  });
+
+  it('reports a save that kept another folder selected', async () => {
+    // Switching folder-A -> folder-B while the store still answers folder-A
+    // must not be reported as success.
+    const previous = { id: 'folder-a', name: 'LyricsAdapterOld' };
+    bridge({
+      stored: status({ folderId: previous.id, folderName: previous.name }),
+      save: () => status({ folderId: previous.id, folderName: previous.name }),
+    });
+    const { result } = await open();
+    await act(async () => { await result.current.enterFolder(FOLDER); });
+
+    await act(async () => { await result.current.selectCurrentFolder(); });
+
+    expect(result.current.folderId).toBe(previous.id);
     expect(result.current.message).toEqual({ text: 'settingsDialog.gdriveFolderSaveFailed', tone: 'error' });
     expect(mocks.sync.syncNow).not.toHaveBeenCalled();
   });
