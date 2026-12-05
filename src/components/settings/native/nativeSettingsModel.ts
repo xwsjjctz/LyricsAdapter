@@ -468,13 +468,18 @@ export interface GDriveCloudModel {
   isSyncing: boolean;
   authorized: boolean;
   accountEmail: string;
+  /** The saved music folder; a sync needs one. */
+  folderId: string | null;
   folderName: string | null;
+  /** Id of the folder the browser is showing; "use this folder" targets it. */
+  currentFolderId: string;
   /** Path of the folder the browser is showing. */
   breadcrumb: string;
   folders: { id: string; name: string }[];
   folderError: string;
   /** e.g. "120/348"; empty while idle. */
   syncProgress: string;
+  /** Localized failure of the last sync run; empty unless it failed. */
   syncError: string;
   message: { text: string; tone: 'success' | 'error' } | null;
 }
@@ -543,6 +548,9 @@ function webdavRows(model: CloudModel, t: TFunction): NativeSettingsRow[] {
 
 /** OAuth client, account, music folder and sync; the same form the web card shows. */
 function driveRows(model: GDriveCloudModel, t: TFunction): NativeSettingsRow[] {
+  const selected = Boolean(model.folderId);
+  // Browsing into a folder is not choosing it: the two actions are separate rows.
+  const canUseFolder = model.authorized && !model.isBrowsing && model.currentFolderId !== model.folderId;
   const rows: NativeSettingsRow[] = [
     row('cloud:drive:client-id', 'stacked', {
       title: t('settingsDialog.gdriveClientId'),
@@ -573,19 +581,23 @@ function driveRows(model: GDriveCloudModel, t: TFunction): NativeSettingsRow[] {
       }),
     ],
   }));
-  rows.push(row('cloud:drive:account', 'inline', {
+  rows.push(row('cloud:drive:account', 'stacked', {
     title: model.authorized
       ? t('settingsDialog.gdriveAccountConnected', { account: model.accountEmail || t('settingsDialog.gdriveAccountUnknown') })
       : t('settingsDialog.gdriveNotConnected'),
     tone: model.authorized ? 'default' : 'secondary',
     controls: [
-      button('cloud:drive:authorize', model.isAuthorizing ? t('settingsDialog.gdriveAuthorizing') : t('settingsDialog.gdriveAuthorize'), {
+      button('cloud:drive:authorize', model.isAuthorizing
+        ? t('settingsDialog.gdriveAuthorizing')
+        : t(model.authorized ? 'settingsDialog.gdriveReauthorize' : 'settingsDialog.gdriveAuthorize'), {
         style: model.authorized ? 'secondary' : 'primary', enabled: !model.isAuthorizing && !model.isSaving, symbol: 'person.crop.circle',
       }),
       button('cloud:drive:disconnect', t('settingsDialog.gdriveDisconnect'), { enabled: model.authorized && !model.isAuthorizing }),
     ],
   }));
-  rows.push(row('cloud:drive:folder', 'inline', {
+  // The browser's own toolbar keeps the path on its own line: the full width
+  // goes to the breadcrumb instead of being squeezed by the action button.
+  rows.push(row('cloud:drive:folder', 'stacked', {
     title: t('settingsDialog.gdriveFolderTitle'),
     detail: clip(model.breadcrumb),
     controls: [
@@ -594,9 +606,6 @@ function driveRows(model: GDriveCloudModel, t: TFunction): NativeSettingsRow[] {
       }),
       button('cloud:drive:folder-refresh', '', {
         symbol: 'arrow.clockwise', enabled: model.authorized && !model.isBrowsing, label: t('settingsDialog.gdriveFolderRefresh'),
-      }),
-      button('cloud:drive:folder-use', t('settingsDialog.gdriveUseFolder'), {
-        symbol: 'checkmark', enabled: model.authorized && !model.isBrowsing,
       }),
     ],
   }));
@@ -615,18 +624,31 @@ function driveRows(model: GDriveCloudModel, t: TFunction): NativeSettingsRow[] {
     rows.push(note('cloud:drive:folder-more', t('settingsDialog.gdriveFolderLimited', { count: DRIVE_FOLDER_LIMIT })));
   }
   if (model.folderError) rows.push(message('cloud:drive:folder-error', t('settingsDialog.gdriveFolderError', { error: model.folderError }), 'error'));
+  // Choosing the folder is its own step, next to the folder it applies to.
+  // The label falls back to the id, like the sync gate: a folder saved without
+  // a name is still selected.
+  const folderLabel = model.folderName || model.folderId;
   rows.push(row('cloud:drive:current-folder', 'inline', {
-    title: model.folderName
-      ? t('settingsDialog.gdriveCurrentFolder', { name: model.folderName })
+    title: folderLabel
+      ? t('settingsDialog.gdriveCurrentFolder', { name: folderLabel })
       : t('settingsDialog.gdriveNoFolder'),
+    detail: canUseFolder ? t('settingsDialog.gdriveUseFolderHint') : '',
     tone: 'secondary',
+    controls: [button('cloud:drive:folder-use', t('settingsDialog.gdriveUseFolder'), {
+      symbol: 'checkmark', enabled: canUseFolder,
+    })],
   }));
   rows.push(row('cloud:drive:sync', 'inline', {
     title: model.isSyncing && model.syncProgress ? t('settingsDialog.gdriveSyncProgress', { progress: model.syncProgress }) : '',
     controls: [button('cloud:drive:sync', model.isSyncing ? t('settingsDialog.gdriveSyncing') : t('settingsDialog.gdriveSync'), {
-      symbol: 'arrow.triangle.2.circlepath', enabled: model.authorized && !model.isSyncing && !model.isBrowsing,
+      symbol: 'arrow.triangle.2.circlepath',
+      // Without a music folder a sync can only fail: keep it disabled and say what is missing.
+      enabled: model.authorized && selected && !model.isSyncing && !model.isBrowsing,
     })],
   }));
+  if (model.authorized && !selected) rows.push(note('cloud:drive:sync-needs-folder', t('settingsDialog.gdriveSyncNeedsFolder')));
+  // One line per outcome: the sync failure lives in `syncError`, so `message`
+  // never repeats it.
   if (model.syncError) rows.push(message('cloud:drive:sync-error', model.syncError, 'error'));
   if (model.message) rows.push(message('cloud:drive:message', model.message.text, model.message.tone));
   return rows;
