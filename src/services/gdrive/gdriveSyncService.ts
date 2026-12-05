@@ -110,6 +110,11 @@ function errorCode(error: unknown): GDriveSyncErrorCode {
   return error instanceof GDriveSyncError ? error.code : 'sync-failed';
 }
 
+/** Account emails are compared case- and whitespace-insensitively; empty means unknown. */
+function normalizeAccountEmail(email: string | null | undefined): string {
+  return (email ?? '').trim().toLowerCase();
+}
+
 function truncatedScanMessage(foldersScanned: number): string {
   return `Google Drive scan stopped after ${foldersScanned} folders (folder limit reached); `
     + 'the library was left unchanged. Narrow the music folder or split it into smaller ones.';
@@ -122,6 +127,12 @@ export class GDriveSyncService {
   /** Id of the newest run; every older run is stale and must not patch anything. */
   private runCounter = 0;
   private activeRun: { id: number; promise: Promise<GDriveSyncState> } | null = null;
+  /**
+   * Serializes every IndexedDB cache write of this service. Each queued write
+   * re-checks that its run is still current when it starts, so `clearCache()`
+   * can drain the chain and nothing that ran before the wipe writes after it.
+   */
+  private pendingFlush: Promise<void> = Promise.resolve();
 
   getState(): GDriveSyncState {
     return this.state;
@@ -152,6 +163,29 @@ export class GDriveSyncService {
 
   private assertCurrentRun(runId: number): void {
     if (runId !== this.runCounter) throw new SyncSupersededError();
+  }
+
+  /**
+   * Queues a cache write behind every earlier write and skips it entirely when
+   * `runId` was superseded (cancelled or replaced) before it started. A flush
+   * already in flight is never interrupted; `clearCache()` awaits the chain.
+   * A failing write still reaches the caller, while the chain itself stays
+   * usable so a later `clearCache()` cannot be blocked by an earlier error.
+   */
+  private enqueueCacheWrite(runId: number, task: () => Promise<void>): Promise<void> {
+    const queued = this.pendingFlush.then(async () => {
+      if (runId !== this.runCounter) return;
+      await task();
+    });
+    this.pendingFlush = queued.catch(() => {});
+    return queued;
+  }
+
+  /** Wipes all three Drive caches; callers order it relative to running writes. */
+  private async clearAllCaches(): Promise<void> {
+    await indexedDBStorage.clearGDriveMetadata();
+    await indexedDBStorage.clearGDriveFileListSnapshot();
+    await indexedDBStorage.clearGDriveSyncCursor();
   }
 
   /** Renderer status of the stored Drive configuration; null in browser mode. */
@@ -219,11 +253,18 @@ export class GDriveSyncService {
     this.patch({ status: 'idle', message: '', errorCode: null, loaded: 0, total: 0 });
   }
 
-  /** Forgets every cached Drive entry; the next sync reparses from scratch. */
+  /**
+   * Forgets every cached Drive entry; the next sync reparses from scratch.
+   *
+   * The running sync is cancelled first, so its late parses and its final
+   * snapshot/cursor writes are dropped, and any incremental flush already sent
+   * to IndexedDB is drained before the stores are cleared. Otherwise that flush
+   * or the run's own full write-back would resurrect the cache just cleared.
+   */
   async clearCache(): Promise<void> {
-    await indexedDBStorage.clearGDriveMetadata();
-    await indexedDBStorage.clearGDriveFileListSnapshot();
-    await indexedDBStorage.clearGDriveSyncCursor();
+    this.cancelSync();
+    await this.pendingFlush.catch(() => {});
+    await this.clearAllCaches();
   }
 
   private async run(id: number): Promise<GDriveSyncState> {
@@ -243,8 +284,9 @@ export class GDriveSyncService {
       const status = await this.requireAuthorized(api);
       this.assertCurrentRun(id);
       const folderId = status.folderId!;
+      const accountEmail = normalizeAccountEmail(status.accountEmail);
 
-      const fastTracks = await this.tryChangesFastPath(id, api, folderId);
+      const fastTracks = await this.tryChangesFastPath(id, api, folderId, accountEmail);
       if (fastTracks !== null) {
         this.assertCurrentRun(id);
         this.applier?.(fastTracks);
@@ -290,7 +332,9 @@ export class GDriveSyncService {
       const files = scan.files;
       if (files.length === 0) {
         this.assertCurrentRun(id);
-        await this.clearCache();
+        // Uses the internal clear instead of `clearCache()`, which would cancel
+        // this very run: the write is queued behind earlier flushes and checked.
+        await this.enqueueCacheWrite(id, () => this.clearAllCaches());
         this.assertCurrentRun(id);
         this.applier?.([]);
         this.patchRun(id, {
@@ -311,17 +355,23 @@ export class GDriveSyncService {
       });
       this.assertCurrentRun(id);
 
-      if (scan.startPageToken && scan.visitedFolderIds && scan.visitedFolderIds.length > 0) {
-        await indexedDBStorage.setGDriveSyncCursor({
+      // A cursor is only useful when it names the account that produced it.
+      const canResumeFromCursor = Boolean(
+        scan.startPageToken
+        && scan.visitedFolderIds
+        && scan.visitedFolderIds.length > 0
+        && accountEmail.length > 0,
+      );
+      await this.enqueueCacheWrite(id, () => (canResumeFromCursor
+        ? indexedDBStorage.setGDriveSyncCursor({
           folderId,
-          pageToken: scan.startPageToken,
-          visitedFolderIds: scan.visitedFolderIds,
+          accountEmail,
+          pageToken: scan.startPageToken!,
+          visitedFolderIds: scan.visitedFolderIds!,
           hasShortcuts: Boolean(scan.hasShortcuts),
           files,
-        });
-      } else {
-        await indexedDBStorage.clearGDriveSyncCursor();
-      }
+        })
+        : indexedDBStorage.clearGDriveSyncCursor()));
       this.assertCurrentRun(id);
 
       this.applier?.(tracks);
@@ -353,6 +403,7 @@ export class GDriveSyncService {
     runId: number,
     api: DesktopAPI,
     folderId: string,
+    accountEmail: string,
   ): Promise<Track[] | null> {
     if (!api.gdriveCheckChanges) return null;
 
@@ -365,9 +416,14 @@ export class GDriveSyncService {
     ]);
     this.assertCurrentRun(runId);
 
+    // Re-authorizing a different account can leave the same shared folder id and
+    // its cache behind. Without a matching account the cursor proves nothing about
+    // what the current account can see, so the run falls back to a full scan and
+    // rewrites the cursor for this account.
+    if (!cursor || accountEmail.length === 0 || cursor.accountEmail !== accountEmail) return null;
+
     if (
-      !cursor
-      || cursor.folderId !== folderId
+      cursor.folderId !== folderId
       || !cursor.pageToken
       || cursor.hasShortcuts
       || cursor.files.length === 0
@@ -418,10 +474,10 @@ export class GDriveSyncService {
 
     const nextPageToken = checkRes.result.newStartPageToken;
     if (nextPageToken && nextPageToken !== cursor.pageToken) {
-      await indexedDBStorage.setGDriveSyncCursor({
+      await this.enqueueCacheWrite(runId, () => indexedDBStorage.setGDriveSyncCursor({
         ...cursor,
         pageToken: nextPageToken,
-      });
+      }));
       this.assertCurrentRun(runId);
     }
 
@@ -511,17 +567,15 @@ export class GDriveSyncService {
 
     let parsed = 0;
     let nextIndex = 0;
-    let pendingFlush: Record<string, GDriveCachedMetadata> = {};
+    let pendingFlushBatch: Record<string, GDriveCachedMetadata> = {};
     let pendingFlushCount = 0;
-    let flushChain: Promise<void> = Promise.resolve();
 
     const enqueueIncrementalFlush = (): void => {
       if (pendingFlushCount === 0) return;
-      const batch = pendingFlush;
-      pendingFlush = {};
+      const batch = pendingFlushBatch;
+      pendingFlushBatch = {};
       pendingFlushCount = 0;
-      flushChain = flushChain.then(async () => {
-        if (runId !== this.runCounter) return;
+      void this.enqueueCacheWrite(runId, async () => {
         try {
           await indexedDBStorage.putGDriveMetadataBatch(batch);
         } catch (error) {
@@ -546,7 +600,7 @@ export class GDriveSyncService {
           // only after the parse attempt ends, and is not cached so the next sync retries it.
           if (meta.title || meta.duration > 0) {
             metadata[file.id] = meta;
-            pendingFlush[file.id] = meta;
+            pendingFlushBatch[file.id] = meta;
             pendingFlushCount += 1;
             if (pendingFlushCount >= PROGRESS_FLUSH_COUNT) {
               enqueueIncrementalFlush();
@@ -569,11 +623,16 @@ export class GDriveSyncService {
       }
     });
     await Promise.all(workers);
-    await flushChain;
+    await this.pendingFlush;
 
+    // The final write-back is queued and re-checked like an incremental flush, so
+    // a `clearCache()` that lands while it waits leaves the stores empty.
     this.assertCurrentRun(runId);
-    await indexedDBStorage.replaceAllGDriveMetadata(metadata);
-    await indexedDBStorage.setGDriveFileListSnapshot(buildGDriveSnapshot(files));
+    await this.enqueueCacheWrite(runId, async () => {
+      await indexedDBStorage.replaceAllGDriveMetadata(metadata);
+      await indexedDBStorage.setGDriveFileListSnapshot(buildGDriveSnapshot(files));
+    });
+    this.assertCurrentRun(runId);
     this.patchRun(runId, {
       summary: {
         total: files.length,

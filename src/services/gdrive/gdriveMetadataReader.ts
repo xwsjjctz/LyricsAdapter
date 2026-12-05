@@ -19,8 +19,6 @@ const INITIAL_HEADER_BYTES = 256 * 1024;
 const FALLBACK_HEADER_BYTES = 1024 * 1024;
 /** Upper cap when expanding past a large ID3v2 header (e.g. big embedded cover art). */
 const MAX_EXPANDED_HEADER_BYTES = 2 * 1024 * 1024;
-/** Tail window probed for non-faststart M4A/MP4 files whose `moov` atom sits at EOF. */
-const TAIL_PROBE_BYTES = 256 * 1024;
 const ID3_HEADER_SIZE = 10;
 const ID3_MPEG_FRAME_PROBE_BYTES = 16 * 1024;
 const HEADER_RETRIES = 2;
@@ -171,21 +169,10 @@ export async function readGDriveMetadata(file: GDriveAudioFile): Promise<GDriveC
     }
   }
 
-  // Non-faststart M4A/MP4 files place their `moov` atom at the end of the file.
-  if ((lowerName.endsWith('.m4a') || lowerName.endsWith('.mp4')) && !parsed.duration && file.size > buffer.byteLength) {
-    const tailStart = Math.max(0, file.size - TAIL_PROBE_BYTES);
-    const tailBuffer = await readRange(file.id, tailStart, file.size - 1);
-    if (tailBuffer && tailBuffer.byteLength > 0) {
-      const tailParsed = parseMetadataFromBuffer(tailBuffer, file.name, file.size);
-      if (!parsed.title && tailParsed.title) parsed.title = tailParsed.title;
-      if (!parsed.artist && tailParsed.artist) parsed.artist = tailParsed.artist;
-      if (!parsed.album && tailParsed.album) parsed.album = tailParsed.album;
-      if (!parsed.duration && tailParsed.duration) parsed.duration = tailParsed.duration;
-      if (!parsed.coverUrl && tailParsed.coverUrl) parsed.coverUrl = tailParsed.coverUrl;
-      if (parsed.lyrics === undefined && tailParsed.lyrics !== undefined) parsed.lyrics = tailParsed.lyrics;
-      if (parsed.syncedLyrics === undefined && tailParsed.syncedLyrics !== undefined) parsed.syncedLyrics = tailParsed.syncedLyrics;
-    }
-  }
+  // No M4A/MP4 tail probe: `parseMP4()` in metadataService currently returns `{}`
+  // (atom parsing is not implemented), so reading the 256 KB tail that holds a
+  // non-faststart `moov` atom could never yield a single field. Skipping it avoids
+  // a wasted Range request per such file; revisit once MP4 atoms are parsed.
 
   // A truncated VORBIS_COMMENT block (long tag set) needs a second read.
   if (parsed.vorbisCommentNeededRange) {

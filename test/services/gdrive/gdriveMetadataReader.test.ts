@@ -133,30 +133,28 @@ describe('readGDriveMetadata adaptive Range fetching', () => {
     expect(meta).toMatchObject({ title: 'Big Cover Track', artist: 'Band', duration: 302 });
   });
 
-  it('probes the tail 256 KB range for non-faststart M4A files when head lacks duration', async () => {
+  it('does not issue a tail Range request for .m4a when the header yields nothing', async () => {
     const fileSize = 4 * 1024 * 1024;
     const file = makeFile({ id: 'm4a-1', name: 'TailMoov.m4a', mimeType: 'audio/mp4', size: fileSize });
 
     const firstChunk = new ArrayBuffer(INITIAL_BYTES);
     const expandedChunk = new ArrayBuffer(FALLBACK_BYTES - INITIAL_BYTES);
-    const tailChunk = new ArrayBuffer(256 * KB);
 
     mocks.gdriveGetRange
       .mockResolvedValueOnce({ success: true, data: firstChunk })
-      .mockResolvedValueOnce({ success: true, data: expandedChunk })
-      .mockResolvedValueOnce({ success: true, data: tailChunk });
+      .mockResolvedValueOnce({ success: true, data: expandedChunk });
 
     mocks.parseMetadataFromBuffer
       .mockReturnValueOnce({ title: '', duration: 0 })       // initial 256 KB
-      .mockReturnValueOnce({ title: '', duration: 0 })       // expanded 1 MB
-      .mockReturnValueOnce({ title: 'Tail Title', artist: 'M4A Artist', duration: 198 }); // tail 256 KB
+      .mockReturnValueOnce({ title: '', duration: 0 });      // expanded 1 MB
 
     const meta = await readGDriveMetadata(file);
 
-    expect(mocks.gdriveGetRange).toHaveBeenCalledTimes(3);
+    // `parseMP4` cannot parse atoms yet, so a tail probe would only waste a request.
+    expect(mocks.gdriveGetRange).toHaveBeenCalledTimes(2);
     expect(mocks.gdriveGetRange).toHaveBeenNthCalledWith(1, 'm4a-1', 0, INITIAL_BYTES - 1);
     expect(mocks.gdriveGetRange).toHaveBeenNthCalledWith(2, 'm4a-1', INITIAL_BYTES, FALLBACK_BYTES - 1);
-    expect(mocks.gdriveGetRange).toHaveBeenNthCalledWith(3, 'm4a-1', fileSize - 256 * KB, fileSize - 1);
-    expect(meta).toMatchObject({ title: 'Tail Title', artist: 'M4A Artist', duration: 198 });
+    expect(mocks.gdriveGetRange).not.toHaveBeenCalledWith('m4a-1', fileSize - 256 * KB, fileSize - 1);
+    expect(meta).toMatchObject({ title: '', duration: 0 });
   });
 });

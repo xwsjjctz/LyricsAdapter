@@ -42,9 +42,19 @@ export interface GDriveFileDiff {
   removedIds: string[];
 }
 
-/** Persisted Drive Changes API cursor for O(1) unchanged-library fast path. */
+/**
+ * Persisted Drive Changes API cursor for the O(1) unchanged-library fast path.
+ *
+ * The cursor is bound to the authorized account as well as the folder: two
+ * accounts can be granted the same shared folder id, and reusing the previous
+ * account's cursor and cache would skip verifying what the new account can see.
+ * `accountEmail` is normalized (`trim().toLowerCase()`); a legacy cursor that
+ * predates the field reads back as an empty string and never matches.
+ */
 export interface GDriveSyncCursor {
   folderId: string;
+  /** Normalized authorized account email; empty when it is unknown. */
+  accountEmail: string;
   pageToken: string;
   visitedFolderIds: string[];
   hasShortcuts: boolean;

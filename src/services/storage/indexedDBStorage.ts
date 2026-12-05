@@ -736,7 +736,18 @@ class IndexedDBStorageService {
       ) {
         return null;
       }
-      return parsed as GDriveSyncCursor;
+      // Cursors stored before the account binding existed have no `accountEmail`;
+      // they read back as empty so the fast path rejects them and rescans.
+      return {
+        folderId: parsed.folderId,
+        accountEmail: typeof parsed.accountEmail === 'string'
+          ? parsed.accountEmail.trim().toLowerCase()
+          : '',
+        pageToken: parsed.pageToken,
+        visitedFolderIds: parsed.visitedFolderIds,
+        hasShortcuts: parsed.hasShortcuts,
+        files: parsed.files,
+      };
     } catch (error) {
       logger.warn('[IndexedDB] Failed to parse Google Drive sync cursor:', error);
       return null;
