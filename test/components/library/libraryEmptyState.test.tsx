@@ -8,7 +8,7 @@ import WallWelcome from '@/components/wall/WallWelcome';
 import { commandPalette } from '@/hooks/useCommandPalette';
 import { shortcutManager } from '@/services/shortcuts';
 import { createLibraryState, LibraryStateProvider } from '@/stores/libraryState';
-import type { SlotId } from '@/types';
+import type { LibrarySlot, SlotId, Track } from '@/types';
 
 const originalResizeObserver = globalThis.ResizeObserver;
 
@@ -34,13 +34,29 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const sampleTracks: Track[] = [
+  { id: 't1', title: 'Song One', artist: 'Artist A', album: 'Album A', duration: 180, audioUrl: '' },
+];
+
 function renderListView(
   viewSlot: SlotId,
   props: Partial<React.ComponentProps<typeof LibraryView>> = {},
   activeSlotId: SlotId = 'local',
+  filterType: LibrarySlot['filterType'] = 'default',
 ) {
   const store = createLibraryState();
-  store.setState(prev => ({ ...prev, viewSlot, activeSlotId }));
+  store.setState(prev => ({
+    ...prev,
+    viewSlot,
+    activeSlotId,
+    slots: {
+      ...prev.slots,
+      [viewSlot]: {
+        ...prev.slots[viewSlot],
+        filterType,
+      },
+    },
+  }));
   return render(
     <LibraryStateProvider value={store}>
       <LibraryView
@@ -151,6 +167,26 @@ describe('LibraryView unified empty states', () => {
     expect(commandPalette.getState().open).toBe(true);
     expect(commandPalette.getState().mode).toBe('library');
   });
+
+  it('hides the table header in artist/album filter view when no category is selected', () => {
+    const { container } = renderListView('local', { tracks: sampleTracks }, 'local', 'artist');
+    expect(container.querySelector('.library-track-header')).toBeNull();
+    expect(container.querySelector('.library-empty-stage')).toBeInTheDocument();
+    expect(container.querySelector('.empty-state--compact')).toBeInTheDocument();
+  });
+
+  it('keeps the table header and floating locate button visible when tracks are present', () => {
+    const { container } = renderListView(
+      'cloud',
+      { tracks: sampleTracks, cloudConfigured: true, currentTrackId: 'local-track-1' },
+      'local',
+    );
+    expect(container.querySelector('.library-track-header')).toBeInTheDocument();
+    const fab = container.querySelector('.library-locate-fab');
+    expect(fab).toBeInTheDocument();
+    expect(fab).toHaveClass('right-4', 'sm:right-6');
+    expect(fab).not.toHaveClass('right-28');
+  });
 });
 
 describe('LibraryWallView unified empty states', () => {
@@ -160,6 +196,24 @@ describe('LibraryWallView unified empty states', () => {
     onTrackSelect: vi.fn(),
     onRemoveTrack: vi.fn(),
   };
+
+  it('keeps local welcome import actions rendered and disabled when importDisabled is true', () => {
+    render(
+      <LibraryWallView
+        {...baseWallProps}
+        sourceKey="local"
+        dataSource="local"
+        importDisabled
+        onImportClick={vi.fn()}
+        onImportFolderClick={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('wall-welcome')).toBeInTheDocument();
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]).toBeDisabled();
+    expect(buttons[1]).toBeDisabled();
+  });
 
   it('shows configured cloud empty state with refresh/settings instead of noTracksImported', async () => {
     const onRefreshCloud = vi.fn().mockResolvedValue(undefined);

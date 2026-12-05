@@ -181,8 +181,9 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
   const emptyContent = dataSource === 'local'
     ? (
       <WallWelcome
-        onImport={!importDisabled && onImportClick ? onImportClick : undefined}
-        onImportFolder={!importDisabled ? onImportFolderClick : undefined}
+        onImport={onImportClick}
+        onImportFolder={onImportFolderClick}
+        importDisabled={importDisabled}
       />
     )
     : dataSource === 'cloud'

@@ -893,15 +893,17 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
                  </div>
                </div>
              )}
-             <div className="library-bleed flex-shrink-0">
-               <div
-                 className="library-track-header library-track-grid grid gap-4 px-4 py-2 mb-1 text-xs border-b select-none"
-                 onDoubleClick={handleScrollToTop}
-               >
-                 <span>{t('library.titleCol')}</span>
-                 <span className="text-right">{t('library.timeCol')}</span>
+             {visibleTracks.length > 0 && (
+               <div className="library-bleed flex-shrink-0">
+                 <div
+                   className="library-track-header library-track-grid grid gap-4 px-4 py-2 mb-1 text-xs border-b select-none"
+                   onDoubleClick={handleScrollToTop}
+                 >
+                   <span>{t('library.titleCol')}</span>
+                   <span className="text-right">{t('library.timeCol')}</span>
+                 </div>
                </div>
-             </div>
+             )}
              <div className="library-track-scroll-shell library-bleed flex-1 relative min-h-0 overflow-hidden">
 
               <div

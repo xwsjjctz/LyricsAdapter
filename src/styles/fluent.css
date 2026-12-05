@@ -461,6 +461,11 @@
 }
 :root[data-design-language='fluent'] .global-search-bar__close { border-radius: 4px; }
 
+@media (prefers-reduced-motion: reduce) {
+  :root[data-design-language='fluent'] :is(.empty-state__choice, .empty-state__btn) {
+    transition: none;
+  }
+}
 @media (prefers-reduced-transparency: reduce) {
   :root[data-design-language='fluent'] :is(.library-track-menu, .command-palette, .playlist-switcher, .wall-float, .empty-state__choice, .empty-state__btn--secondary, .global-search-bar, .global-search-results) {
     background: var(--acrylic-fallback);
