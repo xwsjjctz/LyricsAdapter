@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCloudSourceHealthState } from '@/hooks/useCloudSourceHealth';
+import { resolveCloudSourceIconUrl } from '@/services/covers/coverUrl';
 import type { SettingsFocusBlock } from '@/types/settingsPanel';
 import type { SettingsTheme } from '../shared';
 import { pickCloudSource, isCloudProviderReady, type CloudPanelReadiness, type CloudSourceKey } from '../cloudSourceSelection';
@@ -42,12 +43,14 @@ export default function CloudSection({ theme, webdav, gdrive, initialBlock = nul
     const list = [{
       value: 'webdav' as CloudSourceKey,
       label: t('settingsDialog.webdavTitle'),
+      iconUrl: resolveCloudSourceIconUrl('webdav'),
       ready: isCloudProviderReady(readiness.webdavConfigured, health.webdav),
     }];
     if (readiness.driveAvailable) {
       list.push({
         value: 'gdrive',
         label: t('settingsDialog.gdriveTitle'),
+        iconUrl: resolveCloudSourceIconUrl('gdrive'),
         ready: isCloudProviderReady(readiness.driveConfigured, health.gdrive),
       });
     }

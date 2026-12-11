@@ -81,6 +81,7 @@ export function popup(
     ...(extra.size ? { size: extra.size } : {}),
     options: options.slice(0, NATIVE_SETTINGS_LIMITS.options).map(option => ({
       value: clip(option.value), title: clip(option.title),
+      ...(option.icon ? { icon: clip(option.icon) } : {}),
       ...(option.symbol ? { symbol: clip(option.symbol) } : {}),
       ...(option.tone ? { tone: option.tone } : {}),
     })),
@@ -460,7 +461,6 @@ export interface GDriveCloudModel {
   /** Replaces the field text even while it is being edited (after a save). */
   revision: number;
   hasStoredSecret: boolean;
-  clearStoredSecret: boolean;
   isDirty: boolean;
   isSaving: boolean;
   isAuthorizing: boolean;
@@ -506,9 +506,9 @@ export interface CloudModel {
 /** The switcher above the panels; a ready provider carries the green check. */
 function cloudSourceRow(model: CloudModel, t: TFunction): NativeSettingsRow {
   const sources: NativeSettingsPopupOption[] = [
-    { value: 'webdav', title: t('settingsDialog.webdavTitle'), ...(model.webdavReady ? { symbol: 'checkmark.circle.fill', tone: 'success' as const } : {}) },
+    { value: 'webdav', title: t('settingsDialog.webdavTitle'), icon: 'source-123pan.png', ...(model.webdavReady ? { symbol: 'checkmark.circle.fill', tone: 'success' as const } : {}) },
     ...(model.driveAvailable
-      ? [{ value: 'gdrive', title: t('settingsDialog.gdriveTitle'), ...(model.driveReady ? { symbol: 'checkmark.circle.fill', tone: 'success' as const } : {}) }]
+      ? [{ value: 'gdrive', title: t('settingsDialog.gdriveTitle'), icon: 'source-gdrive.png', ...(model.driveReady ? { symbol: 'checkmark.circle.fill', tone: 'success' as const } : {}) }]
       : []),
   ];
   return row('cloud:source', 'inline', {
@@ -566,21 +566,6 @@ function driveRows(model: GDriveCloudModel, t: TFunction): NativeSettingsRow[] {
       })],
     }),
   ];
-  if (model.hasStoredSecret) {
-    rows.push(row('cloud:drive:secret-clear', 'inline', {
-      title: t('settingsDialog.gdriveClearSecret'),
-      controls: [toggle('cloud:drive:secret-clear', model.clearStoredSecret, { label: t('settingsDialog.gdriveClearSecret') })],
-    }));
-  }
-  rows.push(row('cloud:drive:save', 'inline', {
-    controls: [
-      ...(model.isDirty ? [{ type: 'label', text: clip(t('settingsDialog.unsaved')), tone: 'muted' } as NativeSettingsControl] : []),
-      ...(model.isSaving ? [SPINNER] : []),
-      button('cloud:drive:save', model.isSaving ? t('settingsDialog.saving') : t('settingsDialog.save'), {
-        style: 'primary', enabled: !model.isSaving && !model.isAuthorizing,
-      }),
-    ],
-  }));
   rows.push(row('cloud:drive:account', 'stacked', {
     title: model.authorized
       ? t('settingsDialog.gdriveAccountConnected', { account: model.accountEmail || t('settingsDialog.gdriveAccountUnknown') })

@@ -8,6 +8,8 @@ import type { CloudSourceKey } from '../cloudSourceSelection';
 export interface CloudSourceOption {
   value: CloudSourceKey;
   label: string;
+  /** Small brand icon shown before the provider label. */
+  iconUrl?: string | undefined;
   /** Stored and reachable, so the provider needs no setup. */
   ready: boolean;
 }
@@ -157,6 +159,7 @@ export default function CloudSourceSelect({ theme, value, options, onChange }: C
           {t('settingsDialog.cloudSource')}
         </span>
         <div className="settings-source__trigger r-control" style={inputStyle} aria-labelledby={labelId} role="group">
+          {selected?.iconUrl && <img src={selected.iconUrl} alt="" className="settings-source__icon" aria-hidden="true" />}
           <span className="settings-source__name">{selected?.label ?? ''}</span>
           {selected?.ready && <span className="material-symbols-rounded settings-source__ready" aria-hidden="true">check_circle</span>}
         </div>
@@ -182,6 +185,7 @@ export default function CloudSourceSelect({ theme, value, options, onChange }: C
         onClick={() => (open ? closeMenu() : openMenu())}
         onKeyDown={handleTriggerKeyDown}
       >
+        {selected?.iconUrl && <img src={selected.iconUrl} alt="" className="settings-source__icon" aria-hidden="true" />}
         <span className="settings-source__name">{selected?.label ?? ''}</span>
         {selected?.ready && <span className="material-symbols-rounded settings-source__ready" aria-hidden="true">check_circle</span>}
         <span className="material-symbols-rounded settings-source__chevron" aria-hidden="true">expand_more</span>
@@ -209,6 +213,7 @@ export default function CloudSourceSelect({ theme, value, options, onChange }: C
               onMouseEnter={() => setActiveIndex(index)}
               onClick={() => choose(option.value)}
             >
+              {option.iconUrl && <img src={option.iconUrl} alt="" className="settings-source__icon" aria-hidden="true" />}
               <span className="settings-source__name">{option.label}</span>
               {option.ready && <span className="material-symbols-rounded settings-source__ready" aria-hidden="true">check_circle</span>}
             </div>

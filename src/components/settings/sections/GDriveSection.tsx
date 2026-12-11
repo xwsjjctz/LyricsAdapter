@@ -25,7 +25,6 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
     clientId,
     clientSecret,
     hasStoredSecret,
-    clearStoredSecret,
     folderId,
     folderName,
     currentFolderSelected,
@@ -37,7 +36,6 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
     isAuthorizing,
     isBrowsing,
     isSyncing,
-    isDirty,
     syncError,
     message,
   } = gdrive;
@@ -81,22 +79,6 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
           onFocus={inputFocus}
           onBlur={inputBlur}
         />
-        {hasStoredSecret && (
-          <label className="flex items-center gap-2 text-xs" style={{ color: colors.textMuted }}>
-            <input
-              type="checkbox"
-              checked={clearStoredSecret}
-              onChange={gdrive.toggleClearStoredSecret}
-            />
-            {t('settingsDialog.gdriveClearSecret')}
-          </label>
-        )}
-        <div className="flex items-center justify-end gap-3">
-          {isDirty && <span className="text-xs" role="status" style={{ color: colors.textMuted }}>{t('settingsDialog.unsaved')}</span>}
-          <Button variant="primary" size="sm" onClick={() => { void gdrive.saveCredentials(); }} disabled={isSaving || isAuthorizing}>
-            {isSaving ? t('settingsDialog.saving') : t('settingsDialog.save')}
-          </Button>
-        </div>
       </div>
 
       <div className="space-y-2">

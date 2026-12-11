@@ -5,6 +5,7 @@ import {
   type MacosNativeSettingsBridge,
 } from '../native/macosFocusGlassNative';
 import { logger } from '../logger';
+import { isBundledArtworkFile, loadBundledArtwork } from '../services/artwork';
 import { NATIVE_SETTINGS_LIMITS } from '../../src/types/nativeSettings';
 import { fail, ok, parsePayload } from './typedResult';
 import { handleIpc, sendIpc } from './ipcMainTyped';
@@ -25,7 +26,7 @@ const control = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('popup'), id, value: text, enabled: z.boolean(), label: text,
     size: z.enum(['small', 'regular']).optional(),
-    options: z.array(z.object({ value: text, title: text, symbol: symbol.optional(), tone: tone.optional() }))
+    options: z.array(z.object({ value: text, title: text, icon: text.optional(), symbol: symbol.optional(), tone: tone.optional() }))
       .max(NATIVE_SETTINGS_LIMITS.options),
   }),
   z.object({
@@ -74,6 +75,47 @@ export const nativeSettingsStateSchema = z.object({
   }).nullable(),
 });
 
+const popupIconDataUriCache = new Map<string, string>();
+
+function resolvePopupIcon(icon: string | undefined): string | undefined {
+  if (!icon) return undefined;
+  if (icon.startsWith('data:image/')) return icon;
+  if (!isBundledArtworkFile(icon)) return undefined;
+  const cached = popupIconDataUriCache.get(icon);
+  if (cached) return cached;
+  const png = loadBundledArtwork(icon, 32);
+  if (!png) return undefined;
+  const uri = `data:image/png;base64,${png.toString('base64')}`;
+  popupIconDataUriCache.set(icon, uri);
+  return uri;
+}
+
+function hydratePopupIcons(state: z.infer<typeof nativeSettingsStateSchema>): z.infer<typeof nativeSettingsStateSchema> {
+  return {
+    ...state,
+    sections: state.sections.map(section => ({
+      ...section,
+      blocks: section.blocks.map(block => ({
+        ...block,
+        rows: block.rows.map(row => ({
+          ...row,
+          controls: row.controls.map(control => (
+            control.type !== 'popup'
+              ? control
+              : {
+                  ...control,
+                  options: control.options.map(option => {
+                    const resolved = resolvePopupIcon(option.icon);
+                    return resolved ? { ...option, icon: resolved } : option;
+                  }),
+                }
+          )),
+        })),
+      })),
+    })),
+  };
+}
+
 /** Owns the native macOS settings sheet of one player page while its state stays in React. */
 export function registerNativeSettingsHandlers(load = loadMacosNativeSettingsBridge, platform = process.platform): void {
   let bridge: MacosNativeSettingsBridge | null = null;
@@ -120,7 +162,7 @@ export function registerNativeSettingsHandlers(load = loadMacosNativeSettingsBri
     const state = parsePayload(nativeSettingsStateSchema, payload);
     if (!state.ok) return state;
     try {
-      bridge!.updateNativeSettings(state.data);
+      bridge!.updateNativeSettings(hydratePopupIcons(state.data));
       return ok(undefined);
     } catch (error) {
       destroy();

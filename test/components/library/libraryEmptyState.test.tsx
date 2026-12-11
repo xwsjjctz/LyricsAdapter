@@ -127,21 +127,16 @@ describe('LibraryEmptyState, WallWelcome and WallCloudGuide', () => {
 });
 
 describe('LibraryView unified empty states', () => {
-  it('hides the table header and floating locate button on an unconfigured empty cloud slot', () => {
-    const onConfigureDrive = vi.fn();
-    const onConfigureWebdav = vi.fn();
+  it('hides the table header and floating locate button on an empty cloud slot', () => {
     const { container } = renderListView(
       'cloud',
       {
-        cloudConfigured: false,
         currentTrackId: 'local-track-1',
-        onConfigureDrive,
-        onConfigureWebdav,
       },
       'local',
     );
 
-    expect(screen.getByTestId('wall-cloud-guide')).toBeInTheDocument();
+    expect(screen.getByTestId('library-cloud-empty')).toBeInTheDocument();
     expect(container.querySelector('.library-empty-stage')).toBeInTheDocument();
     expect(container.querySelector('.library-track-header')).toBeNull();
     expect(container.querySelector('.library-locate-fab')).toBeNull();
@@ -150,7 +145,7 @@ describe('LibraryView unified empty states', () => {
   it('renders configured-empty cloud actions and online search trigger in list view', async () => {
     const onRefreshCloud = vi.fn().mockResolvedValue(undefined);
     const onOpenSettings = vi.fn();
-    renderListView('cloud', { cloudConfigured: true, onRefreshCloud, onOpenSettings });
+    renderListView('cloud', { onRefreshCloud, onOpenSettings });
     expect(screen.getByTestId('library-cloud-empty')).toBeInTheDocument();
     const [refreshButton, settingsButton] = screen.getAllByRole('button');
     await act(async () => {
@@ -178,7 +173,7 @@ describe('LibraryView unified empty states', () => {
   it('keeps the table header and floating locate button visible when tracks are present', () => {
     const { container } = renderListView(
       'cloud',
-      { tracks: sampleTracks, cloudConfigured: true, currentTrackId: 'local-track-1' },
+      { tracks: sampleTracks, currentTrackId: 'local-track-1' },
       'local',
     );
     expect(container.querySelector('.library-track-header')).toBeInTheDocument();
@@ -193,7 +188,6 @@ describe('LibraryView unified empty states', () => {
       'cloud',
       {
         tracks: [],
-        cloudConfigured: true,
         collection: { title: 'Cloud', coverUrl: null, trackCount: 0 },
         cloudLoadProgress: { loaded: 0, total: 123 },
       },
@@ -215,7 +209,6 @@ describe('LibraryView unified empty states', () => {
       'cloud',
       {
         tracks: sampleTracks,
-        cloudConfigured: true,
         collection: { title: 'Cloud', coverUrl: null, trackCount: 1 },
         cloudLoadProgress: { loaded: 1, total: 10 },
       },
@@ -241,7 +234,6 @@ describe('LibraryWallView unified empty states', () => {
       <LibraryWallView
         {...baseWallProps}
         dataSource="cloud"
-        cloudConfigured
         loadProgress={{ loaded: 0, total: 123 }}
       />,
     );
@@ -277,7 +269,6 @@ describe('LibraryWallView unified empty states', () => {
       <LibraryWallView
         {...baseWallProps}
         dataSource="cloud"
-        cloudConfigured
         onRefreshCloud={onRefreshCloud}
         onOpenSettings={onOpenSettings}
       />,
@@ -294,19 +285,7 @@ describe('LibraryWallView unified empty states', () => {
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('renders unconfigured cloud guide, online empty state with palette trigger and empty playlist prompt', () => {
-    render(
-      <LibraryWallView
-        {...baseWallProps}
-        dataSource="cloud"
-        cloudConfigured={false}
-        onConfigureDrive={vi.fn()}
-        onConfigureWebdav={vi.fn()}
-      />,
-    );
-    expect(screen.getByTestId('wall-cloud-guide')).toBeInTheDocument();
-
-    cleanup();
+  it('renders online empty state with palette trigger and empty playlist prompt', () => {
     render(<LibraryWallView {...baseWallProps} sourceKey="online" dataSource="online" />);
     expect(screen.getByTestId('wall-online-empty')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button'));

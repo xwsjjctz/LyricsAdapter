@@ -3,8 +3,17 @@ import type { SettingsSectionId } from '../types/settingsPanel';
 import type { PlaylistInfo } from '../services/online/onlineMusicProvider';
 import type { Language } from '../i18n';
 import type { PaletteCommand } from '../types/paletteCommand';
+import type { CloudSourceId } from '../shared/cloudSources';
 
-export type PaletteSourceSlot = 'local' | 'cloud' | 'online';
+export type PaletteSourceSlot = 'local' | 'online';
+
+export interface CloudSourceEntry {
+  id: CloudSourceId;
+  title: string;
+  trackCount: number;
+  keywords: string[];
+  coverUrl?: string;
+}
 
 export interface PlaylistEntry {
   playlist: PlaylistInfo;
@@ -15,6 +24,8 @@ export interface PlaylistEntry {
 export interface AppCommandDeps {
   trackCounts: Record<PaletteSourceSlot, number>;
   switchSource: (slot: PaletteSourceSlot) => void;
+  cloudSources: readonly CloudSourceEntry[];
+  switchCloudSource: (source: CloudSourceId) => void;
   playlists: readonly PlaylistEntry[];
   openPlaylist: (playlist: PlaylistInfo) => void;
   togglePlaylistHidden: (playlist: PlaylistInfo) => void;
@@ -52,26 +63,41 @@ export interface AppCommandDeps {
 const SETTINGS_SECTIONS: { id: SettingsSectionId; icon: string; titleKey: string; keywords: string[] }[] = [
   { id: 'general', icon: 'tune', titleKey: 'settings.nav.general', keywords: ['general', 'settings', 'download', 'folder', '下载'] },
   { id: 'plugins', icon: 'extension', titleKey: 'settings.nav.plugins', keywords: ['plugin', 'plugins', 'extension', 'install', 'update', 'online', 'qq', 'netease', 'login', 'cookie', '插件', '安装', '更新', '登录'] },
-  { id: 'cloud', icon: 'cloud', titleKey: 'settings.nav.cloud', keywords: ['webdav', 'cloud'] },
+  { id: 'cloud', icon: 'cloud', titleKey: 'settings.nav.cloud', keywords: ['webdav', '123pan', 'gdrive', 'google drive', 'cloud', '云端'] },
   { id: 'focus', icon: 'science', titleKey: 'settings.nav.experimental', keywords: ['experimental', 'focus', 'lyrics'] },
   { id: 'shortcuts', icon: 'keyboard', titleKey: 'settings.shortcuts.title', keywords: ['shortcuts', 'keyboard', 'hotkey'] },
 ];
 
 function sourceCommands(deps: AppCommandDeps, t: TFunction): PaletteCommand[] {
-  const sources: { slot: PaletteSourceSlot; icon: string; keywords: string[] }[] = [
-    { slot: 'local', icon: 'hard_drive', keywords: ['local', 'library'] },
-    { slot: 'cloud', icon: 'cloud', keywords: ['cloud', 'webdav'] },
-    { slot: 'online', icon: 'history', keywords: ['online', 'recent'] },
-  ];
-  return sources.map(({ slot, icon, keywords }) => ({
-    id: `source.${slot}`,
-    title: t('palette.command.switchSource', { source: t(`sidebar.${slot}`) }),
-    icon,
+  const localCommand: PaletteCommand = {
+    id: 'source.local',
+    title: t('palette.command.switchSource', { source: t('sidebar.local') }),
+    icon: 'hard_drive',
     group: 'library',
-    keywords,
-    detail: String(deps.trackCounts[slot]),
-    run: () => deps.switchSource(slot),
+    keywords: ['local', 'library'],
+    detail: String(deps.trackCounts.local),
+    run: () => deps.switchSource('local'),
+  };
+  const cloudCommands: PaletteCommand[] = deps.cloudSources.map(entry => ({
+    id: `source.cloud.${entry.id}`,
+    title: t('palette.command.switchSource', { source: entry.title }),
+    icon: 'cloud',
+    ...(entry.coverUrl ? { coverUrl: entry.coverUrl } : {}),
+    group: 'library',
+    keywords: entry.keywords,
+    detail: String(entry.trackCount),
+    run: () => deps.switchCloudSource(entry.id),
   }));
+  const onlineCommand: PaletteCommand = {
+    id: 'source.online',
+    title: t('palette.command.switchSource', { source: t('sidebar.online') }),
+    icon: 'history',
+    group: 'library',
+    keywords: ['online', 'recent'],
+    detail: String(deps.trackCounts.online),
+    run: () => deps.switchSource('online'),
+  };
+  return [localCommand, ...cloudCommands, onlineCommand];
 }
 
 function playlistCommands(deps: AppCommandDeps, t: TFunction): PaletteCommand[] {

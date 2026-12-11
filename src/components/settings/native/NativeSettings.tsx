@@ -224,7 +224,6 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
         clientSecret: gdrive.clientSecret,
         revision: gdriveRevision,
         hasStoredSecret: gdrive.hasStoredSecret,
-        clearStoredSecret: gdrive.clearStoredSecret,
         isDirty: gdrive.isDirty,
         isSaving: gdrive.isSaving,
         isAuthorizing: gdrive.isAuthorizing,
@@ -369,12 +368,6 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
       case 'cloud:save': void webdav.handleSave(); return;
       case 'cloud:drive:client-id': if (action.type === 'field') gdrive.setClientId(action.text); return;
       case 'cloud:drive:client-secret': if (action.type === 'field') gdrive.setClientSecret(action.text); return;
-      case 'cloud:drive:secret-clear':
-        if ((action.value === 1) !== gdrive.clearStoredSecret) gdrive.toggleClearStoredSecret();
-        return;
-      case 'cloud:drive:save':
-        void gdrive.saveCredentials().then(() => setGdriveRevision(value => value + 1));
-        return;
       case 'cloud:drive:authorize':
         void gdrive.authorize().then(() => setGdriveRevision(value => value + 1));
         return;

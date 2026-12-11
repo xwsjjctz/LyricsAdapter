@@ -563,6 +563,14 @@
   cursor: pointer;
 }
 
+.settings-source__icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
 .settings-source__name {
   flex: 1 1 auto;
   min-width: 0;
