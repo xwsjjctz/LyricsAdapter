@@ -57,12 +57,12 @@ export function useDownloadPath() {
 
 function DownloadPathRow({ theme }: { theme: SettingsTheme }) {
   const { t } = useTranslation();
-  const { colors, inputStyle, inputFocus, inputBlur } = theme;
+  const { inputStyle, inputFocus, inputBlur } = theme;
   const pathId = useId();
   const { path, setPath, store, chooseFolder } = useDownloadPath();
   return (
-    <div className="settings-row settings-row--stacked" style={{ borderColor: colors.borderLight }}>
-      <label htmlFor={pathId} className="settings-row__label" style={{ color: colors.textPrimary }}>{t('settingsDialog.savePath')}</label>
+    <div className="settings-row settings-row--stacked border-[var(--theme-border-light)]">
+      <label htmlFor={pathId} className="settings-row__label text-[var(--theme-text-primary)]">{t('settingsDialog.savePath')}</label>
       <div className="flex gap-2">
         <input id={pathId} type="text" value={path} placeholder={t('settingsDialog.downloadFolderPath')}
           className="min-w-0 flex-1 r-control py-2 px-2.5 text-sm focus:outline-none focus:ring-0 transition-all"
@@ -116,13 +116,13 @@ function CoverCacheRow({ theme }: { theme: SettingsTheme }) {
   const { info, size, busy, error, clear } = useCoverCache();
   if (!info) return null;
   return (
-    <div className="settings-row" style={{ borderColor: colors.borderLight }}>
+    <div className="settings-row border-[var(--theme-border-light)]">
       <div className="min-w-0">
-        <div className="settings-row__label" style={{ color: colors.textPrimary }}>{t('settings.coverCache')}</div>
+        <div className="settings-row__label text-[var(--theme-text-primary)]">{t('settings.coverCache')}</div>
         {error && <div role="alert" className="mt-0.5 text-xs" style={{ color: colors.error }}>{error}</div>}
       </div>
       <div className="flex flex-shrink-0 items-center gap-3">
-        <span className="text-sm tabular-nums" style={{ color: colors.textMuted }} data-testid="cover-cache-size">{size}</span>
+        <span className="text-sm tabular-nums text-[var(--theme-text-muted)]" data-testid="cover-cache-size">{size}</span>
         <Button size="sm" disabled={busy || !info.entries} onClick={() => void clear()}>
           {t('settings.coverCacheClear')}
         </Button>
@@ -177,9 +177,9 @@ export default function GeneralSection({ theme }: GeneralSectionProps) {
   const { appVersion, updater, canUpdate, updateBusy, updateStatus, checkForUpdates, restartToUpdate } = useGeneralSettings();
 
   return (
-    <div className="settings-card r-card border" style={{ backgroundColor: colors.backgroundCard, borderColor: colors.borderLight }}>
+    <div className="settings-card r-card border bg-[var(--theme-background-card)] border-[var(--theme-border-light)]">
       <div className="settings-row">
-        <label htmlFor={languageId} className="settings-row__label" style={{ color: colors.textPrimary }}>
+        <label htmlFor={languageId} className="settings-row__label text-[var(--theme-text-primary)]">
           {t('settings.language')}
         </label>
         <select
@@ -196,13 +196,13 @@ export default function GeneralSection({ theme }: GeneralSectionProps) {
       </div>
       <DownloadPathRow theme={theme} />
       <CoverCacheRow theme={theme} />
-      <div className="settings-row" style={{ borderColor: colors.borderLight }}>
-        <span className="settings-row__label" style={{ color: colors.textPrimary }}>{t('settings.about')}</span>
-        <span className="text-sm tabular-nums" style={{ color: colors.textMuted }}>LyricsAdapter v{appVersion || '…'}</span>
+      <div className="settings-row border-[var(--theme-border-light)]">
+        <span className="settings-row__label text-[var(--theme-text-primary)]">{t('settings.about')}</span>
+        <span className="text-sm tabular-nums text-[var(--theme-text-muted)]">LyricsAdapter v{appVersion || '…'}</span>
       </div>
       {canUpdate && updater && (
-        <div className="settings-row" style={{ borderColor: colors.borderLight }} data-testid="app-updater">
-          <span role="status" className="text-sm tabular-nums break-words" style={{ color: colors.textSecondary }}>
+        <div className="settings-row border-[var(--theme-border-light)]" data-testid="app-updater">
+          <span role="status" className="text-sm tabular-nums break-words text-[var(--theme-text-secondary)]">
             {updateStatus}
             {updater.status === 'error' && <span className="block text-xs">{updater.message}</span>}
           </span>

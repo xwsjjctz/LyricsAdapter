@@ -31,7 +31,7 @@ export default function SourceLoginSection({ source, theme }: { source: OnlineSo
   const qrStatus = qrStatusText(state, t);
 
   return (
-    <div className="space-y-3 text-xs" style={{ color: colors.textPrimary }}>
+    <div className="space-y-3 text-xs text-[var(--theme-text-primary)]">
       {state.qrSupported && (
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-3">
@@ -67,7 +67,7 @@ export default function SourceLoginSection({ source, theme }: { source: OnlineSo
           {state.login === 'netease-qr' ? t('settingsDialog.neteaseCookieLabel') : t('settingsDialog.cookie')}
         </label>
         {!state.qrSupported && (
-          <p style={{ color: colors.textMuted }}>
+          <p className="text-[var(--theme-text-muted)]">
             {t(state.login === 'cookie' ? 'settingsDialog.cookieLoginHint' : 'settingsDialog.noLoginHint')}
           </p>
         )}
@@ -83,7 +83,7 @@ export default function SourceLoginSection({ source, theme }: { source: OnlineSo
           disabled={state.isSaving}
         />
         <div className="flex items-center justify-end gap-3">
-          {state.cookieDirty && <span role="status" style={{ color: colors.textMuted }}>{t('settingsDialog.unsaved')}</span>}
+          {state.cookieDirty && <span role="status" className="text-[var(--theme-text-muted)]">{t('settingsDialog.unsaved')}</span>}
           <Button variant="primary" size="sm" onClick={() => void state.saveCookie()}
             disabled={state.isSaving || (!state.cookieDirty && !state.cookie.trim())}>
             {state.isSaving ? (
