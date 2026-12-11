@@ -1,4 +1,4 @@
-import React, { type ReactElement, useCallback, useMemo, useState } from 'react';
+import React, { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
 import { SlotId, ViewMode } from '../types';
 import { useLibraryState } from '../stores/libraryState';
 import type { PlaylistInfo } from '../services/online/onlineMusicProvider';
@@ -8,7 +8,7 @@ import FocusMode from './focus-mode/FocusMode';
 import LibraryWallView from './library/LibraryWallView';
 import LibraryView from './library/LibraryView';
 import type { LibraryCollection } from './library/LibraryCollectionHeader';
-import { toCoverThumb } from '../services/covers/coverUrl';
+import { resolveCloudSourceIconUrl, toCoverThumb } from '../services/covers/coverUrl';
 import DownloadStatusPill from './wall/DownloadStatusPill';
 import WelcomePreview from './wall/WelcomePreview';
 import SettingsSurface, { NativeSettingsPrewarm } from './settings/SettingsSurface';
@@ -20,7 +20,7 @@ import { useCloudSourceHealthState } from '../hooks/useCloudSourceHealth';
 import type { PlaylistSwitchItem } from './playlist-switcher/types';
 import type { PaletteLibrarySources } from './palette/usePaletteItems';
 import { useAppCommands, type AppCommandHandlers } from '../commands/useAppCommands';
-import type { PaletteSourceSlot } from '../commands/buildAppCommands';
+import type { CloudSourceEntry, PaletteSourceSlot } from '../commands/buildAppCommands';
 import { useWindowVisible } from '../hooks/useWindowVisible';
 import { notify } from '../services/notificationService';
 import { IMPORTABLE_AUDIO_ACCEPT } from '../shared/audioFormats';
@@ -113,15 +113,17 @@ const AppShell: React.FC<AppShellProps> = ({
   const playShownTrack = viewSlot === 'playlist' && playlist.browsingTracks.length > 0
     ? playlist.playTrack
     : library.selectTrack;
-  // Identity of the shown list, used to restore the wall’s scroll position.
-  const librarySourceKey = viewSlot === 'playlist' && playlistState.playlistId
-    ? `playlist:${playlistState.source}:${playlistState.playlistId}`
-    : viewSlot;
-
   // ---- Cloud sources ------------------------------------------------------
-  // The cloud slot mixes WebDAV and Google Drive rows. Providers that are
-  // unreachable (or no longer configured) keep their cached rows hidden, and
-  // every user-facing count is derived from the rows that remain visible.
+  // Each configured cloud provider (123Pan / Google Drive) is presented as its
+  // own independent list across the switcher, palette and library views.
+  const [activeCloudSource, setActiveCloudSource] = useState<CloudSourceId>('webdav');
+  const configuredCloudSources = useMemo<CloudSourceId[]>(() => {
+    const list: CloudSourceId[] = [];
+    if (cloud.sources.webdavConfigured) list.push('webdav');
+    if (cloud.sources.driveReady) list.push('gdrive');
+    return list;
+  }, [cloud.sources.driveReady, cloud.sources.webdavConfigured]);
+
   const cloudHealth = useCloudSourceHealthState();
   const hiddenCloudSources = useMemo<ReadonlySet<CloudSourceId>>(
     () => getHiddenCloudSources(cloudHealth, cloud.sources),
@@ -134,14 +136,26 @@ const AppShell: React.FC<AppShellProps> = ({
     () => selectVisibleCloudTracks(slots.cloud.tracks, { hiddenSources: hiddenCloudSources }),
     [hiddenCloudSources, slots.cloud.tracks],
   );
+  const webdavTracks = useMemo(
+    () => visibleCloudTracks.filter(track => track.source !== 'gdrive'),
+    [visibleCloudTracks],
+  );
+  const gdriveTracks = useMemo(
+    () => visibleCloudTracks.filter(track => track.source === 'gdrive'),
+    [visibleCloudTracks],
+  );
+
+  // Identity of the shown list, used to restore the wall’s scroll position.
+  const librarySourceKey = viewSlot === 'playlist' && playlistState.playlistId
+    ? `playlist:${playlistState.source}:${playlistState.playlistId}`
+    : viewSlot === 'cloud'
+      ? `cloud:${activeCloudSource}`
+      : viewSlot;
 
   const viewTracks = useMemo(() => {
     if (viewSlot !== 'cloud') return shownTracks;
-    return visibleCloudTracks;
-  }, [shownTracks, viewSlot, visibleCloudTracks]);
-  // Every user-facing cloud count uses the same visible subset, so rows hidden
-  // for an unreachable provider never leak into totals or badges.
-  const visibleCloudTrackCount = visibleCloudTracks.length;
+    return activeCloudSource === 'gdrive' ? gdriveTracks : webdavTracks;
+  }, [activeCloudSource, gdriveTracks, shownTracks, viewSlot, webdavTracks]);
   // When the rendered rows differ from the slot, map a rendered index back to
   // the slot index so playback and selection still target the right track.
   const viewIndexById = useMemo(() => {
@@ -162,8 +176,7 @@ const AppShell: React.FC<AppShellProps> = ({
     const realIndex = viewIndexById.get(track.id);
     if (realIndex !== undefined) playShownTrack(realIndex);
   }, [playShownTrack, viewIndexById, viewTracks]);
-  const openDriveSettings = useCallback(() => openSettings('cloud', 'gdrive'), [openSettings]);
-  const openWebdavSettings = useCallback(() => openSettings('cloud', 'webdav'), [openSettings]);
+  const openActiveCloudSettings = useCallback(() => openSettings('cloud', activeCloudSource), [activeCloudSource, openSettings]);
 
   const refreshCloudTracks = cloud.refresh;
   const refreshCloud = useCallback(() => {
@@ -182,11 +195,28 @@ const AppShell: React.FC<AppShellProps> = ({
   }, [setIsFocusMode]);
 
   const { activeSlotId, switchViewSlot } = library;
+  // Keep the active cloud provider aligned with configured sources; if no cloud
+  // provider is configured, leave the cloud slot rather than showing an empty guide.
+  useEffect(() => {
+    if (configuredCloudSources.length > 0) {
+      if (!configuredCloudSources.includes(activeCloudSource)) {
+        setActiveCloudSource(configuredCloudSources[0]!);
+      }
+      return;
+    }
+    if (viewSlot === 'cloud' && cloud.sources.initialized) {
+      void switchViewSlot('local');
+    }
+  }, [activeCloudSource, cloud.sources.initialized, configuredCloudSources, switchViewSlot, viewSlot]);
+
   const switchSource = useCallback((slot: PaletteSourceSlot) => {
-    // The cloud view is always reachable: when no provider is configured it
-    // shows the connect guide instead of bouncing the user into WebDAV settings.
     handleNavigate(ViewMode.WALL);
     void switchViewSlot(slot);
+  }, [handleNavigate, switchViewSlot]);
+  const switchCloudSource = useCallback((source: CloudSourceId) => {
+    setActiveCloudSource(source);
+    handleNavigate(ViewMode.WALL);
+    void switchViewSlot('cloud');
   }, [handleNavigate, switchViewSlot]);
   const openPlaylist = playlist.open;
   const openPlaylistInfo = useCallback((info: PlaylistInfo) => {
@@ -198,12 +228,23 @@ const AppShell: React.FC<AppShellProps> = ({
   // Scroll the wall to the playing track, switching back from search results
   // or over to the source it plays from when the shown list lacks it.
   const currentTrackId = player.currentTrack?.id;
+  const currentTrackSource = player.currentTrack?.source;
   const locateCurrentTrack = useCallback(() => {
     if (!currentTrackId) return;
     if (viewMode !== ViewMode.WALL) handleNavigate(ViewMode.WALL);
-    if (shownTracks.some(track => track.id === currentTrackId)) requestLocate();
-    else if (activeSlotId !== viewSlot) void switchViewSlot(activeSlotId, { locateCurrentTrack: true });
-  }, [activeSlotId, currentTrackId, handleNavigate, requestLocate, shownTracks, switchViewSlot, viewMode, viewSlot]);
+    if (viewTracks.some(track => track.id === currentTrackId)) {
+      requestLocate();
+      return;
+    }
+    if (activeSlotId === 'cloud') {
+      const targetCloudSource: CloudSourceId = currentTrackSource === 'gdrive' ? 'gdrive' : 'webdav';
+      setActiveCloudSource(targetCloudSource);
+      if (viewSlot === 'cloud') requestLocate();
+      else void switchViewSlot('cloud', { locateCurrentTrack: true });
+      return;
+    }
+    if (activeSlotId !== viewSlot) void switchViewSlot(activeSlotId, { locateCurrentTrack: true });
+  }, [activeSlotId, currentTrackId, currentTrackSource, handleNavigate, requestLocate, switchViewSlot, viewMode, viewSlot, viewTracks]);
 
   // Switching layout shows the library page right away, even from search results.
   const switchLibraryLayout = useCallback((layout: 'wall' | 'list') => {
@@ -222,9 +263,17 @@ const AppShell: React.FC<AppShellProps> = ({
     () => activeTracks.some(track => track.available === false),
     [activeTracks],
   );
+  const cloudSourceEntries = useMemo<CloudSourceEntry[]>(() => configuredCloudSources.map(source => (
+    source === 'gdrive'
+      ? { id: 'gdrive', title: t('settingsDialog.gdriveTitle'), trackCount: gdriveTracks.length, keywords: ['cloud', 'gdrive', 'google drive', 'drive'], coverUrl: resolveCloudSourceIconUrl('gdrive') }
+      : { id: 'webdav', title: t('settingsDialog.webdavTitle'), trackCount: webdavTracks.length, keywords: ['cloud', 'webdav', '123pan'], coverUrl: resolveCloudSourceIconUrl('webdav') }
+  )), [configuredCloudSources, gdriveTracks.length, t, webdavTracks.length]);
+
   const commandHandlers = useMemo<AppCommandHandlers>(() => ({
-    trackCounts: { local: slots.local.tracks.length, cloud: visibleCloudTrackCount, online: slots.online.tracks.length },
+    trackCounts: { local: slots.local.tracks.length, online: slots.online.tracks.length },
     switchSource,
+    cloudSources: cloudSourceEntries,
+    switchCloudSource,
     openPlaylist: openPlaylistInfo,
     importFiles: importVm.importClick,
     importFolder: importVm.importFolderClick,
@@ -243,24 +292,35 @@ const AppShell: React.FC<AppShellProps> = ({
     libraryLayout,
     setLibraryLayout: switchLibraryLayout,
   }), [
-    canManageShown, currentTrackId, hasUnavailableTracks, locateCurrentTrack, importVm.importClick, importVm.importFolderClick, importVm.importDisabled, importVm.reloadFiles,
-    libraryLayout, openPlaylistInfo, openSettings, switchLibraryLayout, playShownTrack, player, refreshCloud, selectTracks,
-    shownTracks.length, slots.local.tracks.length, slots.online.tracks.length, visibleCloudTrackCount,
-    switchSource, toggleFocusMode, viewSlot,
+    canManageShown, cloudSourceEntries, currentTrackId, hasUnavailableTracks, locateCurrentTrack, importVm.importClick, importVm.importFolderClick, importVm.importDisabled, importVm.reloadFiles,
+    libraryLayout, openPlaylistInfo, openSettings, switchLibraryLayout, playAll, shuffleAll, player, refreshCloud, selectTracks,
+    shownTracks.length, slots.local.tracks.length, slots.online.tracks.length,
+    switchCloudSource, switchSource, toggleFocusMode, viewSlot, viewTracks.length,
   ]);
   const { commands, visiblePlaylists } = useAppCommands(commandHandlers);
-  const cloudConfigured = cloud.hasAnySource;
   const switcherItems = useMemo<PlaylistSwitchItem[]>(() => [
-    ...(['local', 'cloud', 'online'] as const).filter(slot => slot !== 'cloud' || cloudConfigured).map(slot => ({
-      id: `source:${slot}`,
-      name: t(`sidebar.${slot}`),
-      detail: t('playlistSwitcher.count', {
-        // The cloud badge follows the visible subset, not the raw slot.
-        count: slot === 'cloud' ? visibleCloudTrackCount : slots[slot].tracks.length,
-      }),
-      icon: slot === 'local' ? 'hard_drive' : slot === 'cloud' ? 'cloud' : 'history',
-      run: () => switchSource(slot),
+    {
+      id: 'source:local',
+      name: t('sidebar.local'),
+      detail: t('playlistSwitcher.count', { count: slots.local.tracks.length }),
+      icon: 'hard_drive',
+      run: () => switchSource('local'),
+    },
+    ...cloudSourceEntries.map(entry => ({
+      id: `cloud:${entry.id}`,
+      name: entry.title,
+      detail: t('playlistSwitcher.count', { count: entry.trackCount }),
+      icon: 'cloud',
+      ...(entry.coverUrl ? { coverUrl: entry.coverUrl } : {}),
+      run: () => switchCloudSource(entry.id),
     })),
+    {
+      id: 'source:online',
+      name: t('sidebar.online'),
+      detail: t('playlistSwitcher.count', { count: slots.online.tracks.length }),
+      icon: 'history',
+      run: () => switchSource('online'),
+    },
     ...visiblePlaylists.map(item => ({
       id: `playlist:${item.source}:${item.id}`,
       name: item.name,
@@ -269,12 +329,16 @@ const AppShell: React.FC<AppShellProps> = ({
       coverUrl: item.coverUrl,
       run: () => openPlaylistInfo(item),
     })),
-  ], [cloudConfigured, openPlaylistInfo, slots.local.tracks.length, slots.online.tracks.length,
-    switchSource, t, visibleCloudTrackCount, visiblePlaylists]);
+  ], [cloudSourceEntries, openPlaylistInfo, slots.local.tracks.length, slots.online.tracks.length,
+    switchCloudSource, switchSource, t, visiblePlaylists]);
   // The list's Apple Music-style header: the browsed playlist, or the shown source.
   // The count (and the artwork below) come from the rendered rows, so a hidden
   // provider's cache never inflates the cloud total.
   const listCollection = useMemo<LibraryCollection>(() => {
+    if (viewSlot === 'cloud') {
+      const title = activeCloudSource === 'gdrive' ? t('settingsDialog.gdriveTitle') : t('settingsDialog.webdavTitle');
+      return { title, coverUrl: null, trackCount: viewTracks.length };
+    }
     if (viewSlot !== 'playlist') {
       return { title: t(`sidebar.${viewSlot}`), coverUrl: null, trackCount: viewTracks.length };
     }
@@ -284,20 +348,26 @@ const AppShell: React.FC<AppShellProps> = ({
       coverUrl: shownPlaylist?.coverUrl ? toCoverThumb(shownPlaylist.coverUrl, 400) ?? null : null,
       trackCount: Math.max(playlistState.totalTrackCount ?? 0, viewTracks.length),
     };
-  }, [playlistState.playlistId, playlistState.source, playlistState.title, playlistState.totalTrackCount,
+  }, [activeCloudSource, playlistState.playlistId, playlistState.source, playlistState.title, playlistState.totalTrackCount,
     t, viewSlot, viewTracks.length, visiblePlaylists]);
+  const navigateToTrack = useCallback((track: typeof slots.local.tracks[number]) => {
+    if (track.source === 'gdrive' || track.source === 'webdav') {
+      setActiveCloudSource(track.source);
+    }
+    online.navigateToTrack(track);
+  }, [online]);
   const paletteLibrary = useMemo<PaletteLibrarySources>(() => ({
     localTracks: slots.local.tracks,
     // The palette searches, pages, covers and plays exactly what the list shows;
     // a hidden offline provider's rows are not searchable or playable here.
     cloudTracks: visibleCloudTracks,
     playlists: visiblePlaylists,
-    playTrack: online.navigateToTrack,
+    playTrack: navigateToTrack,
     playOnlineSong: online.playSong,
     addOnlineSong: online.addSong,
     downloadOnlineSong: (song, source, quality) => { void online.download(song, quality, source); },
     openPlaylist: openPlaylistInfo,
-  }), [online.addSong, online.download, online.navigateToTrack, online.playSong, openPlaylistInfo, slots.local.tracks, visibleCloudTracks, visiblePlaylists]);
+  }), [navigateToTrack, online.addSong, online.download, online.playSong, openPlaylistInfo, slots.local.tracks, visibleCloudTracks, visiblePlaylists]);
 
   return (
     <>
@@ -331,7 +401,7 @@ const AppShell: React.FC<AppShellProps> = ({
                     onImportClick={importVm.importClick}
                     onImportFolderClick={importVm.importFolderClick}
                     importDisabled={importVm.importDisabled}
-                    onOpenSettings={() => openSettings('cloud')}
+                    onOpenSettings={openActiveCloudSettings}
                     onDropFiles={importVm.dropFiles}
                     onDropFilePaths={importVm.dropFilePaths}
                     onReorderTracks={library.reorder}
@@ -351,9 +421,6 @@ const AppShell: React.FC<AppShellProps> = ({
                     onCategoryChange={handleCategoryChange}
                     cloudLoadProgress={cloud.loadProgress}
                     onRefreshCloud={refreshCloudTracks}
-                    cloudConfigured={cloud.hasConfiguredSource}
-                    onConfigureDrive={openDriveSettings}
-                    onConfigureWebdav={openWebdavSettings}
                     {...(viewSlot === 'playlist' ? { onLoadMorePlaylist: playlist.loadMore } : {})}
                     playlistLoading={viewSlot === 'playlist' && playlistState.isLoading}
                     playlistHasMore={viewSlot === 'playlist' && playlistState.hasMore}
@@ -369,7 +436,7 @@ const AppShell: React.FC<AppShellProps> = ({
                     currentTrackId={player.currentTrack?.id}
                     // FocusMode covers the wall, so its glow rests there; so does a hidden window.
                     nowPlayingAnimated={player.isPlaying && !isFocusMode && windowVisible}
-                    onTrackSelect={playShownTrack}
+                    onTrackSelect={selectViewTrack}
                     onRemoveTrack={library.removeTrack}
                     onRemoveMultipleTracks={library.removeTracks}
                     onUpdateTrack={library.updateTrack}
@@ -395,10 +462,7 @@ const AppShell: React.FC<AppShellProps> = ({
                     importProgress={importVm.importProgress}
                     loadProgress={cloud.loadProgress}
                     onRefreshCloud={refreshCloudTracks}
-                    onOpenSettings={() => openSettings('cloud')}
-                    cloudConfigured={cloud.hasConfiguredSource}
-                    onConfigureDrive={openDriveSettings}
-                    onConfigureWebdav={openWebdavSettings}
+                    onOpenSettings={openActiveCloudSettings}
                     selectionRequest={selectionRequest}
                   />
               )}
@@ -447,7 +511,7 @@ const AppShell: React.FC<AppShellProps> = ({
         />
       </div>
       <CommandPalette commands={commands} library={paletteLibrary} />
-      <PlaylistSwitcher items={switcherItems} activeId={viewSlot === 'playlist' ? librarySourceKey : `source:${viewSlot}`} />
+      <PlaylistSwitcher items={switcherItems} activeId={viewSlot === 'playlist' ? librarySourceKey : viewSlot === 'cloud' ? `cloud:${activeCloudSource}` : `source:${viewSlot}`} />
     </>
   );
 };

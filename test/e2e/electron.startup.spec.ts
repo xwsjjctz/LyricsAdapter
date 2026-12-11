@@ -110,11 +110,11 @@ test('startup covers slow restoration and enlarges the icon to reveal the saved 
     await expect(page.locator('#root')).not.toHaveAttribute('inert');
     await expect(page.locator('html')).toHaveClass(/theme-light/);
     await expect(page.locator('.library-track-row')).toContainText('Restored from cache');
-    // Over Windows Mica the same theme gradient is drawn 78% opaque (wall.css).
+    // The list root uses the light/dark list surface (78% opaque over Windows Mica, wall.css).
     const mica = await page.locator('html').getAttribute('data-window-effect') === 'mica';
-    await expect(page.locator('.app-library-background')).toHaveCSS('background-image', mica
-      ? 'linear-gradient(135deg, color(srgb 1 0.968627 0.984314 / 0.78), color(srgb 0.933333 0.960784 1 / 0.78))'
-      : 'linear-gradient(135deg, rgb(255, 247, 251), rgb(238, 245, 255))');
+    await expect(page.locator('.app-library-background')).toHaveCSS('background-color', mica
+      ? 'color(srgb 1 1 1 / 0.78)'
+      : 'rgb(255, 255, 255)');
     await page.screenshot({ path: testInfo.outputPath('library-portrait.png') });
     await resizeWindow(1200, 800);
     await page.screenshot({ path: testInfo.outputPath('library-wide.png') });

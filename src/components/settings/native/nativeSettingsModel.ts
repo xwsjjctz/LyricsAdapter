@@ -81,6 +81,7 @@ export function popup(
     ...(extra.size ? { size: extra.size } : {}),
     options: options.slice(0, NATIVE_SETTINGS_LIMITS.options).map(option => ({
       value: clip(option.value), title: clip(option.title),
+      ...(option.icon ? { icon: clip(option.icon) } : {}),
       ...(option.symbol ? { symbol: clip(option.symbol) } : {}),
       ...(option.tone ? { tone: option.tone } : {}),
     })),
@@ -505,9 +506,9 @@ export interface CloudModel {
 /** The switcher above the panels; a ready provider carries the green check. */
 function cloudSourceRow(model: CloudModel, t: TFunction): NativeSettingsRow {
   const sources: NativeSettingsPopupOption[] = [
-    { value: 'webdav', title: t('settingsDialog.webdavTitle'), ...(model.webdavReady ? { symbol: 'checkmark.circle.fill', tone: 'success' as const } : {}) },
+    { value: 'webdav', title: t('settingsDialog.webdavTitle'), icon: 'source-123pan.png', ...(model.webdavReady ? { symbol: 'checkmark.circle.fill', tone: 'success' as const } : {}) },
     ...(model.driveAvailable
-      ? [{ value: 'gdrive', title: t('settingsDialog.gdriveTitle'), ...(model.driveReady ? { symbol: 'checkmark.circle.fill', tone: 'success' as const } : {}) }]
+      ? [{ value: 'gdrive', title: t('settingsDialog.gdriveTitle'), icon: 'source-gdrive.png', ...(model.driveReady ? { symbol: 'checkmark.circle.fill', tone: 'success' as const } : {}) }]
       : []),
   ];
   return row('cloud:source', 'inline', {
@@ -565,17 +566,6 @@ function driveRows(model: GDriveCloudModel, t: TFunction): NativeSettingsRow[] {
       })],
     }),
   ];
-  rows.push(row('cloud:drive:save', 'actions', {
-    controls: [
-      button('cloud:drive:save', model.isSaving ? t('settingsDialog.saving') : t('settingsDialog.save'), {
-        style: 'primary', enabled: !model.isSaving && !model.isAuthorizing,
-      }),
-      ...(model.hasStoredSecret ? [button('cloud:drive:secret-clear', t('settingsDialog.gdriveClearSecret'), {
-        style: 'destructive', enabled: !model.isSaving && !model.isAuthorizing,
-      })] : []),
-      ...(model.isDirty ? [{ type: 'label', text: clip(t('settingsDialog.unsaved')), tone: 'muted' } as NativeSettingsControl] : []),
-    ],
-  }));
   rows.push(row('cloud:drive:account', 'stacked', {
     title: model.authorized
       ? t('settingsDialog.gdriveAccountConnected', { account: model.accountEmail || t('settingsDialog.gdriveAccountUnknown') })
@@ -587,7 +577,7 @@ function driveRows(model: GDriveCloudModel, t: TFunction): NativeSettingsRow[] {
         : t(model.authorized ? 'settingsDialog.gdriveReauthorize' : 'settingsDialog.gdriveAuthorize'), {
         style: model.authorized ? 'secondary' : 'primary', enabled: !model.isAuthorizing && !model.isSaving, symbol: 'person.crop.circle',
       }),
-      button('cloud:drive:disconnect', t('settingsDialog.gdriveDisconnect'), { enabled: model.authorized && !model.isAuthorizing && !model.isSaving }),
+      button('cloud:drive:disconnect', t('settingsDialog.gdriveDisconnect'), { enabled: model.authorized && !model.isAuthorizing }),
     ],
   }));
   // The browser's own toolbar keeps the path on its own line: the full width

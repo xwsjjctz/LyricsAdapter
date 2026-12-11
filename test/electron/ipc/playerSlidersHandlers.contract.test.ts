@@ -86,7 +86,11 @@ describe('native player control bar', () => {
     await invoke('artwork', 'app://localhost/default-cover.jpg');
     expect(mocks.netFetch).toHaveBeenLastCalledWith('app://localhost/default-cover.jpg', expect.anything());
     await expect(invoke('artwork', null)).resolves.toEqual({ ok: true, data: undefined });
-    expect(bridge.updatePlayerControlbarArtwork).toHaveBeenLastCalledWith(null);
+    expect(bridge.updatePlayerControlbarArtwork).toHaveBeenLastCalledWith(png);
+    // Missing or failed covers fall back to the bundled app-icon artwork instead of clearing to null.
+    mocks.netFetch.mockResolvedValueOnce({ ok: false, headers: new Headers(), arrayBuffer: async () => new ArrayBuffer(0) });
+    await expect(invoke('artwork', 'cover://missing.png?size=128')).resolves.toEqual({ ok: true, data: undefined });
+    expect(bridge.updatePlayerControlbarArtwork).toHaveBeenLastCalledWith(png);
   });
   it('bypasses the shared HTTP cache so a renderer-negotiated WebP variant is never reused', async () => {
     const { invoke } = setup(); invoke('start');

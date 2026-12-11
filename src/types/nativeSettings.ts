@@ -10,6 +10,8 @@ export type NativeSettingsTone = 'default' | 'secondary' | 'muted' | 'accent' | 
 export interface NativeSettingsPopupOption {
   value: string;
   title: string;
+  /** Bundled artwork filename (e.g. `source-gdrive.png`) drawn before the title. */
+  icon?: string | undefined;
   /** SF Symbol drawn beside the title; absent for a plain option. */
   symbol?: string | undefined;
   /** Tone of that symbol: a ready provider's green check. */

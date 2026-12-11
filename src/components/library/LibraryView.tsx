@@ -21,7 +21,6 @@ import { commandPalette } from '../../hooks/useCommandPalette';
 import LibraryOverlayScrollbar from './LibraryOverlayScrollbar';
 import LibraryEmptyState, { getShortcutCaps, type EmptyStateAction } from './LibraryEmptyState';
 import WallWelcome from '../wall/WallWelcome';
-import WallCloudGuide from '../wall/WallCloudGuide';
 import { FLOATING_PLAYER_BOTTOM_INSET } from '../../constants/playerLayout';
 import { getMacTitleBarLayout } from '../../shared/macTitleBarLayout';
 import { WINDOWS_TITLE_BAR_HEIGHT } from '../../shared/windowsChrome';
@@ -60,12 +59,6 @@ interface LibraryViewProps {
   /** Cloud sync is owned by the shell; the list shows its progress and can refresh it. */
   cloudLoadProgress?: { loaded: number; total: number } | null | undefined;
   onRefreshCloud?: (() => Promise<void>) | undefined;
-  /** A cloud provider is ready; false shows the connect guide instead of "no tracks". */
-  cloudConfigured?: boolean;
-  /** Opens the settings sheet on the Google Drive card. */
-  onConfigureDrive?: (() => void) | undefined;
-  /** Opens the settings sheet on the WebDAV card. */
-  onConfigureWebdav?: (() => void) | undefined;
   onLoadMorePlaylist?: () => void | Promise<void>;
   playlistLoading?: boolean;
   playlistHasMore?: boolean;
@@ -107,9 +100,6 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
   onCategoryChange,
   cloudLoadProgress: loadProgress,
   onRefreshCloud: refreshCloudTracks,
-  cloudConfigured = true,
-  onConfigureDrive,
-  onConfigureWebdav,
   onLoadMorePlaylist,
   playlistLoading = false,
   playlistHasMore = false,
@@ -256,9 +246,6 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
 
   const emptyContent = useMemo(() => {
     if (dataSource === 'cloud') {
-      if (!cloudConfigured) {
-        return <WallCloudGuide onConfigureDrive={onConfigureDrive} onConfigureWebdav={onConfigureWebdav} />;
-      }
       const actions: EmptyStateAction[] = [];
       if (refreshCloudTracks) {
         actions.push({
@@ -324,8 +311,8 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
       />
     );
   }, [
-    cloudConfigured, dataSource, handleRefreshCloud, importDisabled, isRefreshing,
-    onConfigureDrive, onConfigureWebdav, onImportClick, onImportFolderClick,
+    dataSource, handleRefreshCloud, importDisabled, isRefreshing,
+    onImportClick, onImportFolderClick,
     onOpenSettings, refreshCloudTracks, t,
   ]);
 

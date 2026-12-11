@@ -15,7 +15,6 @@ import { FLOATING_PLAYER_BOTTOM_INSET } from '../../constants/playerLayout';
 import WallSelectionBar from '../wall/WallSelectionBar';
 import WallStatusPill from '../wall/WallStatusPill';
 import WallWelcome from '../wall/WallWelcome';
-import WallCloudGuide from '../wall/WallCloudGuide';
 import LibraryEmptyState, { getShortcutCaps, type EmptyStateAction } from './LibraryEmptyState';
 import type { OnlineProgress } from '../../types/onlineProgress';
 
@@ -65,12 +64,6 @@ interface LibraryWallViewProps {
   onRefreshCloud?: (() => Promise<void>) | undefined;
   /** Opens cloud settings; shown in the configured-but-empty cloud state. */
   onOpenSettings?: (() => void) | undefined;
-  /** A cloud provider is ready; false shows the connect guide instead of "no tracks". */
-  cloudConfigured?: boolean;
-  /** Opens the settings sheet on the Google Drive card. */
-  onConfigureDrive?: (() => void) | undefined;
-  /** Opens the settings sheet on the WebDAV card. */
-  onConfigureWebdav?: (() => void) | undefined;
   /** Bumped by the palette's "select" command to enter multi-select. */
   selectionRequest?: number | undefined;
 }
@@ -87,7 +80,6 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
   savedScrollPosition, onScrollPositionChange,
   onSwapTracks, importDisabled = true, onImportClick, onImportFolderClick, onDropFiles, onDropFilePaths,
   importProgress, loadProgress, onRefreshCloud, onOpenSettings, selectionRequest,
-  cloudConfigured = true, onConfigureDrive, onConfigureWebdav,
 }) => {
   const { t } = useTranslation();
   const { colors } = useCurrentTheme();
@@ -188,18 +180,16 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
       />
     )
     : dataSource === 'cloud'
-      ? !cloudConfigured
-        ? <WallCloudGuide onConfigureDrive={onConfigureDrive} onConfigureWebdav={onConfigureWebdav} />
-        : (
-          <LibraryEmptyState
-            icon="cloud_off"
-            eyebrow={t('cloud.guideEyebrow')}
-            title={t('library.noCloudTracks')}
-            description={t('library.cloudEmptyHint')}
-            actions={cloudEmptyActions}
-            testId="wall-cloud-empty"
-          />
-        )
+      ? (
+        <LibraryEmptyState
+          icon="cloud_off"
+          eyebrow={t('cloud.guideEyebrow')}
+          title={t('library.noCloudTracks')}
+          description={t('library.cloudEmptyHint')}
+          actions={cloudEmptyActions}
+          testId="wall-cloud-empty"
+        />
+      )
       : dataSource === 'online'
         ? (
           <LibraryEmptyState

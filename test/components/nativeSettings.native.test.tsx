@@ -93,11 +93,11 @@ describe('settings on macOS 26 native glass', () => {
       await waitFor(() => expect(findControl(lastState(), 'cloud:source')).toMatchObject({ value: 'gdrive' }));
       const driveOption = () => (findControl(lastState(), 'cloud:source') as { options: { value: string; symbol?: string }[] }).options
         .find(option => option.value === 'gdrive')!;
-      expect(driveOption()).toEqual({ value: 'gdrive', title: i18n.t('settingsDialog.gdriveTitle') });
+      expect(driveOption()).toEqual({ value: 'gdrive', title: i18n.t('settingsDialog.gdriveTitle'), icon: 'source-gdrive.png' });
       // A confirmed connection earns the green check, as on Android.
       act(() => cloudSourceHealth.markConnected('gdrive'));
       await waitFor(() => expect(driveOption()).toEqual({
-        value: 'gdrive', title: i18n.t('settingsDialog.gdriveTitle'), symbol: 'checkmark.circle.fill', tone: 'success',
+        value: 'gdrive', title: i18n.t('settingsDialog.gdriveTitle'), icon: 'source-gdrive.png', symbol: 'checkmark.circle.fill', tone: 'success',
       }));
       await waitFor(() => expect(findControl(lastState(), 'cloud:drive:folder:folder-1')).toBeDefined());
       expect(findControl(lastState(), 'cloud:url')).toBeUndefined();

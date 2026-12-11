@@ -31,10 +31,10 @@ export function usePluginUpdateSource(info: PluginUpdateInfo, onSetSource: (sour
   return { kind, setKind, value, setValue, channel, setChannel, save };
 }
 
-export default function PluginUpdateControls({ info, theme, busy, onUpdate, onSetSource }: Props) {
+export default function PluginUpdateControls({ info, busy, onUpdate, onSetSource }: Props) {
   const { t } = useTranslation();
   const { kind, setKind, value, setValue, channel, setChannel, save } = usePluginUpdateSource(info, onSetSource);
-  return <div className="w-full text-xs space-y-2" data-testid={`plugin-update-${info.id}`} style={{ color: theme.colors.textSecondary }}>
+  return <div className="w-full text-xs space-y-2 text-[var(--theme-text-secondary)]" data-testid={`plugin-update-${info.id}`}>
     <div className="flex flex-wrap items-center gap-3">
       <p role="status">{info.status === 'available' ? t('pluginUpdates.available', { current: info.currentVersion, next: info.targetVersion }) : t(`pluginUpdates.${info.status}`)}</p>
       {info.status === 'available' && <Button size="sm" disabled={busy} onClick={onUpdate}>{t('pluginUpdates.update')}</Button>}
@@ -45,7 +45,7 @@ export default function PluginUpdateControls({ info, theme, busy, onUpdate, onSe
     {info.error && <SettingsMessage tone="error">{info.error}</SettingsMessage>}
     {/* Already inside the card's settings area, so the source is shown, not folded again. */}
     <div className="space-y-2">
-      <p className="font-medium" style={{ color: theme.colors.textPrimary }}>{t('pluginUpdates.source')}</p>
+      <p className="font-medium text-[var(--theme-text-primary)]">{t('pluginUpdates.source')}</p>
       <label className="flex items-center justify-between gap-3">
         <span className="min-w-0">{t('pluginUpdates.sourceType')}</span>
         <select aria-label={t('pluginUpdates.sourceType')} className="settings-field" value={kind} disabled={busy} onChange={event => setKind(event.target.value as typeof kind)}>

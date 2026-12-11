@@ -2,7 +2,6 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SettingsTheme } from '../shared';
 import Button from '../../ui/Button';
-import ConfirmDialog from '../../ConfirmDialog';
 import SettingsMessage from '../SettingsMessage';
 import type { GDriveSettingsModel } from '../hooks/useGDriveSettings';
 
@@ -18,8 +17,7 @@ interface GDriveSectionProps {
 
 const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
   const { t } = useTranslation();
-  const [confirmSecretRemoval, setConfirmSecretRemoval] = React.useState(false);
-  const { colors, inputStyle, inputFocus, inputBlur } = theme;
+  const { inputStyle, inputFocus, inputBlur } = theme;
   if (!gdrive.available) return null;
 
   const {
@@ -38,7 +36,6 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
     isAuthorizing,
     isBrowsing,
     isSyncing,
-    isDirty,
     syncError,
     message,
   } = gdrive;
@@ -50,9 +47,9 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
   const folderLabel = folderName || folderId;
 
   return (
-    <section className="r-card p-4 border space-y-4" style={{ backgroundColor: colors.backgroundCard, borderColor: colors.borderLight }}>
+    <section className="r-card p-4 border space-y-4 bg-[var(--theme-background-card)] border-[var(--theme-border-light)]">
       <div className="space-y-3">
-        <label className="block text-xs" style={{ color: colors.textSecondary }} htmlFor="gdrive-client-id">
+        <label className="block text-xs text-[var(--theme-text-secondary)]" htmlFor="gdrive-client-id">
           {t('settingsDialog.gdriveClientId')}
         </label>
         <input
@@ -66,7 +63,7 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
           onFocus={inputFocus}
           onBlur={inputBlur}
         />
-        <label className="block text-xs" style={{ color: colors.textSecondary }} htmlFor="gdrive-client-secret">
+        <label className="block text-xs text-[var(--theme-text-secondary)]" htmlFor="gdrive-client-secret">
           {t('settingsDialog.gdriveClientSecret')}
         </label>
         <input
@@ -82,32 +79,10 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
           onFocus={inputFocus}
           onBlur={inputBlur}
         />
-        <div className="flex flex-wrap items-center gap-3">
-          <Button variant="primary" size="sm" onClick={() => { void gdrive.saveCredentials(); }} disabled={isSaving || isAuthorizing}>
-            {isSaving ? t('settingsDialog.saving') : t('settingsDialog.save')}
-          </Button>
-          {hasStoredSecret && (
-            <Button variant="danger" size="sm" disabled={isSaving || isAuthorizing} onClick={() => setConfirmSecretRemoval(true)}>
-              {t('settingsDialog.gdriveClearSecret')}
-            </Button>
-          )}
-          {isDirty && <span className="text-xs" role="status" style={{ color: colors.textMuted }}>{t('settingsDialog.unsaved')}</span>}
-        </div>
-        <ConfirmDialog
-          isOpen={confirmSecretRemoval}
-          title={t('settingsDialog.gdriveClearSecret')}
-          message={t('settingsDialog.gdriveClearSecretConfirm')}
-          confirmLabel={t('settingsDialog.gdriveClearSecret')}
-          onCancel={() => setConfirmSecretRemoval(false)}
-          onConfirm={() => {
-            setConfirmSecretRemoval(false);
-            void gdrive.removeStoredSecret();
-          }}
-        />
       </div>
 
       <div className="space-y-2">
-        <div className="text-xs" style={{ color: colors.textSecondary }}>
+        <div className="text-xs text-[var(--theme-text-secondary)]">
           {authorized
             ? t('settingsDialog.gdriveAccountConnected', { account: status?.accountEmail || t('settingsDialog.gdriveAccountUnknown') })
             : t('settingsDialog.gdriveNotConnected')}
@@ -129,7 +104,7 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
             size="sm"
             icon="logout"
             onClick={() => { void gdrive.disconnect(); }}
-            disabled={!authorized || isAuthorizing || isSaving}
+            disabled={!authorized || isAuthorizing}
           >
             {t('settingsDialog.gdriveDisconnect')}
           </Button>
@@ -137,7 +112,7 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
       </div>
 
       <div className="space-y-2">
-        <div className="text-xs font-medium" style={{ color: colors.textSecondary }}>
+        <div className="text-xs font-medium text-[var(--theme-text-secondary)]">
           {t('settingsDialog.gdriveFolderTitle')}
         </div>
         {/* The path gets its own line: the toolbar must never squeeze it. */}
@@ -160,20 +135,20 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
           />
           {(isBrowsing || isSyncing) && <span className="material-symbols-rounded animate-spin text-sm" aria-hidden="true">refresh</span>}
         </div>
-        <span className="block text-xs break-words" style={{ color: colors.textMuted }}>{breadcrumb}</span>
-        <div className="max-h-48 overflow-y-auto no-scrollbar border" style={{ borderColor: colors.borderLight }}>
+        <span className="block text-xs break-words text-[var(--theme-text-muted)]">{breadcrumb}</span>
+        <div className="max-h-48 overflow-y-auto no-scrollbar border border-[var(--theme-border-light)]">
           {isBrowsing && folders.length === 0 && (
-            <div className="px-3 py-2 text-xs" style={{ color: colors.textMuted }} role="status">
+            <div className="px-3 py-2 text-xs text-[var(--theme-text-muted)]" role="status">
               {t('settingsDialog.gdriveFolderLoading')}
             </div>
           )}
           {!isBrowsing && !authorized && (
-            <div className="px-3 py-2 text-xs" style={{ color: colors.textMuted }}>
+            <div className="px-3 py-2 text-xs text-[var(--theme-text-muted)]">
               {t('settingsDialog.gdriveFolderSignIn')}
             </div>
           )}
           {!isBrowsing && authorized && folders.length === 0 && !folderError && (
-            <div className="px-3 py-2 text-xs" style={{ color: colors.textMuted }}>
+            <div className="px-3 py-2 text-xs text-[var(--theme-text-muted)]">
               {t('settingsDialog.gdriveFolderEmpty')}
             </div>
           )}
@@ -181,8 +156,7 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
             <button
               key={item.id}
               type="button"
-              className="w-full flex items-center gap-2 px-3 py-2 text-left text-xs hover:opacity-80"
-              style={{ color: colors.textSecondary }}
+              className="w-full flex items-center gap-2 px-3 py-2 text-left text-xs hover:opacity-80 text-[var(--theme-text-secondary)]"
               aria-label={t('settingsDialog.gdriveOpenFolder', { name: item.name })}
               onClick={() => { void gdrive.enterFolder(item); }}
             >
@@ -198,13 +172,13 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
         )}
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <span className="block text-xs" style={{ color: colors.textMuted }}>
+            <span className="block text-xs text-[var(--theme-text-muted)]">
               {folderLabel
                 ? t('settingsDialog.gdriveCurrentFolder', { name: folderLabel })
                 : t('settingsDialog.gdriveNoFolder')}
             </span>
             {authorized && !currentFolderSelected && (
-              <span className="block text-xs" style={{ color: colors.textMuted }}>
+              <span className="block text-xs text-[var(--theme-text-muted)]">
                 {t('settingsDialog.gdriveUseFolderHint')}
               </span>
             )}
@@ -233,12 +207,12 @@ const GDriveSection: React.FC<GDriveSectionProps> = ({ theme, gdrive }) => {
           >
             {isSyncing ? t('settingsDialog.gdriveSyncing') : t('settingsDialog.gdriveSync')}
           </Button>
-          <span className="text-xs" role="status" style={{ color: colors.textMuted }}>
+          <span className="text-xs text-[var(--theme-text-muted)]" role="status">
             {isSyncing && syncProgress ? t('settingsDialog.gdriveSyncProgress', { progress: syncProgress }) : ''}
           </span>
         </div>
         {authorized && !folderId && (
-          <div className="text-xs" style={{ color: colors.textMuted }}>
+          <div className="text-xs text-[var(--theme-text-muted)]">
             {t('settingsDialog.gdriveSyncNeedsFolder')}
           </div>
         )}

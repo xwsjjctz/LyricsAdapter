@@ -136,12 +136,12 @@ describe('native settings snapshot', () => {
   it('marks each cloud provider with a green check once it is ready', () => {
     const optionsOf = (overrides: Partial<CloudModel>) => (control(cloud(overrides).rows, 'cloud:source') as Extract<NativeSettingsControl, { type: 'popup' }>).options;
     expect(optionsOf({})).toEqual([
-      { value: 'webdav', title: 'settingsDialog.webdavTitle', symbol: 'checkmark.circle.fill', tone: 'success' },
-      { value: 'gdrive', title: 'settingsDialog.gdriveTitle', symbol: 'checkmark.circle.fill', tone: 'success' },
+      { value: 'webdav', title: 'settingsDialog.webdavTitle', icon: 'source-123pan.png', symbol: 'checkmark.circle.fill', tone: 'success' },
+      { value: 'gdrive', title: 'settingsDialog.gdriveTitle', icon: 'source-gdrive.png', symbol: 'checkmark.circle.fill', tone: 'success' },
     ]);
     expect(optionsOf({ webdavReady: false, driveReady: false })).toEqual([
-      { value: 'webdav', title: 'settingsDialog.webdavTitle' },
-      { value: 'gdrive', title: 'settingsDialog.gdriveTitle' },
+      { value: 'webdav', title: 'settingsDialog.webdavTitle', icon: 'source-123pan.png' },
+      { value: 'gdrive', title: 'settingsDialog.gdriveTitle', icon: 'source-gdrive.png' },
     ]);
     // The browser build has no Drive panel, so Drive is not an option at all.
     expect(optionsOf({ driveAvailable: false }).map(option => option.value)).toEqual(['webdav']);
@@ -153,7 +153,8 @@ describe('native settings snapshot', () => {
     const rows = cloud({ source: 'gdrive' }).rows;
     expect(control(rows, 'cloud:drive:client-id')).toMatchObject({ type: 'field', value: 'abc.apps.googleusercontent.com' });
     expect(control(rows, 'cloud:drive:client-secret')).toMatchObject({ type: 'field', secure: true, placeholder: 'settingsDialog.gdriveClientSecretStored' });
-    expect(control(rows, 'cloud:drive:secret-clear')).toMatchObject({ type: 'switch', on: false });
+    expect(control(rows, 'cloud:drive:secret-clear')).toBeUndefined();
+    expect(control(rows, 'cloud:drive:save')).toBeUndefined();
     // The account line takes the full width so the e-mail never wraps letter by letter.
     expect(rows.find(entry => entry.id === 'cloud:drive:account')).toMatchObject({
       layout: 'stacked',

@@ -110,7 +110,6 @@ export default function MusicPluginManager({ theme }: { theme: SettingsTheme }) 
     loadingCatalog, catalogError, setReload, uninstalling, setUninstalling, uninstallKey, change, confirmUninstall,
     installError, openDirectoryError,
   } = useMusicPluginManager(seen);
-  const { colors } = theme;
   return (
     <div ref={rootRef} className="space-y-6" data-testid="music-plugin-manager">
       {installError && <SettingsMessage tone="error">{installError}</SettingsMessage>}
@@ -130,12 +129,12 @@ export default function MusicPluginManager({ theme }: { theme: SettingsTheme }) 
         errorFor={id => errorFor(downloadKey(id))}
         onRefresh={() => setReload(value => value + 1)}
         onDownload={id => void change(downloadKey(id), () => api!.musicPluginDownload!(id))} />
-      <section className="text-xs space-y-2" style={{ color: colors.textSecondary }}>
+      <section className="text-xs space-y-2 text-[var(--theme-text-secondary)]">
         <p>{t('musicPlugins.directory')}</p>
         <p className="break-all select-text" data-testid="plugin-directory">{directory || t('musicPlugins.desktopOnly')}</p>
         <div className="flex flex-wrap items-center gap-3">
           <Button size="sm" disabled={!!busy || !directory} onClick={() => void change('directory', () => api!.musicPluginOpenDirectory!())}>{t('musicPlugins.openDirectory')}</Button>
-          <a href={PLUGIN_REPOSITORY_URL} target="_blank" rel="noreferrer" className="underline" style={{ color: colors.primary }}>{t('musicPlugins.repository')}</a>
+          <a href={PLUGIN_REPOSITORY_URL} target="_blank" rel="noreferrer" className="underline text-[var(--theme-primary)]">{t('musicPlugins.repository')}</a>
         </div>
         {openDirectoryError && <SettingsMessage tone="error">{openDirectoryError}</SettingsMessage>}
       </section>

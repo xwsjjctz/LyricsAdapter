@@ -95,7 +95,6 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
   const cloudHealth = useCloudSourceHealthState();
   // A saved Drive secret is never read back, so a new revision clears the field
   // once the main process has stored (or replaced) it.
-  const [confirmDriveSecretRemoval, setConfirmDriveSecretRemoval] = useState(false);
   const [gdriveRevision, setGdriveRevision] = useState(0);
   const focus = useFocusModeSettings();
   const editor = useShortcutEditor();
@@ -277,14 +276,6 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
     cancelTitle: t('common.cancel'),
     destructive: false,
     busy: false,
-  } : confirmDriveSecretRemoval ? {
-    title: t('settingsDialog.gdriveClearSecret'),
-    message: t('settingsDialog.gdriveClearSecretConfirm'),
-    error: '',
-    confirmTitle: t('settingsDialog.gdriveClearSecret'),
-    cancelTitle: t('common.cancel'),
-    destructive: true,
-    busy: false,
   } : null;
 
   const state: NativeSettingsState = {
@@ -313,9 +304,6 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
     } else if (editor.showResetConfirm) {
       if (confirmed) editor.handleResetAll();
       else editor.setShowResetConfirm(false);
-    } else if (confirmDriveSecretRemoval) {
-      setConfirmDriveSecretRemoval(false);
-      if (confirmed) void gdrive.removeStoredSecret();
     }
   };
 
@@ -380,12 +368,6 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
       case 'cloud:save': void webdav.handleSave(); return;
       case 'cloud:drive:client-id': if (action.type === 'field') gdrive.setClientId(action.text); return;
       case 'cloud:drive:client-secret': if (action.type === 'field') gdrive.setClientSecret(action.text); return;
-      case 'cloud:drive:secret-clear':
-        if (action.type === 'button') setConfirmDriveSecretRemoval(true);
-        return;
-      case 'cloud:drive:save':
-        void gdrive.saveCredentials().then(() => setGdriveRevision(value => value + 1));
-        return;
       case 'cloud:drive:authorize':
         void gdrive.authorize().then(() => setGdriveRevision(value => value + 1));
         return;

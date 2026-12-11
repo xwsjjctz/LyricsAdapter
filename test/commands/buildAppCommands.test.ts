@@ -12,8 +12,10 @@ const playlist = (id: string, name: string): PlaylistInfo => ({ id, name, coverU
 
 function deps(overrides: Partial<AppCommandDeps> = {}): AppCommandDeps {
   return {
-    trackCounts: { local: 12, cloud: 0, online: 4 },
+    trackCounts: { local: 12, online: 4 },
     switchSource: vi.fn(),
+    cloudSources: [],
+    switchCloudSource: vi.fn(),
     playlists: [
       { playlist: playlist('a', 'Road Trip'), hidden: false },
       { playlist: playlist('b', '深夜'), hidden: true },
@@ -49,11 +51,27 @@ describe('buildAppCommands', () => {
   it('covers every migrated entry point', () => {
     const ids = buildAppCommands(deps(), t).map(command => command.id);
     expect(ids).toEqual(expect.arrayContaining([
-      'navigation.layout', 'source.local', 'source.cloud', 'source.online', 'playlist.open', 'playlist.manage',
+      'navigation.layout', 'source.local', 'source.online', 'playlist.open', 'playlist.manage',
       'library.import', 'playback.playAll', 'playback.shuffleAll', 'playback.focusMode', 'playback.mode',
       'playback.mute', 'appearance.colorMode', 'appearance.language', 'settings.open', 'settings.general',
       'settings.plugins', 'settings.cloud', 'settings.focus', 'settings.shortcuts', 'settings.about',
     ]));
+    expect(ids).not.toContain('source.cloud');
+  });
+
+  it('lists configured cloud providers as separate source commands', () => {
+    const switchCloudSource = vi.fn();
+    const commands = buildAppCommands(deps({
+      cloudSources: [
+        { id: 'webdav', title: '123Pan', trackCount: 5, keywords: ['cloud', 'webdav', '123pan'] },
+        { id: 'gdrive', title: 'Google Drive', trackCount: 8, keywords: ['cloud', 'gdrive', 'google drive'] },
+      ],
+      switchCloudSource,
+    }), t);
+    expect(byId(commands, 'source.cloud.webdav')?.detail).toBe('5');
+    expect(byId(commands, 'source.cloud.gdrive')?.detail).toBe('8');
+    void byId(commands, 'source.cloud.gdrive')?.run?.();
+    expect(switchCloudSource).toHaveBeenCalledWith('gdrive');
   });
 
   it('offers multi-select and cloud refresh only when the shown list supports them', () => {
@@ -157,7 +175,7 @@ describe('searchCommands', () => {
     const ids = searchCommands(commands, 'settings.title').map(hit => hit.command.id);
     expect(ids[0]).toBe('settings.open');
     expect(searchCommands(commands, 'webdav').map(hit => hit.command.id)).toEqual(
-      expect.arrayContaining(['source.cloud', 'settings.cloud']),
+      expect.arrayContaining(['settings.cloud']),
     );
   });
 
