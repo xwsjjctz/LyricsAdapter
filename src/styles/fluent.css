@@ -412,7 +412,41 @@
 :root[data-design-language='fluent'] .wall-float__button--primary:active:not(:disabled) { background: color-mix(in srgb, var(--theme-primary) 80%, transparent); }
 :root[data-design-language='fluent'] .wall-download-badge { border-radius: 8px; }
 :root[data-design-language='fluent'] .wall-tile__download--compact .wall-download-badge { border-radius: 4px; }
-:root[data-design-language='fluent'] .wall-welcome kbd { border-radius: 4px; }
+:root[data-design-language='fluent'] .empty-state__badge,
+:root[data-design-language='fluent'] .empty-state__choice-icon { border-radius: 6px; }
+:root[data-design-language='fluent'] .empty-state__choice {
+  border-radius: 8px;
+  background: var(--acrylic-tint);
+  border-color: var(--acrylic-stroke);
+  transition: background-color 83ms linear, border-color 83ms linear;
+}
+:root[data-design-language='fluent'] .empty-state__choice:hover:not(:disabled) { background: var(--fluent-subtle-hover); }
+:root[data-design-language='fluent'] .empty-state__choice:active:not(:disabled) { background: var(--fluent-subtle-pressed); }
+:root[data-design-language='fluent'] .empty-state__btn {
+  min-height: 32px;
+  padding: 6px 14px;
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 400;
+  transition: background-color 83ms linear, border-color 83ms linear;
+}
+:root[data-design-language='fluent'] .empty-state__btn--primary {
+  background: var(--theme-primary);
+  color: var(--theme-on-primary);
+}
+:root[data-design-language='fluent'] .empty-state__btn--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--theme-primary) 90%, transparent);
+}
+:root[data-design-language='fluent'] .empty-state__btn--primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--theme-primary) 80%, transparent);
+}
+:root[data-design-language='fluent'] .empty-state__btn--secondary {
+  background: var(--acrylic-tint);
+  border-color: var(--acrylic-stroke);
+}
+:root[data-design-language='fluent'] .empty-state__btn--secondary:hover:not(:disabled) { background: var(--fluent-subtle-hover); }
+:root[data-design-language='fluent'] .empty-state__btn--secondary:active:not(:disabled) { background: var(--fluent-subtle-pressed); }
+:root[data-design-language='fluent'] .empty-state kbd { border-radius: 4px; }
 
 /* ---- Search box and other single-line inputs on the library ---- */
 
@@ -427,15 +461,20 @@
 }
 :root[data-design-language='fluent'] .global-search-bar__close { border-radius: 4px; }
 
+@media (prefers-reduced-motion: reduce) {
+  :root[data-design-language='fluent'] :is(.empty-state__choice, .empty-state__btn) {
+    transition: none;
+  }
+}
 @media (prefers-reduced-transparency: reduce) {
-  :root[data-design-language='fluent'] :is(.library-track-menu, .command-palette, .playlist-switcher, .wall-float, .global-search-bar, .global-search-results) {
+  :root[data-design-language='fluent'] :is(.library-track-menu, .command-palette, .playlist-switcher, .wall-float, .empty-state__choice, .empty-state__btn--secondary, .global-search-bar, .global-search-results) {
     background: var(--acrylic-fallback);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
 }
 @media (forced-colors: active) {
-  :root[data-design-language='fluent'] :is(.library-track-menu, .command-palette, .playlist-switcher, .wall-float, .settings-sheet, .metadata-editor, .confirm-dialog) {
+  :root[data-design-language='fluent'] :is(.library-track-menu, .command-palette, .playlist-switcher, .wall-float, .empty-state__choice, .empty-state__btn--secondary, .settings-sheet, .metadata-editor, .confirm-dialog) {
     background: Canvas;
     box-shadow: none;
     outline: 1px solid CanvasText;

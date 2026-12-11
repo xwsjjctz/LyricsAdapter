@@ -8,10 +8,13 @@ import {
   NATIVE_SETTINGS_LIMITS,
   type NativeSettingsBlock,
   type NativeSettingsControl,
+  type NativeSettingsPopupOption,
+  type NativeSettingsPopupSize,
   type NativeSettingsRow,
   type NativeSettingsTone,
 } from '@/types/nativeSettings';
 import type { SourceLogin } from '../hooks/useSourceLogin';
+import type { CloudSourceKey } from '../cloudSourceSelection';
 import { qrSignedIn, qrStatusText } from '../sections/SourceLoginSection';
 import { formatBytes } from '../sections/PluginConfiguration';
 import { PLUGIN_REPOSITORY_URL } from '../sections/MusicPluginManager';
@@ -67,10 +70,21 @@ export function field(id: string, value: string, options: FieldOptions = {}): Na
   };
 }
 
-export function popup(id: string, value: string, options: { value: string; title: string }[], extra: { enabled?: boolean; label: string }): NativeSettingsControl {
+export function popup(
+  id: string,
+  value: string,
+  options: NativeSettingsPopupOption[],
+  extra: { enabled?: boolean; label: string; size?: NativeSettingsPopupSize },
+): NativeSettingsControl {
   return {
     type: 'popup', id, value: clip(value), enabled: extra.enabled ?? true, label: clip(extra.label),
-    options: options.slice(0, NATIVE_SETTINGS_LIMITS.options).map(option => ({ value: clip(option.value), title: clip(option.title) })),
+    ...(extra.size ? { size: extra.size } : {}),
+    options: options.slice(0, NATIVE_SETTINGS_LIMITS.options).map(option => ({
+      value: clip(option.value), title: clip(option.title),
+      ...(option.icon ? { icon: clip(option.icon) } : {}),
+      ...(option.symbol ? { symbol: clip(option.symbol) } : {}),
+      ...(option.tone ? { tone: option.tone } : {}),
+    })),
   };
 }
 
@@ -100,7 +114,6 @@ export function generalBlocks(model: GeneralModel, t: TFunction): NativeSettings
     }),
     row('general:download', 'stacked', {
       title: t('settingsDialog.savePath'),
-      footnote: t('settingsDialog.tip'),
       controls: [
         field('general:download-path', model.downloadPath, {
           revision: model.downloadRevision, placeholder: t('settingsDialog.downloadFolderPath'), label: t('settingsDialog.savePath'),
@@ -110,7 +123,7 @@ export function generalBlocks(model: GeneralModel, t: TFunction): NativeSettings
     }),
     ...(model.coverCache.visible ? [row('general:cover-cache', 'inline', {
       title: t('settings.coverCache'),
-      detail: model.coverCache.error || t('settings.coverCacheDesc'),
+      detail: model.coverCache.error,
       detailTone: model.coverCache.error ? 'error' : 'secondary',
       controls: [
         { type: 'label', text: model.coverCache.size, tone: 'muted' } as NativeSettingsControl,
@@ -166,20 +179,16 @@ export interface PluginsModel {
 
 export function pluginsBlocks(model: PluginsModel, t: TFunction): NativeSettingsBlock[] {
   const blocks: NativeSettingsBlock[] = [
-    plain('plugins:intro', [
-      row('plugins:intro', 'inline', {
-        title: t('musicPlugins.description'),
-        tone: 'secondary',
-        controls: [button('plugins:install', t('musicPlugins.install'), { enabled: !model.busy && model.available })],
-      }),
-      ...(model.installError ? [message('plugins:install-error', model.installError, 'error')] : []),
-    ]),
     plain('plugins:installed', [
+      ...(model.installError ? [message('plugins:install-error', model.installError, 'error')] : []),
       ...(model.listError ? [message('plugins:list-error', model.listError, 'error')] : []),
       ...(!model.hasPlugins ? [note('plugins:empty', t('musicPlugins.empty'))] : []),
-    ], t('musicPlugins.installedTitle'), model.hasPlugins
-      ? [button('plugins:check-updates', t('pluginUpdates.check'), { enabled: !model.busy && model.available && !model.checkingUpdates })]
-      : []),
+    ], t('musicPlugins.installedTitle'), [
+      button('plugins:install', t('musicPlugins.install'), { enabled: !model.busy && model.available }),
+      ...(model.hasPlugins
+        ? [button('plugins:check-updates', t('pluginUpdates.check'), { enabled: !model.busy && model.available && !model.checkingUpdates })]
+        : []),
+    ]),
     ...model.cards.map(entry => card(`plugin:${entry.id}`, entry.rows)),
     plain('plugins:catalog', [
       ...(model.loadingCatalog ? [note('plugins:catalog-loading', t('musicPlugins.loading'))] : []),
@@ -432,7 +441,6 @@ export function updateRows(prefix: string, model: UpdateModel, t: TFunction): Na
         { value: 'prerelease', title: t('pluginUpdates.prerelease') },
       ], { enabled: !model.busy, label: t('pluginUpdates.channel') })],
     }));
-    rows.push(note(`${prefix}:hint`, t('pluginUpdates.sourceHint')));
   }
   rows.push(row(`${prefix}:save`, 'actions', {
     controls: [button(`${prefix}:save`, t('pluginUpdates.saveSource'), { enabled: !model.busy && !(needsValue && !model.value.trim()) })],
@@ -442,7 +450,48 @@ export function updateRows(prefix: string, model: UpdateModel, t: TFunction): Na
 
 // MARK: Cloud
 
+/** Folders listed inline stay inside one block's row budget. */
+const DRIVE_FOLDER_LIMIT = 120;
+
+/** The renderer-safe Drive form state; credentials and tokens never leave the main process. */
+export interface GDriveCloudModel {
+  clientId: string;
+  /** Secret being typed; empty once saved, since the stored one is never read back. */
+  clientSecret: string;
+  /** Replaces the field text even while it is being edited (after a save). */
+  revision: number;
+  hasStoredSecret: boolean;
+  isDirty: boolean;
+  isSaving: boolean;
+  isAuthorizing: boolean;
+  isBrowsing: boolean;
+  isSyncing: boolean;
+  authorized: boolean;
+  accountEmail: string;
+  /** The saved music folder; a sync needs one. */
+  folderId: string | null;
+  folderName: string | null;
+  /** Id of the folder the browser is showing; "use this folder" targets it. */
+  currentFolderId: string;
+  /** Path of the folder the browser is showing. */
+  breadcrumb: string;
+  folders: { id: string; name: string }[];
+  folderError: string;
+  /** e.g. "120/348"; empty while idle. */
+  syncProgress: string;
+  /** Localized failure of the last sync run; empty unless it failed. */
+  syncError: string;
+  message: { text: string; tone: 'success' | 'error' } | null;
+}
+
 export interface CloudModel {
+  source: CloudSourceKey;
+  /** 123Pan (WebDAV) is stored and reachable. */
+  webdavReady: boolean;
+  /** Drive is signed in with a music folder and reachable. */
+  driveReady: boolean;
+  /** The Drive panel exists at all; the browser build has no main process for it. */
+  driveAvailable: boolean;
   serverUrl: string;
   username: string;
   password: string;
@@ -451,18 +500,37 @@ export interface CloudModel {
   isTesting: boolean;
   isSaving: boolean;
   message: { text: string; tone: 'success' | 'error' } | null;
+  gdrive: GDriveCloudModel;
 }
 
-export function cloudBlocks(model: CloudModel, t: TFunction): NativeSettingsBlock[] {
+/** The switcher above the panels; a ready provider carries the green check. */
+function cloudSourceRow(model: CloudModel, t: TFunction): NativeSettingsRow {
+  const sources: NativeSettingsPopupOption[] = [
+    { value: 'webdav', title: t('settingsDialog.webdavTitle'), icon: 'source-123pan.png', ...(model.webdavReady ? { symbol: 'checkmark.circle.fill', tone: 'success' as const } : {}) },
+    ...(model.driveAvailable
+      ? [{ value: 'gdrive', title: t('settingsDialog.gdriveTitle'), icon: 'source-gdrive.png', ...(model.driveReady ? { symbol: 'checkmark.circle.fill', tone: 'success' as const } : {}) }]
+      : []),
+  ];
+  return row('cloud:source', 'inline', {
+    title: t('settingsDialog.cloudSource'),
+    controls: [popup('cloud:source', model.source, sources, { label: t('settingsDialog.cloudSource'), size: 'regular' })],
+  });
+}
+
+/** 123Pan, stored and spoken of as WebDAV underneath: server, account and app password. */
+function webdavRows(model: CloudModel, t: TFunction): NativeSettingsRow[] {
   const working = model.isTesting || model.isSaving;
-  const rows = [
+  return [
     row('cloud:url', 'stacked', {
-      controls: [field('cloud:url', model.serverUrl, { revision: model.revision, placeholder: 'https://webdav.123pan.cn/webdav', label: t('settingsDialog.webdavTitle') })],
+      title: t('settingsDialog.webdavServerUrl'),
+      controls: [field('cloud:url', model.serverUrl, { revision: model.revision, placeholder: 'https://webdav.123pan.cn/webdav', label: t('settingsDialog.webdavServerUrl') })],
     }),
     row('cloud:username', 'stacked', {
+      title: t('settingsDialog.webdavUsername'),
       controls: [field('cloud:username', model.username, { revision: model.revision, placeholder: t('settingsDialog.webdavUsername'), label: t('settingsDialog.webdavUsername') })],
     }),
     row('cloud:password', 'stacked', {
+      title: t('settingsDialog.webdavPassword'),
       controls: [field('cloud:password', model.password, { revision: model.revision, secure: true, placeholder: t('settingsDialog.webdavPassword'), label: t('settingsDialog.webdavPassword') })],
     }),
     row('cloud:save', 'inline', {
@@ -475,6 +543,107 @@ export function cloudBlocks(model: CloudModel, t: TFunction): NativeSettingsBloc
       ],
     }),
     ...(model.message ? [message('cloud:message', model.message.text, model.message.tone)] : []),
+  ];
+}
+
+/** OAuth client, account, music folder and sync; the same form the web card shows. */
+function driveRows(model: GDriveCloudModel, t: TFunction): NativeSettingsRow[] {
+  const selected = Boolean(model.folderId);
+  // Browsing into a folder is not choosing it: the two actions are separate rows.
+  const canUseFolder = model.authorized && !model.isBrowsing && model.currentFolderId !== model.folderId;
+  const rows: NativeSettingsRow[] = [
+    row('cloud:drive:client-id', 'stacked', {
+      title: t('settingsDialog.gdriveClientId'),
+      controls: [field('cloud:drive:client-id', model.clientId, {
+        revision: model.revision, placeholder: t('settingsDialog.gdriveClientIdPlaceholder'), label: t('settingsDialog.gdriveClientId'),
+      })],
+    }),
+    row('cloud:drive:client-secret', 'stacked', {
+      title: t('settingsDialog.gdriveClientSecret'),
+      controls: [field('cloud:drive:client-secret', model.clientSecret, {
+        revision: model.revision, secure: true, label: t('settingsDialog.gdriveClientSecret'),
+        placeholder: t(model.hasStoredSecret ? 'settingsDialog.gdriveClientSecretStored' : 'settingsDialog.gdriveClientSecretPlaceholder'),
+      })],
+    }),
+  ];
+  rows.push(row('cloud:drive:account', 'stacked', {
+    title: model.authorized
+      ? t('settingsDialog.gdriveAccountConnected', { account: model.accountEmail || t('settingsDialog.gdriveAccountUnknown') })
+      : t('settingsDialog.gdriveNotConnected'),
+    tone: model.authorized ? 'default' : 'secondary',
+    controls: [
+      button('cloud:drive:authorize', model.isAuthorizing
+        ? t('settingsDialog.gdriveAuthorizing')
+        : t(model.authorized ? 'settingsDialog.gdriveReauthorize' : 'settingsDialog.gdriveAuthorize'), {
+        style: model.authorized ? 'secondary' : 'primary', enabled: !model.isAuthorizing && !model.isSaving, symbol: 'person.crop.circle',
+      }),
+      button('cloud:drive:disconnect', t('settingsDialog.gdriveDisconnect'), { enabled: model.authorized && !model.isAuthorizing }),
+    ],
+  }));
+  // The browser's own toolbar keeps the path on its own line: the full width
+  // goes to the breadcrumb instead of being squeezed by the action button.
+  rows.push(row('cloud:drive:folder', 'stacked', {
+    title: t('settingsDialog.gdriveFolderTitle'),
+    detail: clip(model.breadcrumb),
+    controls: [
+      button('cloud:drive:folder-up', '', {
+        symbol: 'arrow.up', enabled: model.authorized && !model.isBrowsing, label: t('settingsDialog.gdriveFolderUp'),
+      }),
+      button('cloud:drive:folder-refresh', '', {
+        symbol: 'arrow.clockwise', enabled: model.authorized && !model.isBrowsing, label: t('settingsDialog.gdriveFolderRefresh'),
+      }),
+    ],
+  }));
+  if (!model.authorized) {
+    rows.push(note('cloud:drive:folder-signin', t('settingsDialog.gdriveFolderSignIn')));
+  } else if (model.isBrowsing && model.folders.length === 0) {
+    rows.push(row('cloud:drive:folder-busy', 'inline', { title: t('settingsDialog.gdriveFolderLoading'), controls: [SPINNER] }));
+  } else if (model.folders.length === 0 && !model.folderError) {
+    rows.push(note('cloud:drive:folder-empty', t('settingsDialog.gdriveFolderEmpty')));
+  }
+  for (const folder of model.folders.slice(0, DRIVE_FOLDER_LIMIT)) {
+    const id = `cloud:drive:folder:${folder.id}`;
+    rows.push(row(id, 'actions', { controls: [button(id, clip(folder.name) || folder.id, { symbol: 'folder', label: clip(t('settingsDialog.gdriveOpenFolder', { name: folder.name })) })] }));
+  }
+  if (model.folders.length > DRIVE_FOLDER_LIMIT) {
+    rows.push(note('cloud:drive:folder-more', t('settingsDialog.gdriveFolderLimited', { count: DRIVE_FOLDER_LIMIT })));
+  }
+  if (model.folderError) rows.push(message('cloud:drive:folder-error', t('settingsDialog.gdriveFolderError', { error: model.folderError }), 'error'));
+  // Choosing the folder is its own step, next to the folder it applies to.
+  // The label falls back to the id, like the sync gate: a folder saved without
+  // a name is still selected.
+  const folderLabel = model.folderName || model.folderId;
+  rows.push(row('cloud:drive:current-folder', 'inline', {
+    title: folderLabel
+      ? t('settingsDialog.gdriveCurrentFolder', { name: folderLabel })
+      : t('settingsDialog.gdriveNoFolder'),
+    detail: canUseFolder ? t('settingsDialog.gdriveUseFolderHint') : '',
+    tone: 'secondary',
+    controls: [button('cloud:drive:folder-use', t('settingsDialog.gdriveUseFolder'), {
+      symbol: 'checkmark', enabled: canUseFolder,
+    })],
+  }));
+  rows.push(row('cloud:drive:sync', 'inline', {
+    title: model.isSyncing && model.syncProgress ? t('settingsDialog.gdriveSyncProgress', { progress: model.syncProgress }) : '',
+    controls: [button('cloud:drive:sync', model.isSyncing ? t('settingsDialog.gdriveSyncing') : t('settingsDialog.gdriveSync'), {
+      symbol: 'arrow.triangle.2.circlepath',
+      // Without a music folder a sync can only fail: keep it disabled and say what is missing.
+      enabled: model.authorized && selected && !model.isSyncing && !model.isBrowsing,
+    })],
+  }));
+  if (model.authorized && !selected) rows.push(note('cloud:drive:sync-needs-folder', t('settingsDialog.gdriveSyncNeedsFolder')));
+  // One line per outcome: the sync failure lives in `syncError`, so `message`
+  // never repeats it.
+  if (model.syncError) rows.push(message('cloud:drive:sync-error', model.syncError, 'error'));
+  if (model.message) rows.push(message('cloud:drive:message', model.message.text, model.message.tone));
+  return rows;
+}
+
+/** One provider switcher, then only the selected provider's panel. */
+export function cloudBlocks(model: CloudModel, t: TFunction): NativeSettingsBlock[] {
+  const rows = [
+    cloudSourceRow(model, t),
+    ...(model.source === 'gdrive' ? driveRows(model.gdrive, t) : webdavRows(model, t)),
   ];
   return [card('cloud', rows)];
 }
@@ -499,7 +668,6 @@ export function focusBlocks(model: FocusModel, t: TFunction): NativeSettingsBloc
   const rows = [
     row('focus:amll', 'inline', {
       title: t('settings.focusAmllBackground'),
-      detail: t('settings.focusAmllBackgroundDesc'),
       controls: [toggle('focus:amll', model.amllBackground, { label: t('settings.focusAmllBackground') })],
     }),
     slider('focus:opacity', t('settings.bgBlurTrans'), model.opacity, [0, 1, 0.01], model.opacity.toFixed(2)),
@@ -512,7 +680,6 @@ export function focusBlocks(model: FocusModel, t: TFunction): NativeSettingsBloc
   if (model.canPreviewWelcome) {
     blocks.push(card('focus:welcome', [row('focus:welcome', 'inline', {
       title: t('settings.welcomePreview'),
-      detail: t('settings.welcomePreviewDesc'),
       controls: [button('focus:welcome', t('settings.welcomePreviewAction'))],
     })]));
   }
@@ -554,20 +721,19 @@ export function shortcutsBlocks(model: ShortcutsModel, t: TFunction): NativeSett
         title: t('settings.shortcuts.conflictWith', {
           key: model.displayKey(model.conflict.key), name: t(model.shortcuts[model.conflict.action]?.name || ''),
         }),
-        detail: t('settings.shortcuts.replaceHint'),
         tone: 'accent',
-        detailTone: 'muted',
         controls: [button(`${id}:replace`, t('settings.shortcuts.replace'), { style: 'primary' })],
       }));
     }
     return result;
   });
   return [
-    plain('shortcuts:legend', [row('shortcuts:legend', 'inline', {
-      title: t('settings.shortcuts.legend'),
-      tone: 'muted',
-      controls: [button('shortcuts:reset-all', t('settings.shortcuts.resetAll'))],
-    })]),
-    card('shortcuts', rows),
+    card('shortcuts', [
+      // The only copy above the list is the one action that applies to all of it.
+      row('shortcuts:reset-all', 'actions', {
+        controls: [button('shortcuts:reset-all', t('settings.shortcuts.resetAll'))],
+      }),
+      ...rows,
+    ]),
   ];
 }

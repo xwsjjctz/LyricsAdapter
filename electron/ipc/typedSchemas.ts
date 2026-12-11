@@ -5,6 +5,7 @@ import {
   userTrackRecordSchema,
 } from '../../src/shared/userDataSchema';
 import { libraryIndexSnapshotSchema } from '../../src/shared/libraryIndexSchema';
+import { isValidGDriveFileId } from '../../src/shared/gdrive';
 
 export { userDataSnapshotSchema } from '../../src/shared/userDataSchema';
 
@@ -50,6 +51,13 @@ const systemLyricsCoverUrlSchema = z.string().max(8192).refine(value => {
 }, 'Only cover and https artwork URLs are allowed');
 
 const webdavCredentialsSchema = z.enum(['stored', 'none']);
+
+const MAX_GDRIVE_RANGE_BYTES = 16 * 1024 * 1024;
+const MAX_GDRIVE_KNOWN_IDS = 50_000;
+const gdriveFileIdSchema = z.string().min(1).max(128).refine(
+  isValidGDriveFileId,
+  'Invalid Google Drive file ID',
+);
 
 // Title, artist and album tags; real ones are far shorter.
 const MAX_TRACK_TEXT = 1024;
@@ -105,6 +113,38 @@ export const typedIpcSchemas = {
     serverUrl: httpUrlSchema,
     username: z.string().min(1),
     password: z.string(),
+  }),
+  gdriveSaveConfig: z.object({
+    clientId: z.string().max(512).optional(),
+    clientSecret: z.string().max(512).optional(),
+    clearClientSecret: z.boolean().optional(),
+    folderId: z.union([gdriveFileIdSchema, z.literal(''), z.null()]).optional(),
+    folderName: z.string().max(512).nullable().optional(),
+  }),
+  gdriveDisconnect: z.object({
+    clearConfig: z.boolean().optional(),
+  }).optional(),
+  gdriveListFolders: z.object({
+    parentId: gdriveFileIdSchema.optional(),
+  }).optional(),
+  gdriveScanFolder: z.object({
+    folderId: gdriveFileIdSchema.optional(),
+  }).optional(),
+  gdriveRange: z.object({
+    fileId: gdriveFileIdSchema,
+    start: z.number().int().min(0),
+    end: z.number().int().min(0),
+  }).refine(
+    value => value.end >= value.start && (value.end - value.start + 1) <= MAX_GDRIVE_RANGE_BYTES,
+    `Invalid Google Drive byte range (max ${MAX_GDRIVE_RANGE_BYTES} bytes)`,
+  ),
+  gdriveText: z.object({
+    fileId: gdriveFileIdSchema,
+  }),
+  gdriveCheckChanges: z.object({
+    pageToken: z.string().trim().min(1).max(512),
+    knownFolderIds: z.array(gdriveFileIdSchema).max(MAX_GDRIVE_KNOWN_IDS),
+    knownFileIds: z.array(gdriveFileIdSchema).max(MAX_GDRIVE_KNOWN_IDS),
   }),
   systemLyricsState: z.object({
     trackId: z.string().max(4096).nullable(),

@@ -19,6 +19,8 @@ import {
 import { handleIpc } from './ipcMainTyped';
 import { collectImportableAudio } from '../services/audioFolderScan';
 import { IMPORTABLE_AUDIO_EXTENSIONS, type AudioPathScan } from '../../src/shared/audioFormats';
+import { gdriveAuth, GDriveAuthError } from '../services/gdriveAuth';
+import { gdriveClient } from '../services/gdriveClient';
 
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.flac', '.m4a', '.wav', '.ogg', '.aac']);
 const selectedAudioPaths = new Set<string>();
@@ -198,6 +200,127 @@ export function registerTypedIpcHandlers(): void {
     if (!parsed.ok) return parsed;
     const result = await doWebdavPropfind(parsed.data.serverUrl, basicAuthorization(parsed.data), '0');
     return result.ok ? ok(undefined) : result;
+  });
+
+  // ---- Google Drive BYO OAuth & API channels ------------------------------
+  const formatGDriveError = (error: unknown): string => {
+    if (error instanceof GDriveAuthError) {
+      return `[${error.code}] ${error.message}`;
+    }
+    return error instanceof Error ? error.message : String(error);
+  };
+
+  handleIpc('ipc:gdrive:getStatus', () => {
+    try {
+      return ok(gdriveAuth.getStatus());
+    } catch (error) {
+      return fail(formatGDriveError(error));
+    }
+  });
+
+  handleIpc('ipc:gdrive:saveConfig', (_event, payload: unknown) => {
+    const parsed = parsePayload(typedIpcSchemas.gdriveSaveConfig, payload);
+    if (!parsed.ok) return parsed;
+    try {
+      const before = gdriveAuth.getStatus();
+      const status = gdriveAuth.saveConfig(parsed.data);
+      // A scan started for the previous account/folder must not finish and be
+      // applied against the new configuration.
+      if (before.clientId !== status.clientId
+        || before.hasClientSecret !== status.hasClientSecret
+        || before.folderId !== status.folderId) {
+        gdriveClient.cancelScan();
+      }
+      return ok(status);
+    } catch (error) {
+      return fail(formatGDriveError(error));
+    }
+  });
+
+  handleIpc('ipc:gdrive:authorize', async () => {
+    try {
+      return ok(await gdriveAuth.authorize());
+    } catch (error) {
+      return fail(formatGDriveError(error));
+    }
+  });
+
+  handleIpc('ipc:gdrive:disconnect', async (_event, payload: unknown) => {
+    const parsed = parsePayload(typedIpcSchemas.gdriveDisconnect, payload);
+    if (!parsed.ok) return parsed;
+    // Stop any listing before the credentials it uses are revoked.
+    gdriveClient.cancelScan();
+    try {
+      return ok(await gdriveAuth.disconnect(parsed.data));
+    } catch (error) {
+      return fail(formatGDriveError(error));
+    }
+  });
+
+  handleIpc('ipc:gdrive:listFolders', async (_event, payload: unknown) => {
+    const parsed = parsePayload(typedIpcSchemas.gdriveListFolders, payload);
+    if (!parsed.ok) return parsed;
+    try {
+      const folders = await gdriveClient.listFolders(parsed.data?.parentId);
+      return ok({ folders });
+    } catch (error) {
+      return fail(formatGDriveError(error));
+    }
+  });
+
+  handleIpc('ipc:gdrive:scanFolder', async (_event, payload: unknown) => {
+    const parsed = parsePayload(typedIpcSchemas.gdriveScanFolder, payload);
+    if (!parsed.ok) return parsed;
+    const folderId = parsed.data?.folderId ?? gdriveAuth.getSelectedFolderId();
+    if (!folderId) {
+      return fail('No Google Drive music folder selected');
+    }
+    try {
+      // A new scan supersedes (aborts) the previous one inside the client.
+      return ok(await gdriveClient.scanAudioFiles(folderId));
+    } catch (error) {
+      return fail(formatGDriveError(error));
+    }
+  });
+
+  handleIpc('ipc:gdrive:cancelScan', () => {
+    try {
+      return ok({ cancelled: gdriveClient.cancelScan() });
+    } catch (error) {
+      return fail(formatGDriveError(error));
+    }
+  });
+
+  handleIpc('ipc:gdrive:getRange', async (_event, payload: unknown) => {
+    const parsed = parsePayload(typedIpcSchemas.gdriveRange, payload);
+    if (!parsed.ok) return parsed;
+    try {
+      const data = await gdriveClient.getRange(parsed.data.fileId, parsed.data.start, parsed.data.end);
+      return ok({ data });
+    } catch (error) {
+      return fail(formatGDriveError(error));
+    }
+  });
+
+  handleIpc('ipc:gdrive:getText', async (_event, payload: unknown) => {
+    const parsed = parsePayload(typedIpcSchemas.gdriveText, payload);
+    if (!parsed.ok) return parsed;
+    try {
+      const text = await gdriveClient.getTextFile(parsed.data.fileId);
+      return ok({ text });
+    } catch (error) {
+      return fail(formatGDriveError(error));
+    }
+  });
+
+  handleIpc('ipc:gdrive:checkChanges', async (_event, payload: unknown) => {
+    const parsed = parsePayload(typedIpcSchemas.gdriveCheckChanges, payload);
+    if (!parsed.ok) return parsed;
+    try {
+      return ok(await gdriveClient.checkChanges(parsed.data));
+    } catch (error) {
+      return fail(formatGDriveError(error));
+    }
   });
 
   logger.info('[TypedIPC] handlers registered');

@@ -7,11 +7,14 @@ import { settingsManager } from '@/services/storage/settingsManager';
 import { shortcutManager, type ShortcutAction } from '@/services/shortcuts';
 import type { MusicPluginInfo } from '@/shared/musicPlugin';
 import type { PluginUpdateSource } from '@/shared/pluginUpdate';
-import type { SettingsSectionId } from '@/types/settingsPanel';
+import type { SettingsFocusBlock, SettingsSectionId } from '@/types/settingsPanel';
 import type { NativeSettingsAction, NativeSettingsBlock, NativeSettingsDialog, NativeSettingsRow, NativeSettingsState } from '@/types/nativeSettings';
 import { useDocumentDarkMode } from '../../../hooks/useNativePalette';
+import { useCloudSourceHealthState } from '../../../hooks/useCloudSourceHealth';
 import { dispatchForwardedShortcut } from '../../palette/nativePaletteState';
 import { useShortcutEditor, type RecordedKey } from '../ShortcutsSettings';
+import { isCloudProviderReady, pickCloudSource, type CloudSourceKey } from '../cloudSourceSelection';
+import { useGDriveSettings } from '../hooks/useGDriveSettings';
 import { useWebdavSettings } from '../hooks/useWebdavSettings';
 import { useFocusModeSettings } from '../sections/FocusModeSection';
 import { useCoverCache, useDownloadPath, useGeneralSettings } from '../sections/GeneralSection';
@@ -28,6 +31,8 @@ import { useNativeSettingsSurface } from './useNativeSettingsSurface';
 
 interface NativeSettingsProps {
   initialSection: SettingsSectionId;
+  /** Cloud panel a connect guide asked for; it also selects that source. */
+  initialBlock?: SettingsFocusBlock | null;
   onClose: () => void;
   /** Closes settings and shows the first-launch welcome page. */
   onPreviewWelcome: () => void;
@@ -72,7 +77,7 @@ export default function NativeSettings(props: NativeSettingsProps) {
   return <NativeSettingsSheet {...props} onFailed={fail} />;
 }
 
-function NativeSettingsSheet({ initialSection, onClose, onPreviewWelcome, onFailed, prewarm = false, onPrewarmed }: NativeSettingsProps & { onFailed: () => void }) {
+function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onPreviewWelcome, onFailed, prewarm = false, onPrewarmed }: NativeSettingsProps & { onFailed: () => void }) {
   const { t, i18n } = useTranslation();
   const api = getDesktopAPI()?.ipc?.nativeSettings;
   const darkMode = useDocumentDarkMode();
@@ -82,6 +87,15 @@ function NativeSettingsSheet({ initialSection, onClose, onPreviewWelcome, onFail
   const download = useDownloadPath();
   const [downloadRevision, setDownloadRevision] = useState(0);
   const webdav = useWebdavSettings();
+  // The prewarmed sheet is never seen, so its Drive status and listing wait for the real open.
+  const gdrive = useGDriveSettings(!prewarm);
+  // Which cloud provider's panel the tab shows; null follows the stored setup.
+  const [pickedCloudSource, setPickedCloudSource] = useState<CloudSourceKey | null>(initialBlock);
+  useEffect(() => { if (initialBlock) setPickedCloudSource(initialBlock); }, [initialBlock]);
+  const cloudHealth = useCloudSourceHealthState();
+  // A saved Drive secret is never read back, so a new revision clears the field
+  // once the main process has stored (or replaced) it.
+  const [gdriveRevision, setGdriveRevision] = useState(0);
   const focus = useFocusModeSettings();
   const editor = useShortcutEditor();
   // A prewarmed sheet is never seen, so nothing it shows is fetched (the plugin catalog).
@@ -137,6 +151,12 @@ function NativeSettingsSheet({ initialSection, onClose, onPreviewWelcome, onFail
   }, []);
 
   const updater = general.updater;
+  const cloudSource = pickedCloudSource ?? pickCloudSource({
+    webdavConfigured: webdav.configured,
+    driveConfigured: Boolean(gdrive.status?.authorized && gdrive.folderId),
+    driveAvailable: gdrive.available,
+  });
+  const syncProgress = gdrive.syncState.total > 0 ? `${gdrive.syncState.loaded}/${gdrive.syncState.total}` : '';
   const blocks: Record<SettingsSectionId, NativeSettingsBlock[]> = {
     general: generalBlocks({
       language: i18n.language,
@@ -185,6 +205,12 @@ function NativeSettingsSheet({ initialSection, onClose, onPreviewWelcome, onFail
       directoryError: manager.openDirectoryError ?? '',
     }, t),
     cloud: cloudBlocks({
+      source: cloudSource,
+      // A green check needs a confirmed connection, as on Android: an unprobed or
+      // failing source stays unchecked even when it is configured.
+      webdavReady: isCloudProviderReady(webdav.configured, cloudHealth.webdav),
+      driveReady: isCloudProviderReady(Boolean(gdrive.status?.authorized && gdrive.folderId), cloudHealth.gdrive),
+      driveAvailable: gdrive.available,
       serverUrl: webdav.serverUrl,
       username: webdav.username,
       password: webdav.password,
@@ -193,6 +219,28 @@ function NativeSettingsSheet({ initialSection, onClose, onPreviewWelcome, onFail
       isTesting: webdav.isTesting,
       isSaving: webdav.isSaving,
       message: webdav.message,
+      gdrive: {
+        clientId: gdrive.clientId,
+        clientSecret: gdrive.clientSecret,
+        revision: gdriveRevision,
+        hasStoredSecret: gdrive.hasStoredSecret,
+        isDirty: gdrive.isDirty,
+        isSaving: gdrive.isSaving,
+        isAuthorizing: gdrive.isAuthorizing,
+        isBrowsing: gdrive.isBrowsing,
+        isSyncing: gdrive.isSyncing,
+        authorized: Boolean(gdrive.status?.authorized),
+        accountEmail: gdrive.status?.accountEmail ?? '',
+        folderId: gdrive.folderId,
+        folderName: gdrive.folderName,
+        currentFolderId: gdrive.currentFolderId,
+        breadcrumb: gdrive.crumbs.map(crumb => crumb.name).join(' / '),
+        folders: gdrive.folders.map(item => ({ id: item.id, name: item.name })),
+        folderError: gdrive.folderError ?? '',
+        syncProgress,
+        syncError: gdrive.syncError,
+        message: gdrive.message,
+      },
     }, t),
     focus: focusBlocks({
       amllBackground: focus.amllBackground,
@@ -242,8 +290,8 @@ function NativeSettingsSheet({ initialSection, onClose, onPreviewWelcome, onFail
       title: t(entry.titleKey),
       navTitle: t(entry.navKey),
       symbol: SECTION_SYMBOLS[entry.id],
-      // The WebDAV draft is kept while the sheet is open; the dot shows it is waiting.
-      unsaved: entry.id === 'cloud' && webdav.isDirty,
+      // A credential draft in the cloud tab is kept while the sheet is open; the dot shows it is waiting.
+      unsaved: entry.id === 'cloud' && (webdav.isDirty || gdrive.isDirty),
       blocks: blocks[entry.id],
     })),
     dialog,
@@ -311,10 +359,25 @@ function NativeSettingsSheet({ initialSection, onClose, onPreviewWelcome, onFail
         return;
       case 'plugins:refresh': manager.setReload(value => value + 1); return;
       case 'plugins:open-directory': void manager.change('directory', () => desktop!.musicPluginOpenDirectory!()); return;
+      case 'cloud:source':
+        if (action.type === 'popup') setPickedCloudSource(action.text === 'gdrive' ? 'gdrive' : 'webdav');
+        return;
       case 'cloud:url': if (action.type === 'field') webdav.setServerUrl(action.text); return;
       case 'cloud:username': if (action.type === 'field') webdav.setUsername(action.text); return;
       case 'cloud:password': if (action.type === 'field') webdav.setPassword(action.text); return;
       case 'cloud:save': void webdav.handleSave(); return;
+      case 'cloud:drive:client-id': if (action.type === 'field') gdrive.setClientId(action.text); return;
+      case 'cloud:drive:client-secret': if (action.type === 'field') gdrive.setClientSecret(action.text); return;
+      case 'cloud:drive:authorize':
+        void gdrive.authorize().then(() => setGdriveRevision(value => value + 1));
+        return;
+      case 'cloud:drive:disconnect':
+        void gdrive.disconnect().then(() => setGdriveRevision(value => value + 1));
+        return;
+      case 'cloud:drive:folder-up': void gdrive.goToParent(); return;
+      case 'cloud:drive:folder-refresh': void gdrive.refreshFolders(); return;
+      case 'cloud:drive:folder-use': void gdrive.selectCurrentFolder(); return;
+      case 'cloud:drive:sync': void gdrive.syncNow(); return;
       case 'focus:amll': void settingsManager.setFocusAmllBackgroundEnabled(action.value === 1); return;
       case 'focus:opacity': focus.changeOpacity(action.value); return;
       case 'focus:blur': void settingsManager.setFocusBgBlurRadius(action.value); return;
@@ -323,6 +386,11 @@ function NativeSettingsSheet({ initialSection, onClose, onPreviewWelcome, onFail
       case 'focus:welcome': onPreviewWelcome(); return;
       case 'shortcuts:reset-all': editor.setShowResetConfirm(true); return;
       default:
+        if (action.id.startsWith('cloud:drive:folder:')) {
+          const folder = gdrive.folders.find(item => item.id === action.id.slice('cloud:drive:folder:'.length));
+          if (folder) void gdrive.enterFolder(folder);
+          return;
+        }
         if (action.id.startsWith('catalog:') && action.id.endsWith(':download')) {
           const id = action.id.slice('catalog:'.length, -':download'.length);
           void manager.change(downloadKey(id), () => desktop!.musicPluginDownload!(id));

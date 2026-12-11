@@ -1,6 +1,8 @@
 // 封面 URL 工具。cover:// 由主进程实际降采样；已知支持尺寸参数的
 // 在线音乐 CDN 则在请求 URL 上选择目标尺寸，避免先解码 800px+ 原图。
 
+import type { CloudSourceId } from '../../shared/cloudSources';
+
 const COVER_PROTOCOL = 'cover://';
 
 // Shared fallback for tracks without artwork: a square, full-bleed crop of the
@@ -8,15 +10,25 @@ const COVER_PROTOCOL = 'cover://';
 // parsed as a URL or handed to the main process (app:// is fetchable there).
 const DEFAULT_COVER_FILE = 'default-cover.jpg';
 
-function resolveDefaultCoverUrl(): string {
+const CLOUD_SOURCE_ICON_FILES: Record<CloudSourceId, string> = {
+  webdav: 'source-123pan.png',
+  gdrive: 'source-gdrive.png',
+};
+
+function resolveBundledAssetUrl(fileName: string): string {
   try {
-    return new URL(DEFAULT_COVER_FILE, document.baseURI).href;
+    return new URL(fileName, document.baseURI).href;
   } catch {
-    return `/${DEFAULT_COVER_FILE}`;
+    return `/${fileName}`;
   }
 }
 
-export const DEFAULT_COVER_ARTWORK_URL = resolveDefaultCoverUrl();
+export const DEFAULT_COVER_ARTWORK_URL = resolveBundledAssetUrl(DEFAULT_COVER_FILE);
+
+/** Bundled artwork icon for a cloud provider list (123Pan / Google Drive). */
+export function resolveCloudSourceIconUrl(source: CloudSourceId): string {
+  return resolveBundledAssetUrl(CLOUD_SOURCE_ICON_FILES[source]);
+}
 
 // Older builds stored a random picsum.photos photo as the cover of tracks
 // without artwork. Those are placeholders too, not the track's real cover.
@@ -59,6 +71,19 @@ export function sanitizePersistedCoverUrl(url: string | undefined | null): strin
   }
   if (isPlaceholderCoverUrl(url)) return '';
   return url;
+}
+
+/**
+ * The cover-file id inside a persisted `cover://<id>.<ext>?v=...` URL.
+ * Startup cleanup keeps these ids verbatim, so a cover written by an older id
+ * scheme is still recognized even when the current hash would differ.
+ */
+export function coverFileIdFromUrl(url: string | undefined | null): string | null {
+  if (!url || !url.startsWith(COVER_PROTOCOL)) return null;
+  const resource = url.slice(COVER_PROTOCOL.length).split('?')[0] ?? '';
+  const lastDot = resource.lastIndexOf('.');
+  const id = (lastDot > 0 ? resource.slice(0, lastDot) : resource).trim();
+  return id.length > 0 ? id : null;
 }
 
 /**

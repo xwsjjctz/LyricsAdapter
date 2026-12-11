@@ -47,6 +47,15 @@ import type { OnlineLyricsResult } from './onlineMusic';
 import type { QQCredential } from './qqCredential';
 import type { UpdaterState } from './updater';
 import type { WindowChromeAppearance } from './windowsChrome';
+import type {
+  GDriveChangesCheckPayload,
+  GDriveChangesCheckResult,
+  GDriveDisconnectOptions,
+  GDriveFolderItem,
+  GDriveSaveConfigPayload,
+  GDriveScanResult,
+  GDriveStatus,
+} from './gdrive';
 
 // ---- Payload and result shapes of the positional channels -----------------
 
@@ -158,6 +167,17 @@ export interface IpcInvokeContract {
   'ipc:webdav:mkcol': [[payload: WebdavRequest], IpcResult<{ status: number }>];
   /** Checks an account the user has typed but not saved yet. */
   'ipc:webdav:test': [[payload: WebdavAccountProbe], IpcResult<void>];
+  'ipc:gdrive:getStatus': [[], IpcResult<GDriveStatus>];
+  'ipc:gdrive:saveConfig': [[payload: GDriveSaveConfigPayload], IpcResult<GDriveStatus>];
+  'ipc:gdrive:authorize': [[], IpcResult<GDriveStatus>];
+  'ipc:gdrive:disconnect': [[payload?: GDriveDisconnectOptions], IpcResult<GDriveStatus>];
+  'ipc:gdrive:listFolders': [[payload?: { parentId?: string | undefined }], IpcResult<{ folders: GDriveFolderItem[] }>];
+  'ipc:gdrive:scanFolder': [[payload?: { folderId?: string | undefined }], IpcResult<GDriveScanResult>];
+  /** Aborts the folder scan running in the main process (config/folder change, supersede). */
+  'ipc:gdrive:cancelScan': [[], IpcResult<{ cancelled: boolean }>];
+  'ipc:gdrive:getRange': [[payload: { fileId: string; start: number; end: number }], IpcResult<{ data: ArrayBuffer }>];
+  'ipc:gdrive:getText': [[payload: { fileId: string }], IpcResult<{ text: string }>];
+  'ipc:gdrive:checkChanges': [[payload: GDriveChangesCheckPayload], IpcResult<GDriveChangesCheckResult>];
   'ipc:settings:get': [[payload: { key: string }], IpcResult<string | undefined>];
   'ipc:settings:getAll': [[], IpcResult<Record<string, string>>];
   'ipc:settings:set': [[payload: { key: string; value: string }], IpcResult<void>];
@@ -191,7 +211,10 @@ export interface IpcInvokeContract {
   ];
   'fetch-cover-base64': [[url: string], OperationResult & { dataUrl?: string }];
   'set-online-cookie': [[source: string, cookie: string], void];
-  'run-startup-cleanup': [[activeTrackIds: string[]], OperationResult & { message?: string; exitCode?: number | null }];
+  'run-startup-cleanup': [
+    [activeTrackIds: string[], activeCoverIds?: string[]],
+    OperationResult & { message?: string; exitCode?: number | null },
+  ];
   'notification:show': [[payload: AppNotificationPayload], { ok: boolean; reason?: string }];
   'updater:state': [[], UpdaterState];
   'updater:check': [[], { ok: boolean; reason?: string }];
@@ -200,6 +223,8 @@ export interface IpcInvokeContract {
   'cover-cache:info': [[], CoverCacheInfo];
   /** Empties the cache and reports what is left. */
   'cover-cache:clear': [[], CoverCacheInfo];
+  /** Whether a stored cover file still exists (used to self-heal dead cover URLs). */
+  'cover-exists': [[payload: { id: string }], IpcResult<{ exists: boolean }>];
 
   // ---- Plugin host ----
   'plugin-host-info': [[], PluginHostInfo];

@@ -334,7 +334,10 @@ const PosterWall: React.FC<PosterWallProps> = ({
       onScroll={handleScroll}
     >
       {isEmpty ? (
-        <div className="poster-wall__status" style={{ color: 'var(--theme-text-muted)' }}>
+        <div
+          className="poster-wall__status"
+          style={{ color: 'var(--theme-text-muted)', '--wall-bottom-inset': `${bottomInset}px` } as React.CSSProperties}
+        >
           {!loading && emptyContent ? emptyContent : <p>{loading ? loadingLabel : emptyLabel}</p>}
         </div>
       ) : (

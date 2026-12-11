@@ -95,12 +95,8 @@ export default function FocusModeSection({ theme }: { theme: SettingsTheme }) {
         <div className="settings-row" style={{ borderColor: colors.borderLight }}>
           <div className="min-w-0">
             <div className="settings-row__label" style={{ color: colors.textSecondary }}>{t('settings.focusAmllBackground')}</div>
-            <div id="focus-amll-background-description" className="mt-0.5 text-xs" style={{ color: colors.textMuted }}>
-              {t('settings.focusAmllBackgroundDesc')}
-            </div>
           </div>
           <Switch checked={amllBackground} label={t('settings.focusAmllBackground')}
-            describedBy="focus-amll-background-description"
             onChange={enabled => { void settingsManager.setFocusAmllBackgroundEnabled(enabled); }} />
         </div>
         <RangeRow theme={theme} label={t('settings.bgBlurTrans')} value={opacity} min={0} max={1} step={0.01}
@@ -119,12 +115,8 @@ export default function FocusModeSection({ theme }: { theme: SettingsTheme }) {
           <div className="settings-row" style={{ borderColor: colors.borderLight }}>
             <div className="min-w-0">
               <div className="settings-row__label" style={{ color: colors.textSecondary }}>{t('settings.focusEnhancedFontEnabled')}</div>
-              <div id="focus-enhanced-font-description" className="mt-0.5 text-xs" style={{ color: colors.textMuted }}>
-                {t('settings.focusEnhancedFontEnabledDesc')}
-              </div>
             </div>
             <Switch checked={enhancedFont} label={t('settings.focusEnhancedFontEnabled')}
-              describedBy="focus-enhanced-font-description"
               onChange={enabled => { void settingsManager.setFocusEnhancedFontEnabled(enabled); }} />
           </div>
         )}

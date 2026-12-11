@@ -101,6 +101,29 @@ test('macOS settings are an AppKit sheet on the palette Liquid Glass that edits 
     await probe('native-settings-focus:font-size', 36);
     await expect.poll(() => setting('la_focus_lyrics_font_size')).toBe('36');
 
+    // The cloud card fills the sheet even in rows whose controls are only buttons: a row of
+    // them once hugged its content and squeezed the card, and the source title with it.
+    await probe('native-settings-nav', SECTIONS.indexOf('cloud'));
+    await expect.poll(() => selected('cloud')).toBe(true);
+    await probe('native-settings-cloud:source', 1);
+    await expect.poll(async () => (await item('native-settings-row-cloud:drive:account'))?.hidden).toBe(false);
+    const card = (await item('native-settings-card-cloud'))!;
+    const fieldRow = (await item('native-settings-row-cloud:drive:client-id'))!;
+    const field = (await item('native-settings-cloud:drive:client-id'))!;
+    const account = (await item('native-settings-row-cloud:drive:account'))!;
+    const authorize = (await item('native-settings-cloud:drive:authorize'))!;
+    const folder = (await item('native-settings-row-cloud:drive:folder'))!;
+    // The sheet is 640 wide; its list insets leave a card this wide, both field and button rows.
+    expect(card.width).toBeGreaterThan(560);
+    expect(fieldRow.width).toBeCloseTo(card.width, 0);
+    expect(account.width).toBeCloseTo(card.width, 0);
+    expect(folder.width).toBeCloseTo(card.width, 0);
+    // A field row keeps spanning the card, and its field takes the width.
+    expect(field.width).toBeGreaterThan(card.width - 40);
+    // A button row keeps its buttons at their natural width on the leading side.
+    expect(authorize.x - account.x).toBeLessThan(20);
+    expect(authorize.width).toBeLessThan(card.width / 2);
+
     // Placed like the palette: 640 wide, 14% from the top, at most 560 tall or 72% of the window.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => !win.getParentWindow())!.setSize(900, 650));
     const frame = async () => {

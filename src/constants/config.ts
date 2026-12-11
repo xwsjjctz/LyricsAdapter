@@ -19,7 +19,7 @@ export const STORAGE = {
   DB_NAME: 'lyrics-adapter-db',
 
   /** IndexedDB database version */
-  DB_VERSION: 4,
+  DB_VERSION: 5,
 } as const;
 
 /**

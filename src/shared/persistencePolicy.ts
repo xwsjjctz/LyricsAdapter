@@ -8,6 +8,17 @@ const SENSITIVE_SETTING_KEYS = new Set([
   'qq_music_cookie',
   'qq_music_credential',
   'netease_cookie',
+  'gdrive-config',
+  'gdrive-oauth-tokens',
+]);
+
+/**
+ * Sensitive keys that belong exclusively to the main process and must never be
+ * returned to or mutated by the renderer through generic settings/userData IPC.
+ */
+const MAIN_PROCESS_ONLY_SETTING_KEYS = new Set([
+  'gdrive-config',
+  'gdrive-oauth-tokens',
 ]);
 
 /** Replaceable runtime caches that belong in the application data directory. */
@@ -61,6 +72,16 @@ const LEGACY_MIGRATABLE_SETTING_KEYS = new Set([
 
 export function isSensitiveSettingKey(key: string): boolean {
   return SENSITIVE_SETTING_KEYS.has(key) || /^music-plugin:[a-z][a-z0-9-]*:secret:/.test(key);
+}
+
+export function isMainProcessOnlySettingKey(key: string): boolean {
+  return MAIN_PROCESS_ONLY_SETTING_KEYS.has(key);
+}
+
+export function filterRendererVisibleSettings(entries: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(entries).filter(([key]) => !isMainProcessOnlySettingKey(key)),
+  );
 }
 
 export function isReplaceableCacheSettingKey(key: string): boolean {

@@ -3,14 +3,15 @@ import { useTranslation } from 'react-i18next';
 import ShortcutsSettings from './ShortcutsSettings';
 import { useSectionScroll } from './hooks/useSectionScroll';
 import { useWebdavSettings } from './hooks/useWebdavSettings';
+import { useGDriveSettings } from './hooks/useGDriveSettings';
+import CloudSection from './sections/CloudSection';
 import FocusModeSection from './sections/FocusModeSection';
 import GeneralSection from './sections/GeneralSection';
 import MusicPluginManager from './sections/MusicPluginManager';
-import WebdavSection from './sections/WebdavSection';
 import WelcomePreviewSetting from './sections/WelcomePreviewSetting';
 import { useCurrentTheme, useSettingsTheme } from './shared';
 
-import type { SettingsSectionId } from '../../types/settingsPanel';
+import type { SettingsFocusBlock, SettingsSectionId } from '../../types/settingsPanel';
 export type { SettingsSectionId } from '../../types/settingsPanel';
 
 /** `navKey` labels the short link in the bar; `titleKey` heads the section in the list. */
@@ -26,6 +27,8 @@ const SECTION_IDS = SETTINGS_SECTIONS.map(entry => entry.id);
 
 interface SettingsViewProps {
   initialSection?: SettingsSectionId | undefined;
+  /** Cloud card to reveal when the sheet opens (Google Drive or WebDAV). */
+  initialBlock?: SettingsFocusBlock | null;
   onClose: () => void;
   usePaletteMaterial?: boolean;
   /** Shows the first-launch welcome page; absent where there is no player to show it in. */
@@ -37,17 +40,29 @@ interface SettingsViewProps {
  * list of fixed height, with a bar that jumps to a section and follows the one being read.
  * Esc, the close button or a click outside returns to the wall.
  */
-export default function SettingsView({ initialSection = 'general', onClose, usePaletteMaterial = false, onPreviewWelcome }: SettingsViewProps) {
+export default function SettingsView({ initialSection = 'general', initialBlock = null, onClose, usePaletteMaterial = false, onPreviewWelcome }: SettingsViewProps) {
   const { t } = useTranslation();
   const themeUtils = useSettingsTheme(useCurrentTheme());
   const webdav = useWebdavSettings();
-  // The WebDAV draft is kept while the sheet is open; the dot shows it is waiting.
-  const unsaved: Partial<Record<SettingsSectionId, boolean>> = { cloud: webdav.isDirty };
+  const gdrive = useGDriveSettings();
+  // The cloud drafts (WebDAV + Google Drive) are kept while the sheet is open;
+  // the dot shows one is waiting.
+  const unsaved: Partial<Record<SettingsSectionId, boolean>> = { cloud: webdav.isDirty || gdrive.isDirty };
   const sheetRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const { active, scrollTo } = useSectionScroll(contentRef, SECTION_IDS, initialSection);
 
   useEffect(() => { sheetRef.current?.focus(); }, []);
+
+  // The cloud connect guide asks for the Drive or 123Pan panel specifically;
+  // CloudSection selects it and scrolls it into view once the sheet has laid out.
+  useEffect(() => {
+    if (!initialBlock) return;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(`settings-block-${initialBlock}`)?.scrollIntoView({ block: 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialBlock]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -59,22 +74,7 @@ export default function SettingsView({ initialSection = 'general', onClose, useP
   const content: Record<SettingsSectionId, ReactNode> = {
     general: <GeneralSection theme={themeUtils} />,
     plugins: <MusicPluginManager theme={themeUtils} />,
-    cloud: (
-      <WebdavSection
-        theme={themeUtils}
-        serverUrl={webdav.serverUrl}
-        username={webdav.username}
-        password={webdav.password}
-        message={webdav.message}
-        isTesting={webdav.isTesting}
-        isSaving={webdav.isSaving}
-        isDirty={webdav.isDirty}
-        setServerUrl={webdav.setServerUrl}
-        setUsername={webdav.setUsername}
-        setPassword={webdav.setPassword}
-        onSave={webdav.handleSave}
-      />
-    ),
+    cloud: <CloudSection theme={themeUtils} webdav={webdav} gdrive={gdrive} initialBlock={initialBlock} />,
     focus: (
       <div className="space-y-5">
         <FocusModeSection theme={themeUtils} />

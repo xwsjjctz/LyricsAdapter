@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsView from '@/components/settings/SettingsView';
 import i18n from '@/services/i18n';
@@ -52,6 +52,16 @@ describe('SettingsView sheet', () => {
     fireEvent.click(screen.getByRole('button', { name: i18n.t('common.close') }));
     fireEvent.mouseDown(screen.getByRole('dialog').parentElement!);
     expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it('names the WebDAV provider 123Pan and keeps the browser build to one cloud panel', () => {
+    render(<SettingsView onClose={vi.fn()} />);
+    const cloud = screen.getByRole('region', { name: i18n.t('settings.nav.cloud') });
+    // No desktop bridge here, so Drive has no panel and the switcher is a plain label.
+    expect(within(cloud).queryByRole('combobox', { name: i18n.t('settingsDialog.cloudSource') })).toBeNull();
+    expect(within(cloud).getByText('123Pan')).toBeInTheDocument();
+    expect(within(cloud).getByLabelText(i18n.t('settingsDialog.webdavServerUrl'))).toBeInTheDocument();
+    expect(within(cloud).queryByLabelText(i18n.t('settingsDialog.gdriveClientId'))).toBeNull();
   });
 
   it('keeps clicks inside the sheet from closing it', () => {

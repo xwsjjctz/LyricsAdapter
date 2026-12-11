@@ -82,8 +82,7 @@ describe('native settings sheet', () => {
     expect(bridge.updateNativeSettings).toHaveBeenCalledWith(state());
   });
 
-  it('accepts only https links and PNG data images', () => {
-    const { bridge, invoke } = setup();
+  it('accepts only https links and PNG data images', () => {    const { bridge, invoke } = setup();
     invoke('start');
     const link = (url: string): NativeSettingsControl => ({ type: 'link', id: 'plugins:repository', title: 'Repository', url });
     const image = (source: string): NativeSettingsControl => ({ type: 'image', id: 'qr', source, size: 128, label: 'QR' });
@@ -93,6 +92,23 @@ describe('native settings sheet', () => {
     expect(invoke('update', state([row([image('data:image/svg+xml;base64,PHN2Zz4=')])])).ok).toBe(false);
     expect(bridge.updateNativeSettings).not.toHaveBeenCalled();
     expect(invoke('update', state([row([link('https://example.com/plugins'), image('data:image/png;base64,iVBORw0KGgo=')])])).ok).toBe(true);
+  });
+
+  it('accepts a decorated popup and rejects a malformed one', () => {
+    const { invoke } = setup();
+    invoke('start');
+    const source = (overrides: Partial<Extract<NativeSettingsControl, { type: 'popup' }>>) => ({
+      type: 'popup', id: 'cloud:source', value: 'webdav', enabled: true, label: 'Cloud source', size: 'regular',
+      options: [
+        { value: 'webdav', title: '123Pan', symbol: 'checkmark.circle.fill', tone: 'success' },
+        { value: 'gdrive', title: 'Google Drive' },
+      ],
+      ...overrides,
+    }) as NativeSettingsControl;
+    expect(invoke('update', state([row([source({})])])).ok).toBe(true);
+    // A size or a tone outside the schema is refused outright, never half applied.
+    expect(invoke('update', state([row([source({ size: 'huge' as 'regular' })])])).ok).toBe(false);
+    expect(invoke('update', state([row([source({ options: [{ value: 'webdav', title: '123Pan', tone: 'shiny' as 'success' }] })])])).ok).toBe(false);
   });
 
   it('hides the sheet when settings close and removes it when the page reloads', () => {

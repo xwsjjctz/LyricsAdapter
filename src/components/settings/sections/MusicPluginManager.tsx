@@ -113,17 +113,12 @@ export default function MusicPluginManager({ theme }: { theme: SettingsTheme }) 
   const { colors } = theme;
   return (
     <div ref={rootRef} className="space-y-6" data-testid="music-plugin-manager">
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="min-w-0 flex-1 text-xs" style={{ color: colors.textSecondary }}>{t('musicPlugins.description')}</p>
-          <Button size="sm" disabled={!!busy || !api} onClick={() => void change('install', () => api!.musicPluginInstall!())}>{t('musicPlugins.install')}</Button>
-        </div>
-        {installError && <SettingsMessage tone="error">{installError}</SettingsMessage>}
-      </div>
+      {installError && <SettingsMessage tone="error">{installError}</SettingsMessage>}
       {/* A failed update reports itself in the plugin's update status, so the card shows only the rest. */}
       <InstalledPluginList theme={theme} plugins={plugins} updates={updates} busy={busy} available={!!api}
         listError={errorFor('updates') ?? (loadError || updateError || undefined)}
         errorFor={id => errorFor(`enable:${id}`, `source:${id}`)}
+        onInstall={() => void change('install', () => api!.musicPluginInstall!())}
         onCheckUpdates={() => void change('updates', async () => { setUpdates(await api!.pluginCheckUpdates!()); })}
         onSetEnabled={(plugin, enabled) => void change(`enable:${plugin.id}`, () => api!.musicPluginSetEnabled!(plugin.id, enabled))}
         onUninstall={plugin => { setFailure(null); setUninstalling(plugin); }}

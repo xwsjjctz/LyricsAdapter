@@ -126,7 +126,7 @@ LyricsAdapter is an Electron + React 18 + Vite music player. `@/` maps to `src/`
   `useLibraryState(selector)`. `useLibrarySlots` defines the writers and the controllers
   use them. These existing flows also receive writers from `AppContent` and write
   directly: `useImport` (local import, cloud upload), `useLibraryCloudSync` (WebDAV
-  scan results), `useOnlineMusicIntegration` (merging uploads into `cloud`),
+  scan results), `useGoogleDriveSync` (Google Drive scan results), `useOnlineMusicIntegration` (merging uploads into `cloud`),
   `useLibraryActions` (file reload), `useLibraryLoad` (startup restore) and
   `usePlayback` (duration, lazily loaded `audioUrl`, cached lyrics on the playing
   track). Do not add writers outside the controllers; components never write slots.

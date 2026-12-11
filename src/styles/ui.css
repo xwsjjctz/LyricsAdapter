@@ -536,6 +536,104 @@
   font-size: 0.85rem;
 }
 
+/* Cloud source switcher: one trigger, and a list drawn in a portal. */
+.settings-source {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-source__label {
+  padding-left: 2px;
+  font-size: 0.8rem;
+}
+
+.settings-source__trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.9rem;
+  text-align: left;
+}
+
+.settings-source__trigger[role='combobox'] {
+  cursor: pointer;
+}
+
+.settings-source__icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.settings-source__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The configured-and-reachable mark; the same green as the signed-in check. */
+.settings-source__ready {
+  flex-shrink: 0;
+  color: #22c55e;
+  font-size: 1.05rem;
+}
+
+.settings-source__chevron {
+  flex-shrink: 0;
+  color: var(--theme-text-muted);
+  font-size: 1.1rem;
+}
+
+.settings-source__trigger:focus-visible,
+.settings-source__menu:focus-visible {
+  outline: 2px solid var(--theme-primary);
+  outline-offset: 2px;
+}
+
+/* Fixed and portalled: the sheet's scrolling list can never clip it. */
+.settings-source__menu {
+  position: fixed;
+  z-index: 250;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--theme-text-primary) 14%, transparent);
+  border-radius: var(--theme-surface-radius);
+  background: color-mix(in srgb, var(--theme-background-dark) 92%, transparent);
+  box-shadow: 0 18px 48px -18px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(24px) saturate(160%);
+}
+
+.settings-source__option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 0.6rem;
+  border-radius: 0.5rem;
+  color: var(--theme-text-secondary);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.settings-source__option:is([data-active='true'], :hover) {
+  background: color-mix(in srgb, var(--theme-text-primary) 10%, transparent);
+}
+
+.settings-source__option[aria-selected='true'] {
+  color: var(--theme-text-primary);
+  font-weight: 600;
+}
+
 /* ------------------------------------------------------------------ */
 /* Component hover states moved out of inline onMouseEnter handlers    */
 /* ------------------------------------------------------------------ */

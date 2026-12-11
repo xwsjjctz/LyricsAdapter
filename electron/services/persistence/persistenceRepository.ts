@@ -8,6 +8,7 @@ import { doLoadLibraryIndex } from './libraryIndexFiles';
 import { settingsStore } from './settingsStore';
 import { userDataStore } from './userDataStore';
 import { libraryIndexSnapshotSchema } from '../../../src/shared/libraryIndexSchema';
+import { filterRendererVisibleSettings } from '../../../src/shared/persistencePolicy';
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -60,7 +61,13 @@ export class PersistenceRepository {
 }
 
 export const persistenceRepository = new PersistenceRepository({
-  loadSettings: () => settingsStore.getAll(),
-  loadUserData: () => userDataStore.load(),
+  loadSettings: () => filterRendererVisibleSettings(settingsStore.getAll()),
+  loadUserData: () => {
+    const snapshot = userDataStore.load();
+    return {
+      ...snapshot,
+      settings: filterRendererVisibleSettings(snapshot.settings),
+    };
+  },
   loadLibraryIndex: () => doLoadLibraryIndex(),
 });

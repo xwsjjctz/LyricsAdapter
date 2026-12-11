@@ -2,8 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
 // 与 IPC handler / save-cover-thumbnail 共用同一份封面 id 逻辑。本进程被 fork() 拉起，
-// 不能 import electron，故只引入零 electron 依赖的 webdavCoverId 模块。
-import { sanitizeTrackId, computeWebdavCoverId } from './utils/webdavCoverId';
+// 不能 import electron，故只引入零 electron 依赖的封面保留模型。
+import { collectActiveCoverIds, isActiveCoverFileName } from './utils/coverRetention';
 
 const COVER_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 const THUMBNAIL_CACHE_DIR = '.thumbnails';
@@ -88,7 +88,7 @@ function pruneThumbnailCache(cacheDir: string, activeKeys: Set<string>): void {
   }
 }
 
-function runCleanup(userDataPath: string, activeTrackIds: string[]): void {
+function runCleanup(userDataPath: string, activeTrackIds: string[], activeCoverIds: string[] = []): void {
   const results = {
     coversRemoved: 0,
     audioDirDeleted: false,
@@ -101,12 +101,13 @@ function runCleanup(userDataPath: string, activeTrackIds: string[]): void {
     console.log('[Cleanup] No active tracks, preserving source covers');
   }
 
-  const activeSet = new Set<string>();
-  for (const id of activeTrackIds) {
-    activeSet.add(sanitizeTrackId(id));
-    // WebDAV 封面文件名含 pathHash 前缀，也加入匹配集
-    const coverId = computeWebdavCoverId(id);
-    if (coverId) activeSet.add(coverId);
+  // Exact ids (sanitized track ids, recomputed provider cover ids and the
+  // persisted `cover://` ids) plus a Drive file-id suffix rule keep every live
+  // cover, even one written by an older hash algorithm. Without this a naming
+  // drift made cleanup delete `covers/gdrive-*.jpg` files that tracks still use.
+  const activeCovers = collectActiveCoverIds(activeTrackIds, activeCoverIds);
+  if (activeCovers.gdriveFileIds.size === 0) {
+    console.log('[Cleanup] No active Drive tracks, preserving gdrive covers');
   }
   const coversDir = path.join(userDataPath, 'covers');
 
@@ -124,7 +125,7 @@ function runCleanup(userDataPath: string, activeTrackIds: string[]): void {
         const trackId = path.basename(file, ext);
         const coverPath = path.join(coversDir, file);
         const cacheKey = thumbnailCacheKey(coverPath);
-        if (shouldDeleteOrphanSources && !activeSet.has(trackId)) {
+        if (shouldDeleteOrphanSources && !isActiveCoverFileName(trackId, activeCovers)) {
           try {
             // Derived files go first. If permissions prevent invalidation,
             // leave the source intact and retry on the next startup.
@@ -191,7 +192,17 @@ try {
   activeTrackIds = [];
 }
 
+let activeCoverIds: string[] = [];
+try {
+  const parsedCovers = JSON.parse(process.argv[4] || '[]');
+  if (Array.isArray(parsedCovers)) {
+    activeCoverIds = parsedCovers.filter((id): id is string => typeof id === 'string' && id.length > 0);
+  }
+} catch {
+  activeCoverIds = [];
+}
+
 console.log('[Cleanup] Starting cleanup...');
-runCleanup(userDataPath, activeTrackIds);
+runCleanup(userDataPath, activeTrackIds, activeCoverIds);
 console.log('[Cleanup] Done');
 process.exit(0);

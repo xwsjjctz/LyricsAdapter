@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { app, nativeImage, net } from 'electron';
 import { REMOTE_COVER_CACHE_DIR, RemoteCoverCache } from './remoteCoverCache';
@@ -8,6 +9,9 @@ import { REMOTE_COVER_CACHE_DIR, RemoteCoverCache } from './remoteCoverCache';
 // app: is the renderer bundle (e.g. the default cover), served by our own handler.
 const ALLOWED_ARTWORK_PROTOCOLS = new Set(['cover:', 'https:', 'http:', 'data:', 'app:']);
 const MAX_ARTWORK_BYTES = 8 * 1024 * 1024;
+const DEFAULT_ARTWORK_FILE = 'default-cover.jpg';
+const BUNDLED_ARTWORK_FILES = new Set([DEFAULT_ARTWORK_FILE, 'source-123pan.png', 'source-gdrive.png']);
+const bundledArtworkCache = new Map<string, Buffer>();
 // nativeImage decodes only PNG and JPEG. Cover CDNs such as y.gtimg.cn
 // negotiate WebP from the renderer's <img> Accept header, and Chromium's HTTP
 // cache is not keyed on Accept, so a cached renderer response would hand the
@@ -40,15 +44,71 @@ export function remoteCoverCache(): RemoteCoverCache {
   return remoteCovers;
 }
 
+function resolveBundledArtworkCandidates(fileName: string): string[] {
+  if (app.isPackaged && process.resourcesPath) {
+    return [path.join(process.resourcesPath, 'dist', fileName)];
+  }
+  const candidates: string[] = [];
+  if (process.env['DIST']) {
+    candidates.push(path.join(process.env['DIST'], fileName));
+  }
+  const appPath = typeof app.getAppPath === 'function' ? app.getAppPath() : process.cwd();
+  candidates.push(
+    path.join(appPath, 'dist', fileName),
+    path.join(appPath, 'public', fileName),
+  );
+  return candidates;
+}
+
+export function isBundledArtworkFile(fileName: string): boolean {
+  return BUNDLED_ARTWORK_FILES.has(fileName);
+}
+
+/** Loads a bundled static artwork image directly from disk, cached per file and size. */
+export function loadBundledArtwork(fileName: string, size = 96): Buffer | null {
+  const key = `${fileName}:${size}`;
+  const cached = bundledArtworkCache.get(key);
+  if (cached) return cached;
+  for (const candidate of resolveBundledArtworkCandidates(fileName)) {
+    try {
+      if (!fs.existsSync(candidate)) continue;
+      const raw = fs.readFileSync(candidate);
+      const image = nativeImage.createFromBuffer(raw);
+      if (image.isEmpty()) continue;
+      const png = image.resize({ width: size, height: size, quality: 'best' }).toPNG();
+      if (png.length > 0) {
+        bundledArtworkCache.set(key, png);
+        return png;
+      }
+    } catch {
+      // Try next candidate path.
+    }
+  }
+  return null;
+}
+
+/** Loads the bundled app-icon cover directly from disk, cached per target size. */
+export function loadDefaultArtwork(size = 96): Buffer | null {
+  return loadBundledArtwork(DEFAULT_ARTWORK_FILE, size);
+}
+
 /** Fetches and decodes an artwork URL into a compact square PNG; null when unavailable. */
 export async function loadArtwork(source: string, size = 96): Promise<Buffer | null> {
   const url = new URL(source);
   if (!ALLOWED_ARTWORK_PROTOCOLS.has(url.protocol)) throw new Error('Unsupported artwork protocol');
+  const bundledFile = url.protocol === 'app:' ? url.pathname.replace(/^\/+/, '') : '';
+  const isBundledAsset = BUNDLED_ARTWORK_FILES.has(bundledFile);
   // Local covers are already files (cover:// keeps its own thumbnails); online ones are cached here.
-  const data = REMOTE_ARTWORK_PROTOCOLS.has(url.protocol) ? await remoteCoverCache().get(source) : await fetchArtwork(source);
-  if (!data) return null;
+  let data: Buffer | null;
+  try {
+    data = REMOTE_ARTWORK_PROTOCOLS.has(url.protocol) ? await remoteCoverCache().get(source) : await fetchArtwork(source);
+  } catch (error) {
+    if (isBundledAsset) return loadBundledArtwork(bundledFile, size);
+    throw error;
+  }
+  if (!data) return isBundledAsset ? loadBundledArtwork(bundledFile, size) : null;
   const image = nativeImage.createFromBuffer(data);
-  if (image.isEmpty()) return null;
+  if (image.isEmpty()) return isBundledAsset ? loadBundledArtwork(bundledFile, size) : null;
   const resized = image.resize({ width: size, height: size, quality: 'best' });
   return resized.toPNG();
 }

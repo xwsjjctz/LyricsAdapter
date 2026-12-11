@@ -165,6 +165,8 @@ NSString* DomKey(NSEvent* event) {
 
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
 static char kFillConstraint;
+/** The popup contents' signature, kept per control so its menu rebuilds only when it changes. */
+static char kPopupSignature;
 
 /** A label that wraps at the width layout gives it. */
 @interface LASettingsLabel : NSTextField
@@ -244,6 +246,26 @@ void Arrange(NSStackView* stack, NSArray<NSView*>* views, BOOL fill) {
     objc_setAssociatedObject(view, &kFillConstraint, constraint, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
 }
+/**
+ * Drops a fill an earlier shape gave `view` or the stacks it arranged, so a
+ * rebuilt shape is not still held by the widths the old one imposed.
+ */
+void Unfill(NSView* view) {
+  NSLayoutConstraint* constraint = objc_getAssociatedObject(view, &kFillConstraint);
+  if (constraint) { constraint.active = NO; objc_setAssociatedObject(view, &kFillConstraint, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+  if ([view isKindOfClass:NSStackView.class]) for (NSView* child in ((NSStackView*)view).arrangedSubviews) Unfill(child);
+}
+/**
+ * Whether a row's controls can take spare width. A field or a slider can, while
+ * buttons and recorders hold their title at required priority: a row of only
+ * those hugs its content and would shrink whatever fills the sheet around it.
+ */
+BOOL Stretchable(NSArray<NSView*>* views) {
+  for (NSView* view in views) {
+    if ([view contentHuggingPriorityForOrientation:NSLayoutConstraintOrientationHorizontal] < NSLayoutPriorityRequired) return YES;
+  }
+  return NO;
+}
 /** Draws a QR code's modules sharp at any size. */
 NSImage* Pixelated(NSImage* source, CGFloat size) {
   return [NSImage imageWithSize:NSMakeSize(size, size) flipped:NO drawingHandler:^BOOL(NSRect rect) {
@@ -251,6 +273,21 @@ NSImage* Pixelated(NSImage* source, CGFloat size) {
     [source drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
     return YES;
   }];
+}
+/**
+ * A symbol drawn in `tone` and kept out of AppKit's template tinting, so a menu
+ * item shows the tone (a ready cloud provider's green check) instead of the
+ * menu's own label colour.
+ */
+NSImage* TintedSymbol(NSString* name, NSColor* tone, CGFloat size) {
+  if (!name.length) return nil;
+  NSImage* base = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+  if (!base) return nil;
+  NSImageSymbolConfiguration* shape = [NSImageSymbolConfiguration configurationWithPointSize:size weight:NSFontWeightMedium];
+  NSImageSymbolConfiguration* palette = [NSImageSymbolConfiguration configurationWithHierarchicalColor:tone ?: NSColor.labelColor];
+  NSImage* image = [base imageWithSymbolConfiguration:[shape configurationByApplyingConfiguration:palette]];
+  [image setTemplate:NO];
+  return image;
 }
 }
 
@@ -348,12 +385,13 @@ API_AVAILABLE(macos(26.0))
 }
 - (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; [self refreshColors]; }
 /** Builds the arrangement for a layout once; later snapshots only change contents. */
-- (void)buildShape:(NSString*)layout inCard:(BOOL)inCard textless:(BOOL)textless {
+- (void)buildShape:(NSString*)layout inCard:(BOOL)inCard textless:(BOOL)textless stretch:(BOOL)stretch {
   using namespace NativeSettings;
-  NSString* shape = [NSString stringWithFormat:@"%@/%d/%d", layout, inCard, textless];
+  // The relief a row needs depends on whether its controls can stretch, so that joins the shape.
+  NSString* shape = [NSString stringWithFormat:@"%@/%d/%d/%d", layout, inCard, textless, stretch];
   if ([shape isEqualToString:self.shape]) return;
   self.shape = shape;
-  for (NSView* view in [self.stack.arrangedSubviews copy]) { [self.stack removeArrangedSubview:view]; [view removeFromSuperview]; }
+  for (NSView* view in [self.stack.arrangedSubviews copy]) { [self.stack removeArrangedSubview:view]; Unfill(view); [view removeFromSuperview]; }
   self.stack.edgeInsets = inCard ? NSEdgeInsetsMake(9, 12, 9, 12) : NSEdgeInsetsMake(3, 0, 3, 0);
   self.stack.alignment = [layout isEqualToString:@"center"] ? NSLayoutAttributeCenterX : NSLayoutAttributeLeading;
   if ([layout isEqualToString:@"inline"]) {
@@ -364,7 +402,17 @@ API_AVAILABLE(macos(26.0))
     Arrange(self.stack, @[line, self.footnote], YES);
   } else if ([layout isEqualToString:@"stacked"]) {
     Arrange(self.text, @[self.title, self.detail], YES);
-    Arrange(self.stack, @[self.text, self.controls, self.footnote], YES);
+    if (stretch) {
+      // A field or slider gives way, so the controls fill the card on their own.
+      Arrange(self.stack, @[self.text, self.controls, self.footnote], YES);
+    } else {
+      // A row of buttons keeps its natural width on the leading side and a spacer
+      // carries the rest, as in `actions`: filled directly, the buttons' required
+      // hugging would break the card's fill and squeeze the whole panel.
+      NSStackView* line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8);
+      Arrange(line, @[self.controls, Spacer()], NO);
+      Arrange(self.stack, @[self.text, line, self.footnote], YES);
+    }
   } else if ([layout isEqualToString:@"message"]) {
     NSStackView* line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 6); line.alignment = NSLayoutAttributeTop;
     Arrange(line, @[self.mark, self.title], NO);
@@ -382,8 +430,9 @@ API_AVAILABLE(macos(26.0))
 - (void)applyRow:(NSDictionary*)row source:(id<LASettingsControlSource>)source inCard:(BOOL)inCard separator:(BOOL)separator {
   using namespace NativeSettings;
   NSString* layout = Str(row, @"layout");
+  // Named so a test can measure a row against its card.
+  self.accessibilityIdentifier = [@"native-settings-row-" stringByAppendingString:Str(row, @"id")];
   NSString* title = Str(row, @"title"), *detail = Str(row, @"detail"), *footnote = Str(row, @"footnote"), *tone = Str(row, @"tone");
-  [self buildShape:layout inCard:inCard textless:title.length == 0 && detail.length == 0];
   self.separator.hidden = !separator;
   BOOL subheading = [layout isEqualToString:@"subheading"];
   BOOL plainText = [layout isEqualToString:@"note"] || [layout isEqualToString:@"message"];
@@ -400,6 +449,7 @@ API_AVAILABLE(macos(26.0))
     self.mark.contentTintColor = ToneColor(tone);
   }
   NSArray<NSView*>* views = [source controlViewsFor:List(row, @"controls") row:Str(row, @"id")];
+  [self buildShape:layout inCard:inCard textless:title.length == 0 && detail.length == 0 stretch:Stretchable(views)];
   Arrange(self.controls, views, NO);
   self.controls.hidden = views.count == 0;
 }
@@ -442,6 +492,8 @@ API_AVAILABLE(macos(26.0))
 - (void)applyBlock:(NSDictionary*)block source:(id<LASettingsControlSource>)source {
   using namespace NativeSettings;
   BOOL carded = [Str(block, @"kind") isEqualToString:@"card"];
+  // Named so a test can measure the card (and the rows in it) against the sheet.
+  self.card.accessibilityIdentifier = [@"native-settings-card-" stringByAppendingString:Str(block, @"id")];
   if (carded != self.carded) { self.carded = carded; self.rows.spacing = carded ? 0 : 2; [self refreshColors]; }
   NSString* heading = Str(block, @"heading");
   SetText(self.heading, heading);
@@ -546,6 +598,14 @@ API_AVAILABLE(macos(26.0))
 }
 - (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; [self refreshColors]; }
 - (void)mouseDown:(NSEvent*)event { (void)event; }
+@end
+
+@interface LASettingsMenuButton : NSButton
+@property(nonatomic, strong) NSMenu* popupMenu;
+@property(nonatomic, copy) NSString* signature;
+@property(nonatomic, copy) NSString* selectedValue;
+@end
+@implementation LASettingsMenuButton
 @end
 
 API_AVAILABLE(macos(26.0))
@@ -840,8 +900,16 @@ API_AVAILABLE(macos(26.0))
 - (NSString*)kindOf:(NSDictionary*)control {
   using namespace NativeSettings;
   NSString* type = Str(control, @"type");
-  if (![type isEqualToString:@"field"]) return type;
-  return [NSString stringWithFormat:@"field/%d/%d", Flag(control, @"secure"), (int)std::max<double>(1, Num(control, @"lines"))];
+  if ([type isEqualToString:@"field"]) return [NSString stringWithFormat:@"field/%d/%d", Flag(control, @"secure"), (int)std::max<double>(1, Num(control, @"lines"))];
+  // A regular popup heads a card (the cloud source switcher); the rest are small.
+  if ([type isEqualToString:@"popup"]) {
+    BOOL hasIcon = NO;
+    for (NSDictionary* opt in List(control, @"options")) {
+      if (Str(opt, @"icon").length) { hasIcon = YES; break; }
+    }
+    return [NSString stringWithFormat:@"popup/%@/%d", Str(control, @"size"), hasIcon];
+  }
+  return type;
 }
 
 - (NSArray<NSView*>*)controlViewsFor:(NSArray*)controls row:(NSString*)rowId {
@@ -899,8 +967,28 @@ API_AVAILABLE(macos(26.0))
     return toggle;
   }
   if ([type isEqualToString:@"popup"]) {
+    BOOL regular = [Str(control, @"size") isEqualToString:@"regular"];
+    BOOL hasIcon = NO;
+    for (NSDictionary* opt in List(control, @"options")) {
+      if (Str(opt, @"icon").length) { hasIcon = YES; break; }
+    }
+    if (hasIcon) {
+      LASettingsMenuButton* button = [LASettingsMenuButton buttonWithTitle:@"" target:self action:@selector(menuButtonClicked:)];
+      button.bezelStyle = NSBezelStylePush;
+      button.controlSize = regular ? NSControlSizeRegular : NSControlSizeSmall;
+      button.font = [NSFont systemFontOfSize:regular ? 13 : 12];
+      button.imagePosition = NSImageLeading;
+      button.identifier = identifier;
+      button.translatesAutoresizingMaskIntoConstraints = NO;
+      button.refusesFirstResponder = YES;
+      button.accessibilityIdentifier = accessibility;
+      [button setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+      [button setContentCompressionResistancePriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationHorizontal];
+      return button;
+    }
     NSPopUpButton* popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    popup.controlSize = NSControlSizeSmall; popup.font = [NSFont systemFontOfSize:12];
+    popup.controlSize = regular ? NSControlSizeRegular : NSControlSizeSmall;
+    popup.font = [NSFont systemFontOfSize:regular ? 13 : 12];
     popup.target = self; popup.action = @selector(popupChanged:); popup.identifier = identifier;
     popup.translatesAutoresizingMaskIntoConstraints = NO; popup.refusesFirstResponder = YES; popup.accessibilityIdentifier = accessibility;
     [popup setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
@@ -1006,7 +1094,11 @@ API_AVAILABLE(macos(26.0))
     if (toggle.state != state) toggle.state = state;
     toggle.enabled = Flag(control, @"enabled"); toggle.accessibilityLabel = Str(control, @"label");
   } else if ([type isEqualToString:@"popup"]) {
-    [self updatePopup:(NSPopUpButton*)view with:control];
+    if ([view isKindOfClass:LASettingsMenuButton.class]) {
+      [self updateMenuButton:(LASettingsMenuButton*)view with:control];
+    } else {
+      [self updatePopup:(NSPopUpButton*)view with:control];
+    }
   } else if ([type isEqualToString:@"slider"]) {
     LASettingsSliderControl* holder = (LASettingsSliderControl*)view; LASettingsSlider* slider = holder.slider;
     double min = Num(control, @"min"), max = Num(control, @"max");
@@ -1035,21 +1127,142 @@ API_AVAILABLE(macos(26.0))
   }
 }
 
+/** Everything a menu item shows, joined: a changed readiness rebuilds the menu. */
+- (NSString*)popupSignature:(NSArray*)options {
+  using namespace NativeSettings;
+  NSMutableArray<NSString*>* parts = [NSMutableArray arrayWithCapacity:options.count];
+  for (NSDictionary* option in options) {
+    NSString* icon = Str(option, @"icon");
+    [parts addObject:[NSString stringWithFormat:@"%@|%@|%lu|%@|%@",
+      Str(option, @"value"), Str(option, @"title"), (unsigned long)icon.length, Str(option, @"symbol"), Str(option, @"tone")]];
+  }
+  return [parts componentsJoinedByString:@"\n"];
+}
+
+/** Decodes a data-URI PNG into a rounded square NSImage with trailing gap for popup buttons. */
+static NSImage* RoundedPopupIcon(NSString* source, CGFloat size, CGFloat radius, CGFloat trailingGap = 4) {
+  if (!source.length) return nil;
+  NSRange comma = [source rangeOfString:@","];
+  if (comma.location == NSNotFound) return nil;
+  NSData* data = [[NSData alloc] initWithBase64EncodedString:[source substringFromIndex:comma.location + 1]
+    options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  NSImage* raw = data ? [[NSImage alloc] initWithData:data] : nil;
+  if (!raw) return nil;
+  NSImage* rounded = [NSImage imageWithSize:NSMakeSize(size + trailingGap, size) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+    (void)rect;
+    NSRect iconRect = NSMakeRect(0, 0, size, size);
+    [[NSBezierPath bezierPathWithRoundedRect:iconRect xRadius:radius yRadius:radius] addClip];
+    [raw drawInRect:iconRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+    return YES;
+  }];
+  [rounded setTemplate:NO];
+  return rounded;
+}
+
+/** Places an optional trailing status symbol (and optional popup chevron) after the title. */
+static NSAttributedString* PopupItemTitle(NSString* title, NSString* symbol, NSString* tone, NSFont* font, BOOL chevron = NO) {
+  using namespace NativeSettings;
+  NSFont* resolvedFont = font ?: [NSFont systemFontOfSize:13];
+  NSDictionary* attrs = @{NSFontAttributeName: resolvedFont};
+  NSMutableAttributedString* result = [[NSMutableAttributedString alloc] initWithString:title ?: @"" attributes:attrs];
+  if (symbol.length) {
+    NSImage* trailing = TintedSymbol(symbol, ToneColor(tone), 12);
+    if (trailing) {
+      NSTextAttachment* attachment = [[NSTextAttachment alloc] init];
+      attachment.image = trailing;
+      CGFloat yOffset = std::round((resolvedFont.capHeight - trailing.size.height) / 2.0);
+      attachment.bounds = NSMakeRect(0, yOffset, trailing.size.width, trailing.size.height);
+      [result appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:attrs]];
+      [result appendAttributedString:[NSAttributedString attributedStringWithAttachment:attachment]];
+    }
+  }
+  if (chevron) {
+    NSImage* arrows = TintedSymbol(@"chevron.up.chevron.down", NSColor.secondaryLabelColor, 10);
+    if (arrows) {
+      NSTextAttachment* attachment = [[NSTextAttachment alloc] init];
+      attachment.image = arrows;
+      CGFloat yOffset = std::round((resolvedFont.capHeight - arrows.size.height) / 2.0);
+      attachment.bounds = NSMakeRect(0, yOffset, arrows.size.width, arrows.size.height);
+      [result appendAttributedString:[[NSAttributedString alloc] initWithString:@"  " attributes:attrs]];
+      [result appendAttributedString:[NSAttributedString attributedStringWithAttachment:attachment]];
+    }
+  }
+  return result;
+}
+
+- (void)updateMenuButton:(LASettingsMenuButton*)button with:(NSDictionary*)control {
+  using namespace NativeSettings;
+  NSArray* options = List(control, @"options");
+  NSString* signature = [self popupSignature:options];
+  NSString* value = Str(control, @"value");
+  if (![button.signature isEqualToString:signature]) {
+    NSMenu* menu = [[NSMenu alloc] initWithTitle:@""];
+    // Standalone NSMenu strictly honours showsStateColumn = NO (zero left gap).
+    menu.showsStateColumn = NO;
+    menu.font = button.font;
+    for (NSDictionary* option in options) {
+      NSString* title = Str(option, @"title");
+      NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title action:@selector(menuItemChosen:) keyEquivalent:@""];
+      item.target = self;
+      item.representedObject = @{@"id": button.identifier ?: @"", @"value": Str(option, @"value")};
+      NSString* icon = Str(option, @"icon");
+      NSString* symbol = Str(option, @"symbol");
+      if (icon.length) item.image = RoundedPopupIcon(icon, 16, 4, 0);
+      if (symbol.length) item.attributedTitle = PopupItemTitle(title, symbol, Str(option, @"tone"), button.font);
+      [menu addItem:item];
+    }
+    button.popupMenu = menu;
+    button.signature = signature;
+    button.selectedValue = nil;
+  }
+  if (![button.selectedValue isEqualToString:value]) {
+    button.selectedValue = value;
+    NSDictionary* selected = nil;
+    for (NSDictionary* option in options) {
+      if ([Str(option, @"value") isEqualToString:value]) { selected = option; break; }
+    }
+    if (!selected && options.count) selected = options.firstObject;
+    NSString* title = selected ? Str(selected, @"title") : @"";
+    NSString* icon = selected ? Str(selected, @"icon") : @"";
+    NSString* symbol = selected ? Str(selected, @"symbol") : @"";
+    NSString* tone = selected ? Str(selected, @"tone") : @"";
+    button.image = icon.length ? RoundedPopupIcon(icon, 16, 4, 4) : nil;
+    button.attributedTitle = PopupItemTitle(title, symbol, tone, button.font, YES);
+  }
+  button.enabled = Flag(control, @"enabled");
+  button.accessibilityLabel = Str(control, @"label");
+}
+
+- (void)menuButtonClicked:(LASettingsMenuButton*)sender {
+  if (!sender.popupMenu.itemArray.count) return;
+  NSPoint origin = NSMakePoint(0, sender.isFlipped ? sender.bounds.size.height + 4 : -4);
+  [sender.popupMenu popUpMenuPositioningItem:nil atLocation:origin inView:sender];
+}
+
+- (void)menuItemChosen:(NSMenuItem*)sender {
+  NSDictionary* info = [sender.representedObject isKindOfClass:NSDictionary.class] ? sender.representedObject : nil;
+  if (!info) return;
+  NSString* identifier = NativeSettings::Str(info, @"id");
+  NSString* value = NativeSettings::Str(info, @"value");
+  if (identifier.length) NativeSettings::Emit(@"popup", identifier, 0, value);
+}
+
 - (void)updatePopup:(NSPopUpButton*)popup with:(NSDictionary*)control {
   using namespace NativeSettings;
   NSArray* options = List(control, @"options");
-  BOOL same = (NSInteger)options.count == popup.numberOfItems;
-  for (NSUInteger index = 0; same && index < options.count; index++) {
-    NSMenuItem* item = [popup itemAtIndex:(NSInteger)index]; NSDictionary* option = options[index];
-    same = [item.title isEqualToString:Str(option, @"title")] && [item.representedObject isEqual:Str(option, @"value")];
-  }
-  if (!same) {
+  NSString* signature = [self popupSignature:options];
+  if (![objc_getAssociatedObject(popup, &kPopupSignature) isEqual:signature]) {
     [popup.menu removeAllItems];
     for (NSDictionary* option in options) {
       // A menu item, not addItemWithTitle:, so two options may share a title.
-      NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:Str(option, @"title") action:nil keyEquivalent:@""];
-      item.representedObject = Str(option, @"value"); [popup.menu addItem:item];
+      NSString* title = Str(option, @"title");
+      NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+      item.representedObject = Str(option, @"value");
+      NSString* symbol = Str(option, @"symbol");
+      if (symbol.length) item.attributedTitle = PopupItemTitle(title, symbol, Str(option, @"tone"), popup.font);
+      [popup.menu addItem:item];
     }
+    objc_setAssociatedObject(popup, &kPopupSignature, signature, OBJC_ASSOCIATION_COPY_NONATOMIC);
   }
   NSString* value = Str(control, @"value");
   for (NSMenuItem* item in popup.itemArray) {

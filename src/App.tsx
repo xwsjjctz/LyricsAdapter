@@ -29,6 +29,10 @@ import { useImportViewModel } from './viewmodels/useImportViewModel';
 import { useCloudViewModel } from './viewmodels/useCloudViewModel';
 import { usePlaylistViewModel } from './viewmodels/usePlaylistViewModel';
 import { useLibraryCloudSync } from './hooks/useLibraryCloudSync';
+import { useGoogleDriveSync } from './hooks/useGoogleDriveSync';
+import { useCloudSources } from './hooks/useCloudSources';
+import { useCloudSourceHealthMonitor } from './hooks/useCloudSourceHealth';
+import { gdriveSyncService } from './services/gdrive/gdriveSyncService';
 import { useMediaSession } from './hooks/useMediaSession';
 import { useSystemLyrics } from './hooks/useSystemLyrics';
 import { useLyricsAutoMatch } from './hooks/useLyricsAutoMatch';
@@ -68,6 +72,8 @@ const AppContent: React.FC = () => {
     setActiveTracks,
     loadCloudTracks,
     mergeCloudTracks,
+    replaceGDriveCloudTracks,
+    removeCloudSourceTracks,
     updateLocalTracks,
     addOnlineTrack,
     updateOnlineTracks,
@@ -393,9 +399,44 @@ const AppContent: React.FC = () => {
     onLoadCloudTracks: loadCloudTracks,
     onMergeCloudTracks: mergeCloudTracks,
   });
+  // Google Drive shares the cloud slot with WebDAV but syncs its own membership.
+  const gdriveSyncState = useGoogleDriveSync({
+    dataSource: viewSlot,
+    onReplaceGDriveTracks: replaceGDriveCloudTracks,
+  });
+  // Which built-in cloud providers are ready (WebDAV account and/or Drive folder).
+  const cloudSources = useCloudSources();
+  // Connectivity health + the 3-day offline cache rule; removal goes through the
+  // cloud slot's writer, so no component writes slot state directly.
+  useCloudSourceHealthMonitor({
+    ready: libraryReady,
+    dataSource: viewSlot,
+    removeSourceTracks: removeCloudSourceTracks,
+  });
+  const refreshCloudTracks = cloudSync.refreshCloudTracks;
+  // The cloud view's refresh button refreshes both providers of that slot; each
+  // one only rewrites its own rows.
+  const refreshCloud = useCallback(async () => {
+    await Promise.allSettled([
+      refreshCloudTracks(),
+      gdriveSyncService.syncIfConfigured(),
+    ]);
+  }, [refreshCloudTracks]);
+  // The cloud progress bar serves whichever provider is currently loading.
+  const cloudLoadProgress = cloudSync.loadProgress
+    ?? (gdriveSyncState.status === 'syncing'
+      ? { loaded: gdriveSyncState.loaded, total: gdriveSyncState.total }
+      : null);
   const cloud = useCloudViewModel({
-    loadProgress: cloudSync.loadProgress,
-    refresh: cloudSync.refreshCloudTracks,
+    loadProgress: cloudLoadProgress,
+    refresh: refreshCloud,
+    hasConfiguredSource: cloudSources.hasConfiguredSource,
+    cloudTrackCount: slots.cloud.tracks.length,
+    sources: {
+      webdavConfigured: cloudSources.webdavConfigured,
+      driveReady: cloudSources.driveReady,
+      initialized: cloudSources.initialized,
+    },
   });
 
   // The playlist lyrics sliding-window effect (current ± 1 prefetch + eviction)

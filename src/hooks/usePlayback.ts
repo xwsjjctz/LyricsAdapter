@@ -1,4 +1,6 @@
 import { isOnlineTrackSource } from '../shared/onlineMusic';
+import { gdriveFileIdFromTrackId, gdriveStreamUrl } from '../shared/gdrive';
+import { fetchGDriveLyrics } from '../services/gdrive/gdriveMetadataReader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Track } from '../types';
 import { metadataCacheService } from '../services/storage/metadataCacheService';
@@ -58,6 +60,11 @@ export function usePlayback({
   const timeOwnerTrackIdRef = useRef<string | undefined>(undefined);
   const clockReadyTrackIdRef = useRef<string | undefined>(undefined);
   const hasObservedTrackRef = useRef(false);
+  // One automatic retry per Drive track: a failed stream is usually a lapsed
+  // token or a dropped connection, but a permanent failure must not loop.
+  const gdriveRecoveryRef = useRef<{ trackId: string; attempts: number }>({ trackId: '', attempts: 0 });
+  // Drive `.lrc` sidecars are fetched at most once per track per session.
+  const gdriveLyricsAttemptedRef = useRef<Set<string>>(new Set());
   const skipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shutdownInFlightRef = useRef<Promise<void> | null>(null);
   const shutdownRequestedRef = useRef(false);
@@ -80,6 +87,9 @@ export function usePlayback({
         ? currentId
         : undefined;
       if (currentId) hasObservedTrackRef.current = true;
+      if (gdriveRecoveryRef.current.trackId !== (currentId ?? '')) {
+        gdriveRecoveryRef.current = { trackId: currentId ?? '', attempts: 0 };
+      }
       clockReadyTrackIdRef.current = undefined;
       persistedTimeRef.current = currentTrackIndex >= 0 ? initialCurrentTime : 0;
       if (currentTrackIndex >= 0) {
@@ -272,7 +282,9 @@ export function usePlayback({
         hasRestoredRef.current = true;
         restoredTimeRef.current = 0;
       }
-      if (currentTrack.source !== 'webdav') {
+      // Cloud sources keep the duration parsed from the remote listing/tags;
+      // the streamed element's own estimate is only used for local files.
+      if (currentTrack.source !== 'webdav' && currentTrack.source !== 'gdrive') {
         setTracks(prev => {
           const newTracks = [...prev];
           if (newTracks[currentTrackIndex] && audioRef.current) {
@@ -520,6 +532,28 @@ export function usePlayback({
     loadedTrackIdRef.current = currentTrack.id;
     audioUrlReadyRef.current = false;
 
+    if (currentTrack.source === 'gdrive') {
+      // The main process proxies `gdrive://` with real Range support, so the
+      // element streams exactly like a local file and never loads the whole
+      // track into memory. The URL is built lazily on play.
+      const fileId = currentTrack.gdriveFileId ?? gdriveFileIdFromTrackId(currentTrack.id);
+      if (!fileId) {
+        logger.error('[Playback] Google Drive track missing file id:', currentTrack.title);
+        setIsPlaying(false);
+        return;
+      }
+      const shouldPlay = shouldAutoPlayRef.current;
+      logger.info('[Playback] Loading Google Drive audio for:', currentTrack.title, 'autoPlay:', shouldPlay);
+      replaceAudioSource(gdriveStreamUrl(fileId), currentTrack.id);
+      audioUrlReadyRef.current = true;
+      void playOrPause(shouldPlay).catch((error: unknown) => {
+        if (shutdownRequestedRef.current) return;
+        logger.debug('[Playback] Google Drive play deferred to canplay:', error);
+        waitingForCanPlayRef.current = true;
+      });
+      return;
+    }
+
     if (currentTrack.source === 'webdav') {
       const handleWebdav = async () => {
         if (!currentTrack.webdavPath) return;
@@ -676,9 +710,15 @@ export function usePlayback({
   useEffect(() => {
     if (!currentTrack) return;
 
-    const needsMetadata =
-      (!currentTrack.lyrics || currentTrack.lyrics.length === 0) &&
-      (!currentTrack.syncedLyrics || currentTrack.syncedLyrics.length === 0);
+    const hasLyrics = (currentTrack.lyrics?.length ?? 0) > 0;
+    const hasSyncedLyrics = (currentTrack.syncedLyrics?.length ?? 0) > 0;
+    const hasDriveSidecar = currentTrack.source === 'gdrive'
+      && Boolean(currentTrack.gdriveLrcFileId)
+      && !gdriveLyricsAttemptedRef.current.has(currentTrack.id);
+
+    // Cached tags are only worth hydrating while some lyric text is missing;
+    // a Drive `.lrc` sidecar is worth fetching while the row has no timed lyrics.
+    const needsMetadata = (!hasLyrics && !hasSyncedLyrics) || (hasDriveSidecar && !hasSyncedLyrics);
 
     if (!needsMetadata) return;
 
@@ -696,29 +736,56 @@ export function usePlayback({
         await metadataCacheService.initialize();
         if (cancelled) return;
         const cached = metadataCacheService.get(currentTrack.id);
-        if (!cached) return;
+        if (cached) {
+          setTracks(prev => {
+            const idx = prev.findIndex(t => t.id === currentTrack.id);
+            if (idx === -1) return prev;
+            const existing = prev[idx];
+            if (!existing) return prev;
+            const hasLyrics = existing.lyrics && existing.lyrics.length > 0;
+            const hasSynced = existing.syncedLyrics && existing.syncedLyrics.length > 0;
+            if (hasLyrics || hasSynced) return prev;
 
-        setTracks(prev => {
-          const idx = prev.findIndex(t => t.id === currentTrack.id);
-          if (idx === -1) return prev;
-          const existing = prev[idx];
-          if (!existing) return prev;
-          const hasLyrics = existing.lyrics && existing.lyrics.length > 0;
-          const hasSynced = existing.syncedLyrics && existing.syncedLyrics.length > 0;
-          if (hasLyrics || hasSynced) return prev;
+            const next = [...prev];
+            next[idx] = {
+              ...existing,
+              lyrics: cached.lyrics || existing.lyrics,
+              syncedLyrics: cached.syncedLyrics || existing.syncedLyrics,
+              duration: existing.duration || cached.duration,
+              title: existing.title || cached.title,
+              artist: existing.artist || cached.artist,
+              album: existing.album || cached.album
+            };
+            return next;
+          });
+        }
 
-          const next = [...prev];
-          next[idx] = {
-            ...existing,
-            lyrics: cached.lyrics || existing.lyrics,
-            syncedLyrics: cached.syncedLyrics || existing.syncedLyrics,
-            duration: existing.duration || cached.duration,
-            title: existing.title || cached.title,
-            artist: existing.artist || cached.artist,
-            album: existing.album || cached.album
-          };
-          return next;
-        });
+        // A Drive folder may ship `Song.lrc` beside `Song.flac`; pull the
+        // sidecar on demand and keep the parsed lyrics on the row (which the
+        // library index then persists).
+        const lrcFileId = currentTrack.source === 'gdrive' ? currentTrack.gdriveLrcFileId : undefined;
+        if (lrcFileId && !gdriveLyricsAttemptedRef.current.has(currentTrack.id)) {
+          gdriveLyricsAttemptedRef.current.add(currentTrack.id);
+          const sidecar = await fetchGDriveLyrics(lrcFileId);
+          if (cancelled || !sidecar) return;
+          setTracks(prev => {
+            const idx = prev.findIndex(t => t.id === currentTrack.id);
+            if (idx === -1) return prev;
+            const existing = prev[idx];
+            if (!existing) return prev;
+            const hasLyrics = existing.lyrics && existing.lyrics.length > 0;
+            const hasSynced = existing.syncedLyrics && existing.syncedLyrics.length > 0;
+            if (hasLyrics && hasSynced) return prev;
+
+            const next = [...prev];
+            next[idx] = {
+              ...existing,
+              lyrics: hasLyrics ? existing.lyrics : sidecar.lyrics,
+              ...(sidecar.syncedLyrics && !hasSynced ? { syncedLyrics: sidecar.syncedLyrics } : {}),
+            };
+            return next;
+          });
+        }
       } catch (error) {
         logger.warn('[Playback] Failed to hydrate metadata from cache:', error);
       }
@@ -810,6 +877,22 @@ export function usePlayback({
             logger.error('[Playback] WebDAV recovery failed:', e);
           }
         })();
+      } else if (currentTrack.source === 'gdrive') {
+        // A Drive stream fails this way when authorization lapsed or the
+        // proxied connection dropped. Reload once through the normal loader;
+        // a second failure keeps playback paused instead of looping.
+        const attempts = gdriveRecoveryRef.current.attempts;
+        if (attempts >= 1 || !shouldResumeAfterRecovery) {
+          logger.warn('[Playback] Google Drive stream failed; leaving playback paused:', currentTrack.title);
+          shouldAutoPlayRef.current = false;
+        } else {
+          gdriveRecoveryRef.current = { trackId: currentTrack.id, attempts: attempts + 1 };
+          logger.warn('[Playback] Google Drive stream failed, retrying once:', currentTrack.title);
+          loadedTrackIdRef.current = undefined;
+          audioUrlReadyRef.current = false;
+          shouldAutoPlayRef.current = true;
+          setReloadToken(token => token + 1);
+        }
       } else if (
         currentTrack.filePath
         && (currentTrack.audioUrl?.startsWith('blob:') || audio.src.startsWith('blob:'))

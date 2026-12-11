@@ -8,6 +8,8 @@ export const userTrackRecordSchema = z.object({
   slotId: z.enum(['local', 'cloud', 'online', 'playlist']).optional(),
   filePath: z.string().optional(),
   webdavPath: z.string().optional(),
+  gdriveFileId: z.string().optional(),
+  gdriveLrcFileId: z.string().optional(),
   fileName: z.string().optional(),
   fileSize: z.number().optional(),
   lastModified: z.number().optional(),

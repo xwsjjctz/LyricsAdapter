@@ -9,9 +9,15 @@
  */
 import { settingsStore } from '../services/persistence/settingsStore';
 import { logger } from '../logger';
+import {
+  filterRendererVisibleSettings,
+  isMainProcessOnlySettingKey,
+} from '../../src/shared/persistencePolicy';
 import { typedIpcSchemas } from './typedSchemas';
 import { errorMessage, fail, ok, parsePayload } from './typedResult';
 import { handleIpc } from './ipcMainTyped';
+
+const RESTRICTED_SETTING_ERROR = 'Setting is restricted to the main process';
 
 export function registerSettingsHandlers(onChanged?: (keys: string[] | null, senderId: number) => void): void {
   settingsStore.initialize();
@@ -29,6 +35,9 @@ export function registerSettingsHandlers(onChanged?: (keys: string[] | null, sen
   handleIpc('ipc:settings:get', (_event, payload: unknown) => {
     const parsed = parsePayload(typedIpcSchemas.settingsGet, payload);
     if (!parsed.ok) return parsed;
+    if (isMainProcessOnlySettingKey(parsed.data.key)) {
+      return fail(RESTRICTED_SETTING_ERROR);
+    }
     try {
       return ok(settingsStore.get(parsed.data.key));
     } catch (error) {
@@ -38,7 +47,7 @@ export function registerSettingsHandlers(onChanged?: (keys: string[] | null, sen
 
   handleIpc('ipc:settings:getAll', () => {
     try {
-      return ok(settingsStore.getAll());
+      return ok(filterRendererVisibleSettings(settingsStore.getAll()));
     } catch (error) {
       return fail(errorMessage(error));
     }
@@ -47,25 +56,42 @@ export function registerSettingsHandlers(onChanged?: (keys: string[] | null, sen
   handleIpc('ipc:settings:set', (_event, payload: unknown) => {
     const parsed = parsePayload(typedIpcSchemas.settingsSet, payload);
     if (!parsed.ok) return parsed;
+    if (isMainProcessOnlySettingKey(parsed.data.key)) {
+      return fail(RESTRICTED_SETTING_ERROR);
+    }
     return persist(() => settingsStore.set(parsed.data.key, parsed.data.value), [parsed.data.key], _event.sender.id);
   });
 
   handleIpc('ipc:settings:setMany', (_event, payload: unknown) => {
     const parsed = parsePayload(typedIpcSchemas.settingsEntries, payload);
     if (!parsed.ok) return parsed;
+    if (Object.keys(parsed.data.entries).some(isMainProcessOnlySettingKey)) {
+      return fail(RESTRICTED_SETTING_ERROR);
+    }
     return persist(() => settingsStore.setMany(parsed.data.entries), Object.keys(parsed.data.entries), _event.sender.id);
   });
 
   handleIpc('ipc:settings:delete', (_event, payload: unknown) => {
     const parsed = parsePayload(typedIpcSchemas.settingsGet, payload);
     if (!parsed.ok) return parsed;
+    if (isMainProcessOnlySettingKey(parsed.data.key)) {
+      return fail(RESTRICTED_SETTING_ERROR);
+    }
     return persist(() => settingsStore.delete(parsed.data.key), [parsed.data.key], _event.sender.id);
   });
 
   handleIpc('ipc:settings:replaceAll', (_event, payload: unknown) => {
     const parsed = parsePayload(typedIpcSchemas.settingsEntries, payload);
     if (!parsed.ok) return parsed;
-    return persist(() => settingsStore.replaceAll(parsed.data.entries), null, _event.sender.id);
+    if (Object.keys(parsed.data.entries).some(isMainProcessOnlySettingKey)) {
+      return fail(RESTRICTED_SETTING_ERROR);
+    }
+    // Preserve main-process-only secrets so a renderer replaceAll cannot wipe them.
+    const preservedMainOnly = Object.fromEntries(
+      Object.entries(settingsStore.getAll()).filter(([key]) => isMainProcessOnlySettingKey(key)),
+    );
+    const mergedEntries = { ...preservedMainOnly, ...parsed.data.entries };
+    return persist(() => settingsStore.replaceAll(mergedEntries), null, _event.sender.id);
   });
 
   logger.info('[SettingsHandlers] Registered typed channels (store path: ' + settingsStore.getDirectoryPath() + ')');

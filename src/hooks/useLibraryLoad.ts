@@ -1,4 +1,5 @@
 import { isOnlineTrackSource } from '../shared/onlineMusic';
+import { gdriveFileIdFromTrackId, isGDriveTrackId } from '../shared/gdrive';
 import { useEffect, useRef, useState } from 'react';
 import { Track, LibrarySlot, SlotId } from '../types';
 import { getDesktopAPIAsync } from '../services/desktopAdapter';
@@ -8,9 +9,10 @@ import { metadataCacheService } from '../services/storage/metadataCacheService';
 import { buildLibraryIndexDataForSlots, buildMinimalTracks } from '../services/storage/librarySerializer';
 import { logger } from '../services/logger';
 import { addLibraryFlushListener } from '../services/libraryFlushEvent';
-import { sanitizePersistedCoverUrl } from '../services/covers/coverUrl';
+import { sanitizePersistedCoverUrl, coverFileIdFromUrl } from '../services/covers/coverUrl';
 import { appStorage } from '../services/storage/appStorage';
 import { webdavClient } from '../services/webdav/webdavClient';
+import { cloudSources } from '../services/cloud/cloudSources';
 import { settingsManager } from '../services/storage/settingsManager';
 import { reloadCookieStores, syncOnlineCookiesToMain } from '../services/online/musicSources';
 import type { UserDataSnapshot } from '../types/typedIpc';
@@ -154,6 +156,12 @@ export function useLibraryLoad({
         const fileName = song.fileName || '';
         const fallbackTitle = song.title || fileName.replace(/\.[^/.]+$/, '');
         const coverUrl = sanitizePersistedCoverUrl(song.coverUrl);
+        // The cloud slot holds WebDAV and Google Drive rows side by side; a Drive
+        // row keeps its file ids instead of the WebDAV path.
+        const isGDrive = song.source === 'gdrive' || isGDriveTrackId(song.id);
+        const gdriveFileId = isGDrive
+          ? (song.gdriveFileId || gdriveFileIdFromTrackId(song.id) || '')
+          : '';
         return {
           id: song.id,
           title: fallbackTitle,
@@ -166,8 +174,13 @@ export function useLibraryLoad({
           ...(song.wordLyricsFormat != null ? { wordLyricsFormat: song.wordLyricsFormat } : {}),
           coverUrl,
           audioUrl: '',
-          source: 'webdav' as const,
-          webdavPath: song.webdavPath,
+          source: isGDrive ? 'gdrive' : 'webdav',
+          ...(isGDrive
+            ? {
+                gdriveFileId,
+                ...(song.gdriveLrcFileId ? { gdriveLrcFileId: song.gdriveLrcFileId } : {}),
+              }
+            : { webdavPath: song.webdavPath }),
           fileName: song.fileName,
           fileSize: song.fileSize,
           lastModified: song.lastModified,
@@ -456,13 +469,22 @@ export function useLibraryLoad({
 
     const desktopAPI = await getDesktopAPIAsync();
     if (desktopAPI?.runStartupCleanup) {
-      const ids = [
-        ...loadedTracks.map(t => t.id),
-        ...restoredCloudTracks.map(t => t.id),
-        ...restoredOnlineTracks.map(t => t.id),
-        ...restoredPlaylistTracks.map(t => t.id),
+      const restoredTracks = [
+        ...loadedTracks,
+        ...restoredCloudTracks,
+        ...restoredOnlineTracks,
+        ...restoredPlaylistTracks,
       ];
-      desktopAPI.runStartupCleanup(ids).catch(err => {
+      const ids = restoredTracks.map(t => t.id);
+      // The persisted cover ids are what the rows actually point at; passing
+      // them keeps a cover alive even if its name came from an older scheme
+      // whose hash cleanup would no longer recompute.
+      const coverIds = [...new Set(
+        restoredTracks
+          .map(track => coverFileIdFromUrl(track.coverUrl))
+          .filter((coverId): coverId is string => coverId !== null),
+      )];
+      desktopAPI.runStartupCleanup(ids, coverIds).catch(err => {
         logger.warn('[LibraryLoad] Startup cleanup failed:', err);
       });
     }
@@ -584,6 +606,9 @@ export function useLibraryLoad({
             // WebDAV 配置、偏好设置、登录 cookie 等能自动恢复生效，无需重启或重填。
             try {
               webdavClient.reloadConfig();
+              // Settings are hydrated now: tell the shell which cloud providers
+              // are ready (the startup probe may have run before this point).
+              cloudSources.refreshWebdav();
               settingsManager.reload();
               themeManager.reload();
               shortcutManager.reload();

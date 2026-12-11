@@ -88,7 +88,8 @@ export function getUserTrackRecords(userData: UserDataSnapshot): UserTrackRecord
 
 function inferSlotId(record: UserTrackRecord): SlotId {
   if (isSlotId(record.slotId)) return record.slotId;
-  if (record.source === 'webdav') return 'cloud';
+  // Drive shares the cloud slot with WebDAV; both are remote libraries.
+  if (record.source === 'webdav' || record.source === 'gdrive') return 'cloud';
   if (isOnlineTrackSource(record.source)) return 'online';
   return 'local';
 }

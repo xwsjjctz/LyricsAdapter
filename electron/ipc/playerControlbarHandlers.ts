@@ -5,7 +5,7 @@ import {
   type MacosPlayerControlbarBridge,
 } from '../native/macosFocusGlassNative';
 import { logger } from '../logger';
-import { loadArtwork } from '../services/artwork';
+import { loadArtwork, loadDefaultArtwork } from '../services/artwork';
 import { fail, ok, parsePayload } from './typedResult';
 import { handleIpc, sendIpc } from './ipcMainTyped';
 
@@ -75,6 +75,8 @@ export function registerPlayerControlbarHandlers(
         owner = sender;
         sender.once('did-start-loading', stop);
         sender.once('destroyed', stop);
+        const fallback = loadDefaultArtwork();
+        if (fallback) bridge.updatePlayerControlbarArtwork(fallback);
       }
       return ok(started);
     } catch (error) {
@@ -105,12 +107,14 @@ export function registerPlayerControlbarHandlers(
     const sender = event.sender;
     const revision = ++artworkRevision;
     try {
-      const data = source.data ? await loadArtwork(source.data) : null;
+      const data = (source.data ? await loadArtwork(source.data) : null) ?? loadDefaultArtwork();
       if (owner !== sender || revision !== artworkRevision) return ok(undefined);
       bridge!.updatePlayerControlbarArtwork(data);
       return ok(undefined);
     } catch (error) {
-      if (owner === sender && revision === artworkRevision) bridge?.updatePlayerControlbarArtwork(null);
+      if (owner === sender && revision === artworkRevision) {
+        bridge?.updatePlayerControlbarArtwork(loadDefaultArtwork());
+      }
       logger.warn('[PlayerControlbar] Artwork unavailable:', error);
       return ok(undefined);
     }

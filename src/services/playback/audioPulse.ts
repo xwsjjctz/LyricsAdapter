@@ -43,7 +43,7 @@ let retainers = 0;
 
 /** Media sources served by the app's own protocols can be analysed in CORS mode. */
 export function isAnalysableAudioUrl(url: string): boolean {
-  return url.startsWith('audio://') || url.startsWith('stream://');
+  return url.startsWith('audio://') || url.startsWith('stream://') || url.startsWith('gdrive://');
 }
 
 function createTap(): Tap {

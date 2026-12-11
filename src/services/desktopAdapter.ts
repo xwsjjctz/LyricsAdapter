@@ -31,6 +31,15 @@ import type { PathValidationRequest, PathValidationResult, WebdavAccountProbe, W
 import type { AudioPathScan } from '../shared/audioFormats';
 import type { LyricsMatchQuery } from '../domain/lyricsMatch';
 import type { OnlineLyricsResult } from '../shared/onlineMusic';
+import type {
+  GDriveChangesCheckPayload,
+  GDriveChangesCheckResult,
+  GDriveDisconnectOptions,
+  GDriveFolderItem,
+  GDriveSaveConfigPayload,
+  GDriveScanResult,
+  GDriveStatus,
+} from '../shared/gdrive';
 
 declare global {
   interface Window {
@@ -83,6 +92,8 @@ export interface DesktopAPI {
   validateAllPaths: Bridge['validateAllPaths'];
   saveCoverThumbnail?: Bridge['saveCoverThumbnail'];
   deleteCoverThumbnail?: Bridge['deleteCoverThumbnail'];
+  /** Whether a stored cover file still exists (self-heals dead cover URLs). */
+  coverExists: (id: string) => Promise<boolean>;
   getAppDataPath: () => Promise<string | null>;
   loadMetadataCache: () => Promise<{ entries: Record<string, unknown> }>;
   saveMetadataCache: (cache: { entries: Record<string, unknown> }) => Promise<{ success: boolean; error?: string }>;
@@ -117,7 +128,20 @@ export interface DesktopAPI {
   webdavMkcol: (url: string, credentials: WebdavCredentialMode) => Promise<{ success: boolean; status?: number; error?: string }>;
   /** Probes an unsaved account (settings "test connection"). */
   webdavTest: (account: WebdavAccountProbe) => Promise<{ success: boolean; error?: string }>;
-  runStartupCleanup?: Bridge['runStartupCleanup'];
+  // Google Drive BYO OAuth & APIs (all credentials stay in the main process)
+  gdriveGetStatus: () => Promise<GDriveStatus>;
+  gdriveSaveConfig: (payload: GDriveSaveConfigPayload) => Promise<GDriveStatus>;
+  gdriveAuthorize: () => Promise<GDriveStatus>;
+  gdriveDisconnect: (options?: GDriveDisconnectOptions) => Promise<GDriveStatus>;
+  gdriveListFolders: (parentId?: string) => Promise<GDriveFolderItem[]>;
+  gdriveScanFolder: (folderId?: string) => Promise<GDriveScanResult>;
+  /** Aborts the Drive folder scan currently running in the main process. */
+  gdriveCancelScan: () => Promise<boolean>;
+  gdriveGetRange: (fileId: string, start: number, end: number) => Promise<{ success: boolean; data?: ArrayBuffer; error?: string }>;
+  gdriveGetText: (fileId: string) => Promise<{ success: boolean; text?: string; error?: string }>;
+  gdriveCheckChanges: (payload: GDriveChangesCheckPayload) => Promise<{ success: boolean; result?: GDriveChangesCheckResult; error?: string }>;
+  /** Tracks whose cached rows may be removed, and the cover files those rows use. */
+  runStartupCleanup: (activeTrackIds: string[], activeCoverIds?: string[]) => Promise<{ success: boolean; message?: string; error?: string }>;
   // Auto-updater APIs
   checkForUpdates?: Bridge['checkForUpdates'];
   quitAndInstall?: Bridge['quitAndInstall'];
@@ -241,6 +265,12 @@ class ElectronAdapter implements FullDesktopAPI {
       return this.api.deleteCoverThumbnail(trackId);
     }
     return { success: false, error: 'deleteCoverThumbnail not available' };
+  }
+
+  async coverExists(id: string): Promise<boolean> {
+    if (typeof this.api.coverExists !== 'function') return false;
+    const result = unwrapIpcResult(await this.api.coverExists({ id }), 'cover-exists failed');
+    return result.exists;
   }
 
   async getAppDataPath(): Promise<string | null> {
@@ -420,9 +450,65 @@ class ElectronAdapter implements FullDesktopAPI {
     return result.ok ? { success: true } : { success: false, error: result.error };
   }
 
-  async runStartupCleanup(activeTrackIds: string[]): Promise<{ success: boolean; message?: string; error?: string }> {
+  async gdriveGetStatus(): Promise<GDriveStatus> {
+    return unwrapIpcResult(await this.typed('gdrive', 'getStatus').getStatus(), 'gdrive.getStatus failed');
+  }
+
+  async gdriveSaveConfig(payload: GDriveSaveConfigPayload): Promise<GDriveStatus> {
+    return unwrapIpcResult(await this.typed('gdrive', 'saveConfig').saveConfig(payload), 'gdrive.saveConfig failed');
+  }
+
+  async gdriveAuthorize(): Promise<GDriveStatus> {
+    return unwrapIpcResult(await this.typed('gdrive', 'authorize').authorize(), 'gdrive.authorize failed');
+  }
+
+  async gdriveDisconnect(options?: GDriveDisconnectOptions): Promise<GDriveStatus> {
+    return unwrapIpcResult(await this.typed('gdrive', 'disconnect').disconnect(options), 'gdrive.disconnect failed');
+  }
+
+  async gdriveListFolders(parentId?: string): Promise<GDriveFolderItem[]> {
+    const data = unwrapIpcResult(
+      await this.typed('gdrive', 'listFolders').listFolders(parentId ? { parentId } : undefined),
+      'gdrive.listFolders failed',
+    );
+    return data.folders;
+  }
+
+  async gdriveScanFolder(folderId?: string): Promise<GDriveScanResult> {
+    return unwrapIpcResult(
+      await this.typed('gdrive', 'scanFolder').scanFolder(folderId ? { folderId } : undefined),
+      'gdrive.scanFolder failed',
+    );
+  }
+
+  async gdriveCancelScan(): Promise<boolean> {
+    const data = unwrapIpcResult(
+      await this.typed('gdrive', 'cancelScan').cancelScan(),
+      'gdrive.cancelScan failed',
+    );
+    return data.cancelled;
+  }
+
+  async gdriveGetRange(fileId: string, start: number, end: number): Promise<{ success: boolean; data?: ArrayBuffer; error?: string }> {
+    const result = await this.typed('gdrive', 'getRange').getRange({ fileId, start, end });
+    return result.ok ? { success: true, data: result.data.data } : { success: false, error: result.error };
+  }
+
+  async gdriveGetText(fileId: string): Promise<{ success: boolean; text?: string; error?: string }> {
+    const result = await this.typed('gdrive', 'getText').getText({ fileId });
+    return result.ok ? { success: true, text: result.data.text } : { success: false, error: result.error };
+  }
+
+  async gdriveCheckChanges(
+    payload: GDriveChangesCheckPayload,
+  ): Promise<{ success: boolean; result?: GDriveChangesCheckResult; error?: string }> {
+    const result = await this.typed('gdrive', 'checkChanges').checkChanges(payload);
+    return result.ok ? { success: true, result: result.data } : { success: false, error: result.error };
+  }
+
+  async runStartupCleanup(activeTrackIds: string[], activeCoverIds?: string[]): Promise<{ success: boolean; message?: string; error?: string }> {
     if (typeof this.api.runStartupCleanup === 'function') {
-      return this.api.runStartupCleanup(activeTrackIds);
+      return this.api.runStartupCleanup(activeTrackIds, activeCoverIds);
     }
     logger.warn('[DesktopAPI] runStartupCleanup not available');
     return { success: false, error: 'Not available' };

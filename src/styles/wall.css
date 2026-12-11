@@ -19,16 +19,24 @@
 }
 
 .app-library-background {
-  background: linear-gradient(135deg, var(--theme-background-gradient-start, #17131f), var(--theme-background-gradient-end, #111b2a));
+  background: #1e1e1e;
 }
 
-/* Windows 11: let Mica (tinted by the wallpaper) show through the theme
-   gradient, the way Fluent apps let their backdrop carry the window. */
-html[data-window-effect='mica'] .app-library-background {
-  --mica-gradient-alpha: 78%;
-  background: linear-gradient(135deg,
-    color-mix(in srgb, var(--theme-background-gradient-start, #17131f) var(--mica-gradient-alpha), transparent),
-    color-mix(in srgb, var(--theme-background-gradient-end, #111b2a) var(--mica-gradient-alpha), transparent));
+.theme-light .app-library-background {
+  background: #ffffff;
+}
+
+.theme-dark .app-library-background {
+  background: #1e1e1e;
+}
+
+/* Windows 11: let Mica (tinted by the wallpaper) show through the list surface. */
+html[data-window-effect='mica'].theme-light .app-library-background {
+  background: color-mix(in srgb, #ffffff 78%, transparent);
+}
+
+html[data-window-effect='mica'].theme-dark .app-library-background {
+  background: color-mix(in srgb, #1e1e1e 78%, transparent);
 }
 
 .poster-wall {
@@ -236,11 +244,15 @@ html[data-window-effect='mica'] .app-library-background {
 }
 
 .poster-wall__status {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-  padding: 8rem 0 4rem;
+  box-sizing: border-box;
+  min-height: 100%;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  padding:
+    clamp(24px, 5vh, 48px)
+    clamp(20px, 5vw, 40px)
+    calc(var(--wall-bottom-inset, 0px) + clamp(36px, 7vh, 64px));
   text-align: center;
   font-size: 0.9rem;
 }
@@ -593,96 +605,6 @@ html[data-window-effect='mica'] .app-library-background {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* First-launch welcome: the empty library's first page.              */
-/* ------------------------------------------------------------------ */
-
-.wall-welcome {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 16px;
-  width: min(420px, 100%);
-  padding: 0 24px;
-  text-align: left;
-  color: var(--theme-text-primary);
-}
-
-.wall-welcome__eyebrow {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--theme-text-muted);
-}
-
-.wall-welcome__title {
-  margin-top: -6px;
-  font-size: 30px;
-  line-height: 1.15;
-  font-weight: var(--theme-text-heading-weight, 700);
-  letter-spacing: -0.01em;
-}
-
-.wall-welcome__lead {
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--theme-text-secondary);
-}
-
-.wall-welcome__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.wall-welcome__keys {
-  width: 100%;
-  margin-top: 12px;
-  padding-top: 18px;
-  border-top: 1px solid color-mix(in srgb, var(--theme-text-primary) 10%, transparent);
-}
-
-.wall-welcome__keys-title {
-  margin-bottom: 12px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--theme-text-muted);
-}
-
-.wall-welcome__keys dl {
-  display: grid;
-  gap: 10px;
-}
-
-.wall-welcome__key-row {
-  display: grid;
-  grid-template-columns: 96px 1fr;
-  align-items: center;
-  gap: 14px;
-  font-size: 13px;
-  color: var(--theme-text-secondary);
-}
-
-.wall-welcome__caps {
-  display: flex;
-  gap: 4px;
-}
-
-.wall-welcome kbd {
-  display: inline-grid;
-  place-items: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 7px;
-  border: 1px solid color-mix(in srgb, var(--theme-text-primary) 14%, transparent);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--theme-text-primary) 7%, transparent);
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--theme-text-primary) 10%, transparent);
-  color: var(--theme-text-primary);
-  font: 600 12px/1 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-}
-
 /* Trying the welcome page from Experimental settings, over a library that has songs. */
 .welcome-preview {
   position: fixed;
@@ -702,7 +624,7 @@ html[data-window-effect='mica'] .app-library-background {
   display: flex;
   justify-content: center;
   width: min(560px, 100%);
-  padding: 56px 0 40px;
+  padding: 56px 24px 40px;
   outline: none;
 }
 
