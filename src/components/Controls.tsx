@@ -1,7 +1,7 @@
 import React, { memo, useId, useRef } from 'react';
 import { Track } from '../types';
 import { useTranslation } from 'react-i18next';
-import { resolveCoverUrl, toCoverThumb } from '../services/covers/coverUrl';
+import { DEFAULT_COVER_ARTWORK_URL, resolveCoverUrl, toCoverThumb } from '../services/covers/coverUrl';
 import OverflowMarquee from './OverflowMarquee';
 import '../styles/playerSliders.css';
 import { PlaybackIcon, usePlaybackSymbols } from './PlaybackIcon';
@@ -191,7 +191,16 @@ const Controls: React.FC<ControlsProps> = memo(({
           className="player-track-trigger flex items-center cursor-pointer group gap-3 min-w-0"
         >
           <div className={`player-track-cover relative overflow-hidden shadow-lg group-hover:scale-105 transition-transform ${floatingPlayer ? 'size-12 shrink-0' : 'size-14'}`} style={{ borderRadius: isWindows ? '12px' : 'var(--theme-media-radius)' }}>
-            <img src={toCoverThumb(coverUrl, 128)} alt="" className="size-full object-cover" />
+            <img
+              src={toCoverThumb(coverUrl, 128)}
+              alt=""
+              className="size-full object-cover"
+              onError={event => {
+                if (event.currentTarget.src !== DEFAULT_COVER_ARTWORK_URL) {
+                  event.currentTarget.src = DEFAULT_COVER_ARTWORK_URL;
+                }
+              }}
+            />
             <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
               <PlaybackIcon symbols={symbols} name="open_in_full" className="material-symbols-rounded" style={{ color: '#fff', fontSize: '20px' }} />
             </div>

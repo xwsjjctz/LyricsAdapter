@@ -406,6 +406,7 @@ API_AVAILABLE(macos(26.0))
   _highlight = [[LAGlassHighlightView alloc] initWithFrame:NSZeroRect];
   _highlight.accessibilityIdentifier = @"player-controlbar-highlight"; [content addSubview:_highlight];
   _artwork = [self button:@"music.note" name:@"player-controlbar-focus" size:22 action:@selector(focus:) parent:content];
+  if (NSApp.applicationIconImage) _artwork.image = NSApp.applicationIconImage;
   _artwork.imageScaling = NSImageScaleProportionallyUpOrDown; _artwork.wantsLayer = YES; _artwork.layer.cornerRadius = 12; _artwork.layer.masksToBounds = YES;
   _title = [[LAMarqueeLabel alloc] initWithFont:[NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold] color:NSColor.labelColor];
   _artist = [[LAMarqueeLabel alloc] initWithFont:[NSFont systemFontOfSize:10.5 weight:NSFontWeightRegular] color:NSColor.secondaryLabelColor];
@@ -606,7 +607,8 @@ API_AVAILABLE(macos(26.0))
   [self.window makeFirstResponder:self.volume]; [self.volume keyDown:event];
 }
 - (void)setArtworkData:(NSData*)data {
-  NSImage* image = data.length ? [[NSImage alloc] initWithData:data] : nil; self.artwork.image = image ?: PlayerControlbar::Symbol(@"music.note", 22);
+  NSImage* image = data.length ? [[NSImage alloc] initWithData:data] : nil;
+  self.artwork.image = image ?: NSApp.applicationIconImage ?: PlayerControlbar::Symbol(@"music.note", 22);
 }
 - (void)apply:(napi_value)state {
   using namespace PlayerControlbar; napi_value p = Get(state, "presentation");
