@@ -116,10 +116,7 @@ export function isCacheValid(
     && (!refreshEmbeddedLyrics || cached.embeddedWordLyricsScanned === true || !supportsEmbeddedWordLyrics(file.name));
 }
 
-// The parser is shared with the Google Drive source; re-exported so existing
-// `import { supportsEmbeddedWordLyrics } from '../metadata/metadataService';
-import { parseArtistTitleFromFilename } from './trackMapping'` call sites
-// and tests keep working.
+// Keep existing WebDAV imports working after sharing the parser with Google Drive.
 export { parseArtistTitleFromFilename } from '../../shared/audioFileName';
 
 /** 文件名降级兜底：从文件名解析 artist/title，返回 duration=0 的 CachedMetadata */
