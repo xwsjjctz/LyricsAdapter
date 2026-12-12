@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => ({
   readMetadata: vi.fn(),
   upload: vi.fn(async () => undefined),
   setFileListSnapshot: vi.fn(async () => undefined),
-  saveMetadataCache: vi.fn(async () => undefined),
+  saveMetadataCache: vi.fn(async (_cache: Map<string, Record<string, unknown>>) => undefined),
 }));
 
 vi.mock('@/services/webdav/webdavClient', () => ({
@@ -231,6 +231,38 @@ describe('useWebDAV loading', () => {
       await loadPromise;
     });
     expect(result.current.webdavTracks.map(t => t.title)).toEqual(['From Manifest', 'Fresh Track']);
+  });
+
+  it('keeps the local word-lyrics scanned flag when the manifest entry lacks it', async () => {
+    mocks.useMetadataFolder = true;
+    // .m4a has no embedded word lyrics, so the manifest entry stays valid without the flag.
+    mocks.files = [file('manifest.m4a')];
+    mocks.cache.set('/manifest.m4a', { ...parsed('Cached'), embeddedWordLyricsScanned: true });
+    mocks.manifest = {
+      version: 3,
+      generatedAt: '2026-01-01T00:00:00Z',
+      chunkSize: 50,
+      entries: {
+        '/manifest.m4a': {
+          title: 'From Manifest',
+          artist: 'Artist M',
+          album: 'Album M',
+          duration: 180,
+          fileSize: 10,
+          fileName: 'manifest.m4a',
+          lastModified: 'd',
+          chunkId: 0,
+          hasCover: true,
+          hasLyrics: false,
+          hasSyncedLyrics: false,
+        },
+      },
+    };
+
+    await load();
+
+    const saved = mocks.saveMetadataCache.mock.calls.at(-1)?.[0] as Map<string, Record<string, unknown>>;
+    expect(saved.get('/manifest.m4a')).toMatchObject({ title: 'From Manifest', embeddedWordLyricsScanned: true });
   });
 
   it('drops late metadata results after cancelLoad()', async () => {

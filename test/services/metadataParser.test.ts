@@ -77,6 +77,35 @@ describe('embedded word lyrics in cloud audio', () => {
       async (start, end) => toArrayBuffer(mp3.subarray(start, end + 1)),
     );
     expect(parsed.syncedLyrics?.[0]?.words).toEqual([{ text: '晴', time: 0, duration: 0.5 }]);
+    expect(parsed.lyricTagScanIncomplete).toBeUndefined();
+  });
+
+  it('reports an incomplete scan when the ID3 tail range read fails', async () => {
+    const data = Buffer.concat([
+      Buffer.from([0x00]),
+      Buffer.from('QRC\0'),
+      Buffer.from('<QrcInfos><Lyric_1 LyricContent="[0,500]晴(0,500)"/></QrcInfos>', 'utf8'),
+    ]);
+    const mp3 = buildMinimalID3v2([buildID3v2Frame('TXXX', data)]);
+    const first = toArrayBuffer(mp3.subarray(0, mp3.length - 5));
+    const parsed = await completeCloudLyricTags(
+      parseMetadataFromBuffer(first, 'cloud.mp3'), first, 'cloud.mp3', mp3.length,
+      async () => null,
+    );
+    expect(parsed.lyricTagScanIncomplete).toBe(true);
+    expect(parsed.syncedLyrics).toBeUndefined();
+  });
+
+  it('reports an incomplete scan when the FLAC comment block range read fails', async () => {
+    const flac = buildFLACWithVorbis(44100, 44100, [
+      'QRC=<QrcInfos><Lyric_1 LyricContent="[0,500]晴(0,500)"/></QrcInfos>',
+    ]);
+    const first = toArrayBuffer(flac.subarray(0, flac.length - 20));
+    const parsed = await completeCloudLyricTags(
+      parseMetadataFromBuffer(first, 'cloud.flac', flac.length), first, 'cloud.flac', flac.length,
+      async () => null,
+    );
+    expect(parsed.lyricTagScanIncomplete).toBe(true);
   });
 
   it('prefers FLAC QRC timing over the line lyrics and YRC', () => {

@@ -118,7 +118,7 @@ export function isCacheValid(
 
 // The parser is shared with the Google Drive source; re-exported so existing
 // `import { supportsEmbeddedWordLyrics } from '../metadata/metadataService';
-import { parseArtistTitleFromFilename } from './trackMapping'` call sites
+// `import { parseArtistTitleFromFilename } from './trackMapping'` call sites
 // and tests keep working.
 export { parseArtistTitleFromFilename } from '../../shared/audioFileName';
 

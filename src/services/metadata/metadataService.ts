@@ -10,6 +10,20 @@ interface CoverNeededRange {
   length: number;
 }
 
+/** Result of parsing one audio header window, including ranges a further read must complete. */
+export interface ParsedBufferMetadata extends Partial<ParsedMetadata> {
+  coverNeededRange?: CoverNeededRange | undefined;
+  vorbisCommentNeededRange?: CoverNeededRange | undefined;
+  id3TagEnd?: number | undefined;
+  flacNextBlockOffset?: number | undefined;
+  /**
+   * The tag container holding QRC/YRC was not read completely (a Range read failed,
+   * came back short, or the tag is larger than the readable window). Callers must not
+   * record the file as "embedded word lyrics scanned" in that case.
+   */
+  lyricTagScanIncomplete?: boolean | undefined;
+}
+
 interface BufferParseContext {
   coverNeededRange?: CoverNeededRange | undefined;
   vorbisCommentNeededRange?: CoverNeededRange | undefined;
@@ -915,7 +929,7 @@ function getAudioDuration(file: File): Promise<number> {
   });
 }
 
-export function parseMetadataFromBuffer(buffer: ArrayBuffer, fileName: string, fileSize?: number): Partial<ParsedMetadata> & { coverNeededRange?: CoverNeededRange | undefined; vorbisCommentNeededRange?: CoverNeededRange | undefined; id3TagEnd?: number | undefined; flacNextBlockOffset?: number | undefined } {
+export function parseMetadataFromBuffer(buffer: ArrayBuffer, fileName: string, fileSize?: number): ParsedBufferMetadata {
   const ctx: BufferParseContext = { bufferOffset: 0 };
   const lowerName = fileName.toLowerCase();
   let result: Partial<ParsedMetadata> = {};
@@ -941,35 +955,58 @@ export function supportsEmbeddedWordLyrics(fileName: string): boolean {
 
 type RangeReader = (start: number, endInclusive: number) => Promise<ArrayBuffer | null>;
 
+/** A tag container bigger than this is not re-read; its word lyrics stay unscanned. */
+const MAX_LYRIC_TAG_BYTES = 2 * 1024 * 1024;
+/** FLAC block headers inspected while looking for the Vorbis comment block. */
+const FLAC_BLOCK_SCAN_LIMIT = 16;
+
 /** Completes lyric tags that extend beyond the initial audio header range. */
 export async function completeCloudLyricTags(
-  parsed: ReturnType<typeof parseMetadataFromBuffer>,
+  parsed: ParsedBufferMetadata,
   buffer: ArrayBuffer,
   fileName: string,
   fileSize: number,
   readRange: RangeReader,
-): Promise<ReturnType<typeof parseMetadataFromBuffer>> {
+): Promise<ParsedBufferMetadata> {
+  let result = parsed;
+  /** True when a lyric tag exists but could not be read in full. */
+  let incomplete = false;
+
   const tagEnd = parsed.id3TagEnd;
-  if (tagEnd && tagEnd <= 2 * 1024 * 1024 && (!fileSize || tagEnd <= fileSize)) {
-    const tail = await readRange(buffer.byteLength, tagEnd - 1);
-    if (tail && buffer.byteLength + tail.byteLength >= tagEnd) {
-      const combined = new Uint8Array(buffer.byteLength + tail.byteLength);
-      combined.set(new Uint8Array(buffer));
-      combined.set(new Uint8Array(tail), buffer.byteLength);
-      // The original parse can have an in-memory APIC cover before the truncated tag.
-      if (parsed.coverUrl) URL.revokeObjectURL(parsed.coverUrl);
-      parsed = parseMetadataFromBuffer(combined.buffer, fileName, fileSize);
+  if (tagEnd && (!fileSize || tagEnd <= fileSize)) {
+    if (tagEnd > MAX_LYRIC_TAG_BYTES) {
+      incomplete = true;
+    } else {
+      const tail = await readRange(buffer.byteLength, tagEnd - 1);
+      if (tail && buffer.byteLength + tail.byteLength >= tagEnd) {
+        const combined = new Uint8Array(buffer.byteLength + tail.byteLength);
+        combined.set(new Uint8Array(buffer));
+        combined.set(new Uint8Array(tail), buffer.byteLength);
+        // The original parse can have an in-memory APIC cover before the truncated tag.
+        if (result.coverUrl) URL.revokeObjectURL(result.coverUrl);
+        result = parseMetadataFromBuffer(combined.buffer, fileName, fileSize);
+      } else {
+        incomplete = true;
+      }
     }
   }
 
-  let commentRange = parsed.vorbisCommentNeededRange;
-  let offset = parsed.flacNextBlockOffset;
+  let commentRange = result.vorbisCommentNeededRange;
+  let offset = result.flacNextBlockOffset;
+  let blockLimitReached = false;
   // FLAC tags can follow a large PICTURE block. Read block headers without
   // transferring their payload unless the block contains Vorbis comments.
-  for (let count = 0; !commentRange && offset !== undefined && count < 16; count++) {
+  for (let count = 0; !commentRange && offset !== undefined; count++) {
+    if (count === FLAC_BLOCK_SCAN_LIMIT) {
+      blockLimitReached = true;
+      break;
+    }
     if (fileSize > 0 && offset + 4 > fileSize) break;
     const header = await readRange(offset, offset + 3);
-    if (!header || header.byteLength < 4) break;
+    if (!header || header.byteLength < 4) {
+      incomplete = true;
+      break;
+    }
     const block = new DataView(header).getUint32(0);
     const length = block & 0xffffff;
     if ((block >>> 24 & 0x7f) === 4) {
@@ -981,10 +1018,16 @@ export async function completeCloudLyricTags(
     const { offset: start, length } = commentRange;
     const comments = await readRange(start, start + length - 1);
     if (comments?.byteLength && comments.byteLength >= length) {
-      return { ...parsed, ...parseVorbisComment(comments) };
+      result = { ...result, ...parseVorbisComment(comments) };
+    } else {
+      incomplete = true;
     }
+  } else if (blockLimitReached) {
+    // Gave up before the last block: the comment block may sit further along.
+    incomplete = true;
   }
-  return parsed;
+
+  return incomplete ? { ...result, lyricTagScanIncomplete: true } : result;
 }
 
 export function parseCoverFromRange(buffer: ArrayBuffer, fileName: string, _rangeOffset: number): string {
