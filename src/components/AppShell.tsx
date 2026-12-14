@@ -7,6 +7,7 @@ import Controls from './Controls';
 import FocusMode from './focus-mode/FocusMode';
 import LibraryWallView from './library/LibraryWallView';
 import LibraryView from './library/LibraryView';
+import { useLibraryLayoutTransition } from './library/useLibraryLayoutTransition';
 import type { LibraryCollection } from './library/LibraryCollectionHeader';
 import { resolveCloudSourceIconUrl, toCoverThumb } from '../services/covers/coverUrl';
 import DownloadStatusPill from './wall/DownloadStatusPill';
@@ -246,11 +247,17 @@ const AppShell: React.FC<AppShellProps> = ({
     if (activeSlotId !== viewSlot) void switchViewSlot(activeSlotId, { locateCurrentTrack: true });
   }, [activeSlotId, currentTrackId, currentTrackSource, handleNavigate, requestLocate, switchViewSlot, viewMode, viewSlot, viewTracks]);
 
+  const { prepare: prepareLayout, listPositioned, anchor } = useLibraryLayoutTransition(
+    libraryContentRef, libraryLayout, librarySourceKey,
+    windowVisible && !isFocusMode && !settingsSection && viewMode === ViewMode.WALL && !pendingSlotLocate,
+  );
+
   // Switching layout shows the library page right away, even from search results.
   const switchLibraryLayout = useCallback((layout: 'wall' | 'list') => {
+    prepareLayout(layout);
     setLibraryLayout(layout);
     if (viewMode !== ViewMode.WALL) handleNavigate(ViewMode.WALL);
-  }, [handleNavigate, setLibraryLayout, viewMode]);
+  }, [handleNavigate, prepareLayout, setLibraryLayout, viewMode]);
 
   const playAll = useCallback(() => selectViewTrack(0), [selectViewTrack]);
   const shuffleAll = useCallback(() => {
@@ -386,12 +393,14 @@ const AppShell: React.FC<AppShellProps> = ({
             className="hidden"
             onChange={importVm.onFileInputChange}
           />
-          <div ref={pageContentRef} className="flex-1 overflow-hidden">
-            <div ref={libraryContentRef} className="h-full">
+          <div ref={pageContentRef} className="relative flex-1 overflow-hidden">
+            <div ref={libraryContentRef} className="relative h-full">
               {libraryLayout === 'list' ? (
                 <div className="h-full">
                   <LibraryView
                     tracks={viewTracks}
+                    onInitialPositionReady={listPositioned}
+                    initialLayoutTrackId={anchor}
                     {...(player.currentTrack?.id != null && { currentTrackId: player.currentTrack.id })}
                     nowPlayingAnimated={player.isPlaying && !isFocusMode && windowVisible}
                     collection={listCollection}
@@ -429,6 +438,7 @@ const AppShell: React.FC<AppShellProps> = ({
                 </div>
               ) : (
                   <LibraryWallView
+                    initialLayoutTrackId={anchor}
                     downloadProgress={online.progress}
                     tracks={viewTracks}
                     sourceKey={librarySourceKey}

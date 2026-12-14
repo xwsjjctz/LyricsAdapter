@@ -67,6 +67,8 @@ interface LibraryViewProps {
   pendingLocateToken?: number | undefined;
   onPendingLocatePrepared?: (token: number) => void;
   onSlotContentReady?: (slot: SlotId) => void;
+  onInitialPositionReady?: () => void;
+  initialLayoutTrackId?: string | undefined;
 }
 
 
@@ -108,6 +110,8 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
   pendingLocateToken,
   onPendingLocatePrepared,
   onSlotContentReady,
+  onInitialPositionReady,
+  initialLayoutTrackId,
 }) => {
   const { t } = useTranslation();
   const dataSource = useLibraryState(state => state.viewSlot);
@@ -355,32 +359,43 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
 
   // Track whether we've already auto-located to the playing track
   const hasAutoLocatedToTrackRef = useRef(false);
+  const initialAnchor = useRef({ dataSource, id: initialLayoutTrackId });
+  const anchorIndex = initialAnchor.current.dataSource === dataSource && initialAnchor.current.id && filterType === 'default'
+    ? displayIndexMap.get(initialAnchor.current.id) : undefined;
 
   // Handle scroll position restoration and scroll to playing track on first load
   useEffect(() => {
     // 已经定位过，或没有有效曲目时跳过
     if (hasAutoLocatedToTrackRef.current || pendingLocateSlot === dataSource) return;
-    if (currentTrackIndex < 0 || tracks.length === 0) return;
+    if ((currentTrackIndex < 0 && anchorIndex == null) || tracks.length === 0) {
+      onInitialPositionReady?.();
+      return;
+    }
 
     // 首次定位：等待 row height 计算完毕
     const timer = setTimeout(() => {
-      if (!scrollContainerRef.current) return;
+      if (!scrollContainerRef.current) {
+        onInitialPositionReady?.();
+        return;
+      }
 
       const container = scrollContainerRef.current;
-      const itemTop = rowTop(currentTrackIndex);
-      const itemBottom = itemTop + baseRowHeight;
-      const targetTop = itemBottom - container.clientHeight / 2; // Center the track
+      const targetTop = anchorIndex != null
+        ? rowTop(anchorIndex)
+        : rowTop(currentTrackIndex) + baseRowHeight - container.clientHeight / 2;
       const maxTop = maxScrollTop(container.clientHeight);
       const clampedTop = Math.max(0, Math.min(targetTop, maxTop));
 
       container.scrollTop = clampedTop;
+      lastScrollTopRef.current = clampedTop;
       setScrollTop(clampedTop);
       hasAutoLocatedToTrackRef.current = true;
-      logger.debug(`[LibraryView] Auto-located to playing track ${currentTrackIndex + 1} at position ${clampedTop}`);
+      onInitialPositionReady?.();
+      logger.debug(`[LibraryView] Initial track ${(anchorIndex ?? currentTrackIndex) + 1} at position ${clampedTop}`);
     }, 50);
 
     return () => clearTimeout(timer);
-  }, [currentTrackIndex, tracks.length, rowStride, baseRowHeight, totalHeight, topInset, pendingLocateSlot, dataSource]);
+  }, [anchorIndex, currentTrackIndex, tracks.length, rowStride, baseRowHeight, totalHeight, topInset, pendingLocateSlot, dataSource, onInitialPositionReady]);
 
   // Restore scroll position when switching between local/cloud
   useEffect(() => {

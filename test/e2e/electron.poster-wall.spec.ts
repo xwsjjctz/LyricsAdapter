@@ -175,7 +175,8 @@ test('poster wall is the home page, plays in place and switches sources from the
 
     // The classic list stays one palette command away, and the choice is remembered.
     const listRows = page.locator('.library-view .library-track-row');
-    const runFeature = async (query: string, title: string) => {
+    const runFeature = async (query: string, title: string, reduced = false) => {
+      await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
       await expect(page.locator('html')).toHaveAttribute('data-startup', 'ready');
       await page.keyboard.press('ControlOrMeta+K');
       await expect(page.locator('.command-palette__input')).toBeFocused();
@@ -183,7 +184,22 @@ test('poster wall is the home page, plays in place and switches sources from the
       await expect(page.getByRole('tab', { name: 'Features', selected: true })).toBeVisible();
       await page.locator('.command-palette__input').fill(query);
       await expect(page.getByRole('option').first()).toContainText(title);
-      await page.keyboard.press('Enter');
+      // Observe the real intermediate geometry in either direction. The
+      // moving poster retains its outer slot while its artwork shrinks.
+      await Promise.all([
+        reduced ? Promise.resolve() : page.waitForFunction(() => {
+          const tile = document.querySelector('.wall-tile');
+          const inner = tile?.querySelector('.wall-tile__inner');
+          const art = document.querySelector('.library-track-row__art');
+          if (!tile || !inner || !art || !document.querySelector('[inert] [data-track-id]')) return false;
+          const side = (el: Element) => {
+            const rect = el.getBoundingClientRect();
+            return Math.min(rect.width, rect.height);
+          };
+          return side(inner) > side(art) + 1 && side(inner) < side(tile) - 1;
+        }),
+        page.keyboard.press('Enter'),
+      ]);
       await expect(page.locator('.command-palette')).toHaveCount(0);
     };
     await runFeature('classic list', 'Switch to classic list view');
@@ -195,6 +211,10 @@ test('poster wall is the home page, plays in place and switches sources from the
     await expect(page.locator('.library-view .library-track-row')).toHaveCount(3);
     await runFeature('poster wall view', 'Switch to poster wall view');
     await expect(page.locator('.wall-tile')).toHaveCount(3);
+    await expect(page.locator('.library-view')).toHaveCount(0);
+    await runFeature('classic list', 'Switch to classic list view', true);
+    await expect(page.locator('.library-view .library-track-row')).toHaveCount(3);
+    expect(await page.locator('.wall-tile').count()).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     if (app) await app.close();
