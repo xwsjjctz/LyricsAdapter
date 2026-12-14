@@ -16,11 +16,9 @@
   );
 }
 
-@media (orientation: portrait) {
-  .focus-lyrics-viewport {
-    /* The current line now sits near the top; keep its first words opaque. */
-    --focus-lyrics-edge-fade: 24px;
-  }
+:where([data-focus-layout="portrait"]) .focus-lyrics-viewport {
+  /* The current line now sits near the top; keep its first words opaque. */
+  --focus-lyrics-edge-fade: 24px;
 }
 
 /* Inactive lines brighten under the pointer; colours come from Focus Mode's palette. */

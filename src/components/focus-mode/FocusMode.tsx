@@ -70,7 +70,8 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
 
   const playerRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
-  const portrait = useFocusPortraitLayout();
+  const windowVisible = useWindowVisible();
+  const portrait = useFocusPortraitLayout(overlayRef, isVisible && windowVisible);
   const portraitIdle = useFocusControlsIdle(portrait, isVisible, overlayRef);
   const [isPlayerVisible, setIsPlayerVisible] = useState(true);
   const playerHideTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -87,8 +88,7 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
   );
   const viewportScale = useFocusModeScale();
   const focusScale = portrait ? 1 : viewportScale;
-  // Keep lyric density stable as the window grows. The vh-based lyric viewport
-  // gets taller instead, revealing more surrounding lines.
+  // Scale artwork and chrome, leaving lyric font size and spacing user-controlled.
   const hasScaledLayout = focusScale > 1;
 
   // Sync with settingsManager when changed externally (e.g. from SettingsView slider)
@@ -113,7 +113,6 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
 
   // A minimized or hidden window keeps playing but stops every continuous
   // animation (clock, backdrop, lyrics). Controls still show the real state.
-  const windowVisible = useWindowVisible();
   const isAnimating = isPlaying && windowVisible;
 
   const { activeCurrentTime, realtimeCurrentTimeRef } = useFocusPlaybackClock({
@@ -240,16 +239,9 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
 
         {/* Content Section */}
         <main
-          className="focus-main flex-1 flex items-center justify-center overflow-visible mb-24 mx-auto w-full flex-row pl-0 pr-4 lg:pl-0 lg:pr-8 gap-20 lg:gap-32 max-w-5xl translate-x-6 lg:translate-x-6"
+          className="focus-main flex-1 flex items-center justify-center overflow-visible mb-24 mx-auto w-full min-h-0"
           data-focus-has-lyrics={!track || hasTrackLyrics(track)}
-          style={hasScaledLayout ? {
-            marginBottom: `${96 * focusScale}px`,
-            maxWidth: `${1024 * focusScale}px`,
-            paddingRight: `${32 * focusScale}px`,
-            gap: `${128 * focusScale}px`,
-            // Override Tailwind's translate property; transform would add a second offset.
-            translate: `${24 * focusScale}px 0`,
-          } : undefined}
+          style={{ '--focus-scale': focusScale } as React.CSSProperties}
         >
 
           {/* Cover & Title */}

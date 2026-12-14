@@ -934,7 +934,7 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
     const defaultLyricsMetrics = await readFocusLyricsMetrics();
     expect(defaultLyricsMetrics.mainOffsetX).toBeCloseTo(24, 1);
     expect(defaultLyricsMetrics.mainOffsetY).toBeCloseTo(-24, 1);
-    expect(defaultLyricsMetrics.fontSize).toBe('32px');
+    expect(defaultLyricsMetrics.fontSize).toBe('36px');
     expect(defaultLyricsMetrics.lineSpacingAdjustment).toBe('3px');
     await electronApp.evaluate(({ BrowserWindow }) => {
       const mainWindow = BrowserWindow.getAllWindows().find(candidate =>

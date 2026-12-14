@@ -98,8 +98,8 @@ test('macOS settings are an AppKit sheet on the palette Liquid Glass that edits 
     // A preference edited in the sheet applies to the player immediately.
     await probe('native-settings-nav', SECTIONS.indexOf('focus'));
     await expect.poll(() => selected('focus')).toBe(true);
-    await probe('native-settings-focus:font-size', 36);
-    await expect.poll(() => setting('la_focus_lyrics_font_size')).toBe('36');
+    await probe('native-settings-focus:font-size', 32);
+    await expect.poll(() => setting('la_focus_lyrics_font_size')).toBe('32');
 
     // The cloud card fills the sheet even in rows whose controls are only buttons: a row of
     // them once hugged its content and squeezed the card, and the source title with it.

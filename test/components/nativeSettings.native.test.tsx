@@ -118,8 +118,8 @@ describe('settings on macOS 26 native glass', () => {
   it('applies Focus Mode sliders as they move', async () => {
     const setFontSize = vi.spyOn(settingsManager, 'setFocusLyricsFontSize').mockResolvedValue(undefined as never);
     await open();
-    emit({ type: 'slider', id: 'focus:font-size', value: 36 });
-    expect(setFontSize).toHaveBeenCalledWith(36);
+    emit({ type: 'slider', id: 'focus:font-size', value: 32 });
+    expect(setFontSize).toHaveBeenCalledWith(32);
   });
 
   it('records a shortcut from keys AppKit forwards', async () => {

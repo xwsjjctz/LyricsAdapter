@@ -14,6 +14,7 @@ const LYRICS_AUTO_MATCH_KEY = 'la_lyrics_auto_match';
 const LIBRARY_MODE_KEY = 'la_library_layout';
 const FOCUS_BG_BLUR_RADIUS_KEY = 'la_focus_bg_blur_radius';
 const FOCUS_LYRICS_FONT_SIZE_KEY = 'la_focus_lyrics_font_size';
+const DEFAULT_FOCUS_LYRICS_FONT_SIZE = 36;
 const FOCUS_LYRIC_LINE_SPACING_KEY = 'la_focus_lyric_line_spacing';
 const FOCUS_INACTIVE_LYRIC_BLUR_KEY = 'la_focus_inactive_lyric_blur';
 const FOCUS_AMLL_LYRICS_ENABLED_KEY = 'la_focus_amll_lyrics_enabled';
@@ -39,7 +40,7 @@ class SettingsManager {
   private lyricsAutoMatch: boolean = true;
   private libraryMode: LibraryMode = 'wall';
   private focusBgBlurRadius: number = 80;
-  private focusLyricsFontSize: number = 32;
+  private focusLyricsFontSize = DEFAULT_FOCUS_LYRICS_FONT_SIZE;
   private focusLyricLineSpacing: number = 30;
   private focusInactiveLyricBlur: number = 2;
   private focusAmlLyricsEnabled: boolean = true;
@@ -65,7 +66,7 @@ class SettingsManager {
       this.lyricsAutoMatch = true;
       this.libraryMode = 'wall';
       this.focusBgBlurRadius = 80;
-      this.focusLyricsFontSize = 32;
+      this.focusLyricsFontSize = DEFAULT_FOCUS_LYRICS_FONT_SIZE;
       this.focusLyricLineSpacing = 30;
       this.focusInactiveLyricBlur = 2;
       this.focusAmlLyricsEnabled = true;
