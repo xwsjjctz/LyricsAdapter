@@ -5,11 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), set: vi.fn(), warn: vi.fn(),
-  primary: vi.fn(), matching: vi.fn(),
+  primary: vi.fn(), matching: vi.fn(), animationSettings: vi.fn(),
 }));
 vi.mock('../../electron/services/persistence/settingsStore', () => ({ settingsStore: { get: mocks.get, set: mocks.set } }));
 vi.mock('../../electron/logger', () => ({ logger: { warn: mocks.warn } }));
-vi.mock('electron', () => ({ screen: { getPrimaryDisplay: mocks.primary, getDisplayMatching: mocks.matching } }));
+vi.mock('electron', () => ({
+  screen: { getPrimaryDisplay: mocks.primary, getDisplayMatching: mocks.matching },
+  systemPreferences: { getAnimationSettings: mocks.animationSettings },
+}));
 
 import { applyWindowPreset, fitWindowSize, getInitialWindowState, rememberWindowState, WINDOW_STATE_KEY } from '../../electron/services/windowState';
 
@@ -30,6 +33,7 @@ function windowStub() {
 beforeEach(() => {
   vi.clearAllMocks(); vi.useFakeTimers();
   mocks.get.mockReturnValue(undefined); mocks.set.mockReturnValue(true);
+  mocks.animationSettings.mockReturnValue({ prefersReducedMotion: false });
   mocks.primary.mockReturnValue({ workAreaSize: { width: 1728, height: 970 } });
   mocks.matching.mockReturnValue({ workArea: { x: 0, y: 30, width: 1728, height: 970 } });
 });
@@ -78,13 +82,29 @@ describe('window size persistence and presets', () => {
     window.emit('resize'); state.destroyed = true; window.emit('closed');
     vi.advanceTimersByTime(500); expect(mocks.set).not.toHaveBeenCalled();
   });
-  it('centers a preset on the current display and keeps it within the work area', () => {
+  it('animates both presets around the current center within the work area', () => {
     const { window, stub } = windowStub();
     applyWindowPreset(window, 'portrait');
-    expect(stub.setBounds).toHaveBeenCalledWith({ x: 268, y: 50, width: 385, height: 800 });
+    expect(stub.setBounds).toHaveBeenCalledWith({ x: 268, y: 50, width: 385, height: 800 }, true);
     mocks.matching.mockReturnValue({ workArea: { x: -1024, y: 0, width: 1024, height: 768 } });
     applyWindowPreset(window, 'landscape');
-    expect(stub.setBounds).toHaveBeenLastCalledWith({ x: -1024, y: 0, width: 1024, height: 768 });
+    expect(stub.setBounds).toHaveBeenLastCalledWith({ x: -1024, y: 0, width: 1024, height: 768 }, true);
+  });
+  it('applies the same preset without animation when Reduce Motion is enabled', () => {
+    const { window, stub } = windowStub();
+    mocks.animationSettings.mockReturnValue({ prefersReducedMotion: true });
+    applyWindowPreset(window, 'portrait');
+    expect(stub.setBounds).toHaveBeenCalledExactlyOnceWith({ x: 268, y: 50, width: 385, height: 800 }, false);
+  });
+  it('returns to the same pixel after switching between even and odd widths', () => {
+    const { window, state, stub } = windowStub();
+    const original = { x: 100, y: 100, width: 1200, height: 800 };
+    state.bounds = original;
+    stub.setBounds.mockImplementation(bounds => { state.bounds = bounds; });
+    applyWindowPreset(window, 'portrait');
+    expect(state.bounds.width).toBe(385);
+    applyWindowPreset(window, 'landscape');
+    expect(state.bounds).toEqual(original);
   });
   it('waits for fullscreen and zoom exit, applying only the latest queued preset', () => {
     const { window, state, stub } = windowStub(); state.fullscreen = true; state.maximized = true;
@@ -94,6 +114,6 @@ describe('window size persistence and presets', () => {
     state.fullscreen = false; window.emit('leave-full-screen');
     expect(stub.unmaximize).toHaveBeenCalledOnce(); expect(stub.setBounds).not.toHaveBeenCalled();
     state.maximized = false; window.emit('unmaximize');
-    expect(stub.setBounds).toHaveBeenCalledExactlyOnceWith({ x: 0, y: 50, width: 1200, height: 800 });
+    expect(stub.setBounds).toHaveBeenCalledExactlyOnceWith({ x: 0, y: 50, width: 1200, height: 800 }, true);
   });
 });

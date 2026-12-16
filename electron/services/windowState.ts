@@ -1,4 +1,4 @@
-import { screen, type BrowserWindow, type Size } from 'electron';
+import { screen, systemPreferences, type BrowserWindow, type Size } from 'electron';
 import { z } from 'zod';
 import { settingsStore } from './persistence/settingsStore';
 import { logger } from '../logger';
@@ -82,14 +82,21 @@ export function applyWindowPreset(window: BrowserWindow, preset: WindowPreset): 
     const bounds = window.getBounds();
     const area = screen.getDisplayMatching(bounds).workArea;
     const size = fitWindowSize(WINDOW_PRESETS[chosen], area);
-    const center = (start: number, oldSize: number, newSize: number, limit: number, length: number) =>
-      Math.round(Math.max(limit, Math.min(start + (oldSize - newSize) / 2, limit + length - newSize)));
+    const center = (start: number, oldSize: number, newSize: number, limit: number, length: number) => {
+      // Reuse the same integer center pixel in both directions. Rounding
+      // the half-difference would drift right by 1px per 1200 → 385 → 1200.
+      const position = start + Math.floor(oldSize / 2) - Math.floor(newSize / 2);
+      return Math.max(limit, Math.min(position, limit + length - newSize));
+    };
     window.setMinimumSize(Math.min(WINDOW_MIN_SIZE.width, area.width), Math.min(WINDOW_MIN_SIZE.height, area.height));
+    // Let macOS interpolate the origin and size together, including when an
+    // edge of the work area prevents the window from staying centered.
+    const { prefersReducedMotion } = systemPreferences.getAnimationSettings();
     window.setBounds({
       ...size,
       x: center(bounds.x, bounds.width, size.width, area.x, area.width),
       y: center(bounds.y, bounds.height, size.height, area.y, area.height),
-    });
+    }, !prefersReducedMotion);
     window.show();
     window.focus();
   };

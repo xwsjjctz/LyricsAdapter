@@ -10,18 +10,31 @@ function stageBounds(root: HTMLElement, cover: HTMLElement) {
   return new DOMRect(rect.left - frame.left, rect.top - frame.top, rect.width, rect.height);
 }
 
-function animateLayout(root: HTMLElement, cover: HTMLElement, from: DOMRect, portrait: boolean) {
-  const to = stageBounds(root, cover);
-  if (!from.width || !to.width) return [];
-
-  // Animate the stage, leaving the playing image's slow zoom and the lyric
-  // renderer's own scroll transforms alone. Ignore the page entrance slide.
+function coverFrames(from: DOMRect, to: DOMRect): Keyframe[] {
   const x = from.left - to.left + (from.width - to.width) / 2;
   const y = from.top - to.top + (from.height - to.height) / 2;
-  const animations = [cover.animate([
+  return [
     { transform: `translate(${x}px, ${y}px) scale(${from.width / to.width})` },
     { transform: 'translate(0, 0) scale(1)' },
-  ], { duration: 720, easing: EASE })];
+  ];
+}
+
+function animateLayout(root: HTMLElement, cover: HTMLElement, from: DOMRect, portrait: boolean) {
+  // The native resize can continue past the orientation breakpoint. Measure
+  // the untransformed slot so the moving stage never feeds back into its target.
+  const slot = cover.parentElement;
+  if (!slot || !from.width) return;
+  let to = stageBounds(root, slot);
+  if (!to.width) return;
+  const move = cover.animate(coverFrames(from, to), { duration: 720, easing: EASE });
+  const animations = [move];
+  const retarget = () => {
+    const next = stageBounds(root, slot);
+    if (!next.width || (next.x === to.x && next.y === to.y && next.width === to.width)) return;
+    to = next;
+    // Keep the original clock and easing, even across several resize events.
+    if (move.effect instanceof KeyframeEffect) move.effect.setKeyframes(coverFrames(from, to));
+  };
 
   // The lines wrap and change their active-line anchor. Let them settle
   // under the fade instead of stretching glyphs or cloning the lyric player.
@@ -35,7 +48,7 @@ function animateLayout(root: HTMLElement, cover: HTMLElement, from: DOMRect, por
   };
   reveal('.focus-track-meta', portrait ? '-16px, 0' : '0, -14px', 310);
   reveal('.focus-lyrics-viewport, .focus-empty-lyrics', portrait ? '20px, -16px' : '-28px, 14px', 255);
-  return animations;
+  return { animations, retarget };
 }
 
 /** Only animate a change of orientation, never a resize within one layout. */
@@ -46,7 +59,7 @@ export function useFocusPortraitLayout(overlay: RefObject<HTMLElement>, visible:
   useLayoutEffect(() => {
     const query = window.matchMedia(PORTRAIT_QUERY);
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let animations: Animation[] = [];
+    let active: ReturnType<typeof animateLayout>;
     const root = overlay.current;
     const cover = root?.querySelector<HTMLElement>('.focus-cover-stage');
     // A single large resize can change vw units and the compact desktop
@@ -54,15 +67,15 @@ export function useFocusPortraitLayout(overlay: RefObject<HTMLElement>, visible:
     // after layout, without forcing reflow in resize or playback handlers.
     let lastBounds: DOMRect | undefined;
     const remember = () => {
-      if (!animations.length && !reduced.matches && visible && root && cover?.isConnected) {
-        lastBounds = stageBounds(root, cover);
-      }
+      if (reduced.matches || !visible || !root || !cover?.isConnected) return;
+      if (active) active.retarget();
+      else lastBounds = stageBounds(root, cover);
     };
     const observer = visible && root ? new ResizeObserver(remember) : null;
     if (root) observer?.observe(root);
     const cancel = () => {
-      animations.forEach(animation => animation.cancel());
-      animations = [];
+      active?.animations.forEach(animation => animation.cancel());
+      active = undefined;
       lastBounds = undefined;
     };
     const update = () => {
@@ -75,12 +88,13 @@ export function useFocusPortraitLayout(overlay: RefObject<HTMLElement>, visible:
       flushSync(() => setPortrait(query.matches));
       if (root && cover?.isConnected && from) {
         const current = animateLayout(root, cover, from, query.matches);
-        animations = current;
+        if (!current) return;
+        active = current;
         // A later track may drop the entire lyrics viewport. Release the
         // targets promptly without clearing a newer reversal's animations.
-        void Promise.allSettled(current.map(animation => animation.finished)).then(() => {
-          if (animations !== current) return;
-          animations = [];
+        void Promise.allSettled(current.animations.map(animation => animation.finished)).then(() => {
+          if (active !== current) return;
+          active = undefined;
           remember();
         });
       }

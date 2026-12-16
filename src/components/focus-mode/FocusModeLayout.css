@@ -92,7 +92,7 @@
 .focus-portrait-controls button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 8px; }
 
 /* Keep the moving cover in front of the reflowing text. */
-.focus-cover-stage { z-index: 1; }
+.focus-cover-slot { z-index: 1; }
 
 /* Keep geometry on the same commit as the controls and lyric anchor. The
    orientation change handler can then read the outgoing cover before reflow. */
@@ -121,7 +121,7 @@
     flex-shrink: 0;
     min-width: 0;
   }
-  .focus-cover-stage { width: 88px; height: 88px; border-radius: 12px; flex: none; }
+  .focus-cover-slot { width: 88px; height: 88px; border-radius: 12px; flex: none; }
   .focus-track-meta { margin: 0; text-align: left; min-width: 0; max-width: none; }
   .focus-track-meta h1 { font-size: 20px; line-height: 1.2; margin-bottom: 4px; }
   .focus-track-meta h1 + p { font-size: 14px; line-height: 1.4; }
@@ -212,7 +212,8 @@
       min-height: 0;
     }
     .focus-artwork-column { padding: 0; min-width: 0; }
-    .focus-cover-stage { width: clamp(140px, 27vw, 280px); }
+    /* Meet the desktop cover at 340px instead of jumping from 280px at 1080. */
+    .focus-cover-slot { width: clamp(140px, max(27vw, 75vw - 470px), 340px); }
     .focus-track-meta { max-width: 100%; }
     .focus-track-meta h1 { font-size: 24px; }
     .focus-empty-lyrics { padding: 0; }
