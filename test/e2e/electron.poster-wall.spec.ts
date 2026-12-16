@@ -40,13 +40,14 @@ test('poster wall is the home page, plays in place and switches sources from the
   let app: ElectronApplication | undefined;
   try {
     const errors: string[] = [];
-    const launch = async () => {
+    const launch = async (width = 1200) => {
       app = await electron.launch({ cwd: root, args: [
         ...(process.platform === 'linux' ? ['--no-sandbox'] : []), `--user-data-dir=${userData}`, repo,
       ], env });
       const window = await app.firstWindow();
       window.on('pageerror', error => errors.push(error.message));
-      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.getParentWindow())?.setSize(1200, 800));
+      await app.evaluate(({ BrowserWindow }, width) =>
+        BrowserWindow.getAllWindows().find(w => !w.getParentWindow())?.setSize(width, 800), width);
       return window;
     };
     let page = await launch();
@@ -169,7 +170,8 @@ test('poster wall is the home page, plays in place and switches sources from the
 
     // The wall stays the home page after a restart.
     await app!.close(); app = undefined;
-    page = await launch();
+    // The three-song compact wall has both landscape and portrait tiles.
+    page = await launch(600);
     await expect(page.locator('.wall-tile')).toHaveCount(3);
     await expect(page.locator('aside')).toHaveCount(0);
 
@@ -184,19 +186,22 @@ test('poster wall is the home page, plays in place and switches sources from the
       await expect(page.getByRole('tab', { name: 'Features', selected: true })).toBeVisible();
       await page.locator('.command-palette__input').fill(query);
       await expect(page.getByRole('option').first()).toContainText(title);
-      // Observe the real intermediate geometry in either direction. The
-      // moving poster retains its outer slot while its artwork shrinks.
+      // The square artwork zooms independently of the moving rectangular
+      // frame. Check both orientations mid-flight in either direction.
       await Promise.all([
         reduced ? Promise.resolve() : page.waitForFunction(() => {
-          const tile = document.querySelector('.wall-tile');
-          const inner = tile?.querySelector('.wall-tile__inner');
+          const tiles = document.querySelectorAll('.wall-tile');
           const art = document.querySelector('.library-track-row__art');
-          if (!tile || !inner || !art || !document.querySelector('[inert] [data-track-id]')) return false;
-          const side = (el: Element) => {
-            const rect = el.getBoundingClientRect();
-            return Math.min(rect.width, rect.height);
-          };
-          return side(inner) > side(art) + 1 && side(inner) < side(tile) - 1;
+          if (tiles.length < 2 || !art || !document.querySelector('[inert] [data-track-id]')) return false;
+          return Array.from(tiles).slice(0, 2).every(tile => {
+            const slot = tile.getBoundingClientRect();
+            const frame = tile.querySelector('.wall-tile__inner')!.getBoundingClientRect();
+            const image = tile.querySelector('.wall-tile__cover')!.getBoundingClientRect();
+            const side = Math.min(frame.width, frame.height);
+            return side > art.getBoundingClientRect().width + 1 && side < Math.min(slot.width, slot.height) - 1
+              && Math.abs(image.width - image.height) < 1
+              && image.width > side + 1 && image.width < Math.max(frame.width, frame.height) - 1;
+          });
         }),
         page.keyboard.press('Enter'),
       ]);
@@ -207,7 +212,7 @@ test('poster wall is the home page, plays in place and switches sources from the
     await expect(page.locator('.wall-tile')).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath('classic-list.png') });
     await app!.close(); app = undefined;
-    page = await launch();
+    page = await launch(600);
     await expect(page.locator('.library-view .library-track-row')).toHaveCount(3);
     await runFeature('poster wall view', 'Switch to poster wall view');
     await expect(page.locator('.wall-tile')).toHaveCount(3);

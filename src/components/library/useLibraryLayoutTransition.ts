@@ -57,6 +57,27 @@ function coverFrames(tile: DOMRect, art: DOMRect): Keyframe[] {
   ];
 }
 
+// object-fit crops the image before the tile's clip-path can reveal it.
+// Give the image a fixed, centered box large enough for both crops, then
+// scale it inside the moving tile as the clip closes to the short edge.
+function artworkFrames(tile: DOMRect, image: HTMLImageElement | null): Keyframe[] {
+  // Assume square artwork only if neither thumbnail has decoded yet.
+  const width = image?.naturalWidth || 1;
+  const height = image?.naturalHeight || 1;
+  const fit = Math.max(tile.width / width, tile.height / height);
+  const paintedSide = Math.min(width, height) * fit;
+  const side = Math.min(tile.width, tile.height);
+  if (paintedSide <= side) return [];
+
+  const box = {
+    width: `${Math.max(tile.width, paintedSide)}px`,
+    height: `${Math.max(tile.height, paintedSide)}px`,
+    maxWidth: 'none',
+    left: '50%', top: '50%', translate: '-50% -50%',
+  };
+  return [{ ...box, scale: '1' }, { ...box, scale: String(side / paintedSide) }];
+}
+
 function morph(wall: HTMLElement, list: HTMLElement, toList: boolean) {
   const tiles = visibleCovers(wall, true);
   const rows = visibleCovers(list, false);
@@ -93,6 +114,12 @@ function morph(wall: HTMLElement, list: HTMLElement, toList: boolean) {
     }
 
     play(node, coverFrames(rect, row.rect), TRAVEL, delay);
+    const image = node.querySelector<HTMLImageElement>('.wall-tile__cover');
+    if (image && rect.width !== rect.height) {
+      const source = image.naturalWidth ? image : row.node.querySelector<HTMLImageElement>('.library-track-row__cover');
+      const frames = artworkFrames(rect, source);
+      if (frames.length) play(image, frames, TRAVEL, delay);
+    }
     // Keep one opaque thumbnail throughout the handoff. The artwork behind
     // the moving poster only appears once the poster has reached its slot.
     play(node, fade, filmTime(115), delay + TRAVEL - filmTime(115));
