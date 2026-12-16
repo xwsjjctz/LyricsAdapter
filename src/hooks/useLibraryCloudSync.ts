@@ -4,7 +4,7 @@ import { logger } from '../services/logger';
 import { webdavClient } from '../services/webdav/webdavClient';
 import { useWebDAV, WebDAVDiffResult } from '../hooks/useWebDAV';
 import { completeCloudLyricTags, parseMetadataFromBuffer, parseCoverFromRange, supportsEmbeddedWordLyrics } from '../services/metadata/metadataService';
-import { metadataFolderService, Manifest, ManifestEntry, Chunk, ChunkEntry, assignChunkId, DEFAULT_CHUNK_SIZE } from '../services/webdav/metadataFolderService';
+import { metadataFolderService, Manifest, ManifestEntry, Chunk, ChunkEntry, assignChunkId, mergeChunkEntry, DEFAULT_CHUNK_SIZE } from '../services/webdav/metadataFolderService';
 import { getEffectiveConfig } from '../services/webdav/providerConfig';
 import { cloudSourceHealth } from '../services/cloud/cloudSourceHealth';
 import { registerCommand } from '../services/debugCommands';
@@ -153,6 +153,8 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
     type ParsedEntry = {
       meta: { title: string; artist: string; album: string; duration: number; fileSize: number; fileName: string; lastModified: string; lyrics?: string; syncedLyrics?: SyncedLyricLine[] };
       coverUrl?: string;
+      /** 逐字歌词所在的标签完整读到了（Range 补读没失败），才能记为已扫描。 */
+      wordLyricsScanned: boolean;
     };
     const parsedEntries: Record<string, ParsedEntry> = {};
 
@@ -212,6 +214,8 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
               : webdavClient.fetchFileRange(file.path, start, end)),
           );
           const nameFallback = file.name.replace(/\.[^/.]+$/, '');
+          // 补读失败时不记"已扫描"：保留旧缓存，下次同步还会再扫一次。
+          const wordLyricsScanned = !parsed.lyricTagScanIncomplete;
 
           // 解析封面
           let coverUrl: string | undefined;
@@ -252,6 +256,7 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
                 ...(parsed.syncedLyrics !== undefined && { syncedLyrics: parsed.syncedLyrics }),
               },
               ...(coverUrl ? { coverUrl } : {}),
+              wordLyricsScanned,
             } as ParsedEntry,
           };
         })
@@ -320,7 +325,8 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
           hasCover,
           hasLyrics,
           hasSyncedLyrics: hasSynced,
-          embeddedWordLyricsScanned: true,
+          // 只有完整读到了逐字歌词标签或确认其中没有逐字歌词才记标记，否则下次重扫。
+          ...(entry.wordLyricsScanned ? { embeddedWordLyricsScanned: true } : {}),
         };
 
         // 重量数据：本次解析的封面/歌词
@@ -341,10 +347,17 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
         if (existingChunk) {
           mergedEntries = { ...existingChunk.entries };
         }
-        // 覆盖本次解析的条目
+        // 覆盖本次解析的条目（重量字段按旧值合并，不整体替换）
         for (const [path, heavy] of Object.entries(parsedHeavy)) {
-          if (mergedManifestEntries[path]?.chunkId === chunkId) {
-            mergedEntries[path] = heavy;
+          if (mergedManifestEntries[path]?.chunkId !== chunkId) continue;
+          mergedEntries[path] = mergeChunkEntry(mergedEntries[path], heavy);
+          // manifest 的派生标志跟随合并后的实际内容（旧歌词可能被保留下来）
+          const finalEntry = mergedEntries[path];
+          const manifestEntry = mergedManifestEntries[path];
+          if (finalEntry && manifestEntry) {
+            manifestEntry.hasCover = Boolean(finalEntry.coverUrl);
+            manifestEntry.hasLyrics = Boolean(finalEntry.lyrics);
+            manifestEntry.hasSyncedLyrics = Boolean(finalEntry.syncedLyrics?.length);
           }
         }
         chunksToSave.set(chunkId, { chunkId, entries: mergedEntries });

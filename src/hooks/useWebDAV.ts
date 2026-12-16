@@ -173,6 +173,9 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
       if (serverEntry && isCacheValid(serverEntry, file, true) && serverEntry.duration > 0) {
         if (serverEntry.hasCover) {
           const localDetails = localEntry && isCacheValid(localEntry, file, true) ? localEntry : undefined;
+          // 标记按"单调为 true"合并：服务端 manifest 没带这个字段时不能把本地的 true 冲掉。
+          const wordLyricsScanned = localDetails?.embeddedWordLyricsScanned === true
+            || serverEntry.embeddedWordLyricsScanned === true;
           const meta: CachedMetadata = {
             ...localDetails,
             title: serverEntry.title,
@@ -182,7 +185,7 @@ export const useWebDAV = ({ onTracksUpdated }: UseWebDAVOptions = {}) => {
             fileSize: serverEntry.fileSize,
             lastModified: serverEntry.lastModified,
             chunkId: serverEntry.chunkId,
-            embeddedWordLyricsScanned: serverEntry.embeddedWordLyricsScanned,
+            embeddedWordLyricsScanned: wordLyricsScanned || undefined,
           };
           metadataCache.set(file.path, meta);
           readyTracks[i] = localDetails

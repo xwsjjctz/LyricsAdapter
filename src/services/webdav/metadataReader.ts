@@ -111,7 +111,8 @@ export function createMetadataReader(provider: WebDAVProvider): WebDAVMetadataRe
       ...(coverUrl ? { coverUrl } : {}),
       ...(parsed.lyrics !== undefined && { lyrics: parsed.lyrics }),
       ...(parsed.syncedLyrics !== undefined && { syncedLyrics: parsed.syncedLyrics }),
-      embeddedWordLyricsScanned: true,
+      // 补读失败时不记"已扫描"，让下一次同步再试一次。
+      ...(parsed.lyricTagScanIncomplete ? {} : { embeddedWordLyricsScanned: true }),
       fileSize: file.size,
       lastModified: file.lastModified,
     };
