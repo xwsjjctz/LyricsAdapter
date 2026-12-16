@@ -27,10 +27,10 @@ describe('macOS release prerequisites', () => {
       }
       expect(beforePack.checkMacReleaseCredentials()).toEqual({ useKeychainSigning: true, profile: 'LyricsAdapter' });
       beforePack(context);
-      expect(process.env.APPLE_KEYCHAIN_PROFILE).toBe('LyricsAdapter');
+      expect(process.env['APPLE_KEYCHAIN_PROFILE']).toBe('LyricsAdapter');
       vi.stubEnv('APPLE_KEYCHAIN_PROFILE', 'custom-profile');
       beforePack(context);
-      expect(process.env.APPLE_KEYCHAIN_PROFILE).toBe('custom-profile');
+      expect(process.env['APPLE_KEYCHAIN_PROFILE']).toBe('custom-profile');
     } finally {
       vi.unstubAllEnvs();
     }
