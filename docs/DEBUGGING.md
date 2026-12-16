@@ -130,10 +130,25 @@ npx cross-env MEMORY_BENCHMARK_CYCLES=8 MEMORY_BENCHMARK_SETTLE_MS=5000 npm run 
 
 ## macOS 签名、公证与应用内更新
 
-仓库已预留 Developer ID 分发流程；证书与凭证配置完成、真实安装包验收通过后，才能发布首个签名版本。
+正式包使用 Developer ID 签名，并向 Apple 提交公证。打包命令不会创建 GitHub Release。
 现有未签名下载包不会因为代码改动而自动获得更新能力。分发继续使用 GitHub Releases，当前目标为 Apple Silicon。
 
-### 账号开通后配置
+### 本机钥匙串打包
+
+确认登录钥匙串中有带私钥的 **Developer ID Application** 证书。首次使用时，在终端运行
+`xcrun notarytool store-credentials LyricsAdapter`，按提示保存凭证。使用 Apple ID 时，
+在 `Path to App Store Connect API private key` 提示处直接回车，按提示输入开发者账号、
+[Team ID](https://developer.apple.com/help/glossary/team-id/) 和
+[App 专用密码](https://support.apple.com/zh-cn/102654)。已有其他名称的配置时，
+可直接运行 `APPLE_KEYCHAIN_PROFILE=配置名 npm run electron:build:mac`。
+
+此后运行 `npm run electron:build:mac` 即可。预检通过 `notarytool history` 验证配置，
+不打印公证历史。若使用自定义钥匙串，设置 `APPLE_KEYCHAIN` 指向公证配置所在的钥匙串。
+签名默认使用本机证书，也可提供下表中的两项 CSC 变量。公证凭证按 Apple ID、
+App Store Connect 团队 API 密钥（`APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`）、
+钥匙串配置的顺序选择。显式提供的证书或凭证组需完整。
+
+### GitHub Actions 配置
 
 创建 **Developer ID Application** 证书，在钥匙串中导出包含私钥的 `.p12`，设置导出密码。
 当前流程使用 Apple 账号、App 专用密码和 Team ID 向苹果公证，不使用账号登录密码。
@@ -148,13 +163,13 @@ npx cross-env MEMORY_BENCHMARK_CYCLES=8 MEMORY_BENCHMARK_SETTLE_MS=5000 npm run 
 | `APPLE_TEAM_ID` | 开发者团队 ID |
 
 证书、私钥和密码不要写进源码或提交到 Git。`.p12`、`.p8` 已加入忽略规则。
-后续若改用 App Store Connect API Key，需要同时调整凭证检查脚本及工作流的环境变量映射。
+GitHub Actions 仍使用上表五项 Secrets，本机无法直接复用这些 Secrets。
 
 ### 构建与发布边界
 
 ```bash
 npm run electron:build:mac:dev  # 无需证书，只生成本机调试用 .app，不公证、不启用更新
-npm run electron:build:mac      # 正式签名、公证、附加票据，生成 DMG + ZIP；不上传、不发布
+npm run electron:build:mac      # 正式签名、提交 Apple 公证、附加票据，生成 DMG + ZIP
 npm run release:verify -- mac  # 检查更新元数据、版本、产物完整性与 SHA-512
 ```
 
@@ -165,7 +180,7 @@ Hardened Runtime 使用打包工具自带的 Electron 权限配置；原生模�
 五项凭证都未配置时，发布工作流改用 `npm run electron:build:mac:unsigned` 生成未签名 DMG，
 不上传 ZIP 和 `latest-mac.yml`，Windows 安装包与更新照常发布；只配置了一部分则直接失败。
 
-正式构建在缺少任一凭证时失败。打包钩子要求签名、公证和 Hardened Runtime，签名后核验 Developer ID、
+GitHub 正式构建在缺少任一凭证时失败。打包钩子要求签名、公证和 Hardened Runtime，签名后核验 Developer ID、
 整个应用包的签名、公证票据及 Gatekeeper 评估；这些检查通过后才生成分发包。
 更新元数据与文件校验通过后，CI 才上传构建产物。
 
