@@ -100,6 +100,24 @@ function morph(wall: HTMLElement, list: HTMLElement, toList: boolean) {
   for (const header of list.querySelectorAll('.library-collection-header, .library-track-header')) {
     play(header, reveal, total * .59, total * .27);
   }
+  const sidebar = list.querySelector<HTMLElement>('.library-collection-sidebar');
+  if (sidebar?.offsetWidth) {
+    play(sidebar, [{ opacity: 0, translate: '-18px 0' }, { opacity: 1, translate: '0 0' }],
+      total * .5, total * .26);
+  }
+  // The posters keep their unique row targets. Spread the banner's own
+  // thumbnails from a stack on the same reversible clock as the header.
+  const body = list.querySelector('.library-body');
+  if (body && getComputedStyle(body).getPropertyValue('--library-banner').trim() === '1') {
+    const sleeves = body.querySelectorAll('.library-collection-header__sleeve');
+    sleeves.forEach((sleeve, index) => {
+      const offset = ((sleeves.length - 1) / 2 - index) * 60;
+      play(sleeve, [
+        { transform: `translate(${offset}%, 12%) scale(.83)` },
+        { transform: 'translate(0, 0) scale(1)' },
+      ], total * .54, total * .28 + index * STAGGER);
+    });
+  }
   // A short collection may leave part of the wall empty. Blend that strip
   // into the list surface while the artwork still covers the rest.
   play(list, reveal, filmTime(380));
@@ -152,6 +170,7 @@ interface Snapshot {
   view: HTMLElement;
   scroller: HTMLElement;
   top: number;
+  sidebarTop: number;
   source: string;
   target: LibraryMode;
 }
@@ -181,7 +200,8 @@ export function useLibraryLayoutTransition(
     });
     setAnchor(first?.getAttribute('data-track-id') ?? undefined);
     if (!first || typeof view.animate !== 'function' || document.hidden || window.matchMedia(REDUCED).matches) return;
-    pending.current = { view, scroller, top: scroller.scrollTop, source, target };
+    const sidebarTop = view.querySelector('.library-collection-sidebar__scroll')?.scrollTop ?? 0;
+    pending.current = { view, scroller, top: scroller.scrollTop, sidebarTop, source, target };
   }, [container, enabled, layout, source]);
 
   useLayoutEffect(() => {
@@ -203,8 +223,10 @@ export function useLibraryLayoutTransition(
     if (toList) host.after(layer);
     else host.before(layer);
     snapshot.scroller.scrollTop = snapshot.top;
+    const sidebar = snapshot.view.querySelector('.library-collection-sidebar__scroll');
+    if (sidebar) sidebar.scrollTop = snapshot.sidebarTop;
     host.style.isolation = 'isolate';
-    // The slot switch owns the host's opacity. Only hide our incoming view.
+    // Only hide our incoming view, leaving the slot transition's styles alone.
     next.style.opacity = '0';
 
     const reduced = window.matchMedia(REDUCED);

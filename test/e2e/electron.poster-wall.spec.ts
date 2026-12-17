@@ -220,6 +220,24 @@ test('poster wall is the home page, plays in place and switches sources from the
     await runFeature('classic list', 'Switch to classic list view', true);
     await expect(page.locator('.library-view .library-track-row')).toHaveCount(3);
     expect(await page.locator('.wall-tile').count()).toBe(0);
+
+    // The same playing row keeps the theme's fill and text through rotation.
+    const playing = page.locator('.library-track-row[data-current]');
+    await page.locator('.library-track-row').first().click();
+    await page.mouse.move(2, 2);
+    await expect(playing).toBeVisible();
+    const playingColors = () => playing.evaluate(async row => {
+      await Promise.allSettled(row.getAnimations().map(animation => animation.finished));
+      const color = (selector: string) => getComputedStyle(row.querySelector(selector)!).color;
+      return [getComputedStyle(row).backgroundColor, color('.library-track-row__title'),
+        color('.library-track-artist'), color('.library-track-album'), color('.library-track-row__time')];
+    });
+    const portraitColors = await playingColors();
+    await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.getParentWindow())!.setSize(1200, 800));
+    await expect(page.locator('.library-track-header .library-track-artist')).toBeVisible();
+    await expect.poll(playingColors).toEqual(portraitColors);
+    await playing.hover();
+    await expect.poll(playingColors).toEqual(portraitColors);
     expect(errors).toEqual([]);
   } finally {
     if (app) await app.close();

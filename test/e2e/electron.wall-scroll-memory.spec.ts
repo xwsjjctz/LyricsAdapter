@@ -6,7 +6,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 
 const repo = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 
-test('the poster wall reopens where it was left instead of locating the playing track', async () => {
+test('the poster wall restores the browsing position and hands it to the responsive list', async ({}, testInfo) => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'la-wall-scroll-')));
   const isolatedHome = path.join(root, 'home');
   const userData = path.join(root, 'user-data');
@@ -88,6 +88,90 @@ test('the poster wall reopens where it was left instead of locating the playing 
     // The viewport centre (offset + half the height) scales with the width.
     const half = await page.locator('.poster-wall').evaluate(node => node.clientHeight / 2);
     expect(await wallScroll(page)).toBeCloseTo((1000 + half) * (await widthOf()) / oldWidth - half, -1);
+
+    // The wall keeps flying to the rows while the four header covers fan out.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.keyboard.press('ControlOrMeta+K');
+    const input = page.locator('.command-palette__input');
+    await expect(input).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await input.fill('classic list');
+    await expect(page.getByRole('option').first()).toContainText('Switch to classic list view');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => {
+      const sleeves = document.querySelectorAll('.library-collection-header__sleeve');
+      return sleeves.length === 4 && [...sleeves].every(node => node.getAnimations().length > 0)
+        && !!document.querySelector('[inert] .wall-tile');
+    });
+    await expect(page.locator('.poster-wall')).toHaveCount(0);
+    const artist = page.locator('.library-track-header .library-track-artist');
+    const album = page.locator('.library-track-header .library-track-album');
+    await expect(artist).toBeVisible();
+    await expect(album).toBeVisible();
+    const picker = page.locator('.library-collection-picker__toggle');
+    const sidebar = page.locator('.library-collection-sidebar');
+    const local = sidebar.getByRole('button', { name: /Local/ });
+    const online = sidebar.getByRole('button', { name: /Online History/ });
+    await expect(picker).toBeHidden();
+    await expect(sidebar).toBeVisible();
+    await expect(local).toHaveAttribute('aria-current', 'true');
+    await expect(local.locator('img')).toBeVisible();
+    expect(await sidebar.evaluate(node => node.getBoundingClientRect().right))
+      .toBeLessThanOrEqual(await page.locator('.library-body').evaluate(node => node.getBoundingClientRect().left));
+    const scroll = () => page.locator('.library-track-scroll').evaluate(node => node.scrollTop);
+    const offset = await scroll();
+    expect(offset).toBeGreaterThan(0);
+    await page.screenshot({ path: testInfo.outputPath('list-landscape.png') });
+
+    const resize = (width: number, height: number) => app!.evaluate(({ BrowserWindow }, size) =>
+      BrowserWindow.getAllWindows().find(w => !w.getParentWindow())!.setSize(size.width, size.height), { width, height });
+    await resize(385, 800);
+    await page.waitForFunction(() => document.querySelectorAll('.library-body[data-moving-covers] .library-collection-header__sleeve img').length === 4);
+    await expect(page.locator('.library-body[data-moving-covers]')).toHaveCount(0);
+    await expect(page.locator('.library-track-header .library-track-fields')).toBeHidden();
+    await expect(sidebar).toBeHidden();
+    await expect(picker).toBeVisible();
+    expect(await page.locator('.library-collection-header__title').evaluate(node =>
+      parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(24);
+    const positions = await page.locator('.library-collection-header__sleeve').evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().left));
+    expect(positions[0]).toBe(positions[2]);
+    expect(positions[1]).toBe(positions[3]);
+    expect(await scroll()).toBe(offset);
+    await page.screenshot({ path: testInfo.outputPath('list-portrait.png') });
+    await picker.click();
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect(menu.getByRole('menuitemradio', { checked: true }).locator('img')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await resize(820, 650);
+    await expect(album).toBeVisible();
+    await expect(artist).toBeHidden();
+    await expect(page.locator('.library-body[data-moving-covers]')).toHaveCount(0);
+    expect(await scroll()).toBe(offset);
+
+    // An empty destination must still provide a way back to the local list.
+    await expect(picker).toBeHidden();
+    await online.click();
+    await expect(page.getByTestId('library-online-empty')).toBeVisible();
+    await expect(online).toHaveAttribute('aria-current', 'true');
+    await local.click();
+    await expect(page.locator('.library-track-row').first()).toBeVisible();
+    await expect(local).toHaveAttribute('aria-current', 'true');
+
+    // The portrait picker follows a selection made in the landscape sidebar.
+    await online.click();
+    await expect(online).toHaveAttribute('aria-current', 'true');
+    await resize(385, 800);
+    await expect(sidebar).toBeHidden();
+    await picker.click();
+    await expect(page.getByRole('menuitemradio', { checked: true })).toContainText('Online History');
+    await page.getByRole('menuitemradio', { name: /Local/ }).click();
+    await expect(page.locator('.library-track-row').first()).toBeVisible();
+    await expect(page.getByRole('menu')).toHaveCount(0);
   } finally {
     if (app) await app.close();
     await rm(root, { recursive: true, force: true });

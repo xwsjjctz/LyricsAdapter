@@ -135,6 +135,7 @@ export interface IpcInvokeContract {
   'ipc:nativeSettings:update': [[state: NativeSettingsState], IpcResult<void>];
   'ipc:nativeSettings:stop': [[], IpcResult<void>];
   'ipc:contextMenu:popup': [[request: NativeContextMenuRequest], IpcResult<string | null>];
+  'ipc:contextMenu:prepareCovers': [[urls: string[]], IpcResult<void>];
   'ipc:playerControlbar:start': [[], IpcResult<boolean>];
   'ipc:playerControlbar:update': [[state: PlayerControlbarState], IpcResult<void>];
   'ipc:playerControlbar:artwork': [[url: string | null], IpcResult<void>];

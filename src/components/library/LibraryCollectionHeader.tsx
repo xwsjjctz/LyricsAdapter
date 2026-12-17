@@ -1,8 +1,11 @@
-import { forwardRef } from 'react';
+import { forwardRef, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { Track } from '../../types';
 import TrackCover from '../TrackCover';
+import { useCoverPalette } from '../../hooks/useCoverPalette';
+import type { PlaylistSwitcherProps } from '../playlist-switcher/types';
+import LibraryCollectionTitle from './LibraryCollectionTitle';
 
 /** What the list shows: a source (local, cloud, history) or an online playlist. */
 export interface LibraryCollection {
@@ -22,6 +25,7 @@ export interface LibraryCollectionProgress {
 
 interface LibraryCollectionHeaderProps {
   collection: LibraryCollection;
+  switcher?: PlaylistSwitcherProps | undefined;
   tracks: readonly Track[];
   progress?: LibraryCollectionProgress | null | undefined;
   onDoubleClick?: () => void;
@@ -43,6 +47,7 @@ function totalDuration(tracks: readonly Track[], t: TFunction): string {
  */
 const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHeaderProps>(({
   collection,
+  switcher,
   tracks,
   progress = null,
   onDoubleClick,
@@ -50,6 +55,7 @@ const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHead
   const { t } = useTranslation();
   const mosaic = !collection.coverUrl && tracks.length >= MOSAIC_SIZE ? tracks.slice(0, MOSAIC_SIZE) : null;
   const first = tracks[0];
+  const palette = useCoverPalette(collection.coverUrl || first?.coverUrl);
   const isLoading = progress !== null;
   // Never display an incomplete duration while metadata or tracks are still streaming in.
   const complete = !isLoading && tracks.length >= collection.trackCount;
@@ -65,14 +71,17 @@ const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHead
   const percent = hasKnownTotal ? Math.min(100, Math.max(0, (clampedLoaded / progress.total) * 100)) : 0;
 
   return (
-    <div ref={ref} className="library-collection-header" onDoubleClick={onDoubleClick}>
+    <div ref={ref} className="library-collection-header" onDoubleClick={onDoubleClick}
+      style={palette ? { '--collection-color': palette[0], '--collection-secondary': palette[1] } as CSSProperties : undefined}>
       <div className="library-collection-header__art" aria-hidden="true">
         {collection.coverUrl ? (
           <img src={collection.coverUrl} alt="" draggable={false} />
         ) : mosaic ? (
           <div className="library-collection-header__mosaic">
             {mosaic.map(track => (
-              <TrackCover key={track.id} trackId={track.id} filePath={track.filePath} fallbackUrl={track.coverUrl} className="h-full w-full object-cover" />
+              <span key={track.id} className="library-collection-header__sleeve">
+                <TrackCover trackId={track.id} filePath={track.filePath} fallbackUrl={track.coverUrl} className="h-full w-full object-cover" />
+              </span>
             ))}
           </div>
         ) : first ? (
@@ -84,7 +93,7 @@ const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHead
         )}
       </div>
       <div className="library-collection-header__text">
-        <h2 className="library-collection-header__title">{collection.title}</h2>
+        <LibraryCollectionTitle title={collection.title} switcher={switcher} />
         {details && <p className="library-collection-header__details">{details}</p>}
         {progress && (
           <div className="library-collection-header__progress" role="status" aria-live="polite">

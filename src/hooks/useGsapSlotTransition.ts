@@ -8,10 +8,12 @@ interface GsapSlotTransition {
   completeEnter: (slot: SlotId) => void;
 }
 
-/**
- * Animates only the library content wrapper, leaving virtualized rows and the
- * toolbar untouched. The returned promise settles after the new list enters.
- */
+// Keep the list's navigation stationary while the browsed content changes.
+function slotContent(host: HTMLDivElement | null) {
+  return host?.querySelector<HTMLElement>('[data-slot-content]') ?? host;
+}
+
+/** The returned promise settles after the new list enters. */
 export const useGsapSlotTransition = (
   slot: SlotId,
   setSlot: Dispatch<SetStateAction<SlotId>>,
@@ -31,7 +33,7 @@ export const useGsapSlotTransition = (
       return;
     }
 
-    const container = containerRef.current;
+    const container = slotContent(containerRef.current);
     // The poster wall switches immediately and opts out of the wrapper fade.
     const ownsTransition = container?.querySelector('[data-slot-transition="self"]') != null;
     if (!container || ownsTransition || prefersReducedMotion()) {
@@ -61,7 +63,7 @@ export const useGsapSlotTransition = (
     if (!shouldEnterRef.current || pendingSlotRef.current !== readySlot) return;
     shouldEnterRef.current = false;
     pendingSlotRef.current = null;
-    const container = containerRef.current;
+    const container = slotContent(containerRef.current);
     if (!container || prefersReducedMotion()) {
       resolveTransitionRef.current?.();
       resolveTransitionRef.current = null;
@@ -86,7 +88,8 @@ export const useGsapSlotTransition = (
   }, []);
 
   useEffect(() => () => {
-    if (containerRef.current) gsap.killTweensOf(containerRef.current);
+    const container = slotContent(containerRef.current);
+    if (container) gsap.killTweensOf(container);
     resolveTransitionRef.current?.();
   }, []);
 

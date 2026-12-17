@@ -2,6 +2,7 @@ import type { TypedElectronIPC } from '../types/typedIpc';
 import type { NativeContextMenuItem } from '../types/nativeContextMenu';
 import type { TrackMenuItem } from '../domain/trackMenuItems';
 import { getDesktopAPI } from './desktopAdapter';
+import { PLAYLIST_SWITCHER_MAX_CARDS } from '../types/playlistSwitcher';
 
 /** Darwin 25 is macOS 26, where NSMenu adopts Liquid Glass. */
 const MIN_DARWIN_MAJOR = 25;
@@ -24,6 +25,15 @@ export function getNativeContextMenu(): NativeContextMenuApi | undefined {
   const desktop = getDesktopAPI();
   if (desktop?.platform !== 'darwin') return undefined;
   if (Number.parseInt(desktop.osRelease ?? '', 10) < MIN_DARWIN_MAJOR) return undefined;
+  return desktop.ipc?.contextMenu;
+}
+
+/** The title picker uses plain menu items on both desktop platforms. Its
+ * availability is independent of the macOS-only track menu's section headers. */
+export function getNativeCollectionMenu(itemCount: number): NativeContextMenuApi | undefined {
+  if (!itemCount || itemCount > PLAYLIST_SWITCHER_MAX_CARDS) return undefined;
+  const desktop = getDesktopAPI();
+  if (desktop?.platform !== 'darwin' && desktop?.platform !== 'win32') return undefined;
   return desktop.ipc?.contextMenu;
 }
 

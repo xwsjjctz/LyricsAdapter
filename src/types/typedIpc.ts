@@ -72,6 +72,7 @@ export interface TypedElectronIPC {
   };
   contextMenu?: {
     popup: (request: NativeContextMenuRequest) => Promise<IpcResult<string | null>>;
+    prepareCovers?: (urls: string[]) => Promise<IpcResult<void>>;
   };
   playerControlbar?: {
     start: () => Promise<IpcResult<boolean>>;

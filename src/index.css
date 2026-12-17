@@ -1,6 +1,7 @@
 @import "material-symbols/rounded.css";
 @import "./styles/ui.css";
 @import "./styles/wall.css";
+@import "./styles/libraryList.css";
 @import "./styles/empty-state.css";
 @import "./styles/palette.css";
 @import "./styles/fluent.css";
@@ -292,16 +293,9 @@ textarea.no-scrollbar::-webkit-scrollbar {
   display: none !important;
 }
 
-/* Library layout is container-driven because the resizable sidebar changes the
-   usable width independently of the app window. Header and rows share the same
-   grid class so responsive column changes can never drift out of alignment. */
-.library-view {
-  container-name: library-view;
-  container-type: inline-size;
-}
-
-/* Category layouts subtract the fixed artist/album rail. Reusing the same
-   container name makes their track grids respond to the actual right pane. */
+/* Size navigation against the full library. The header and rows use the
+   nearest pane, after subtracting navigation and any artist/album rail. */
+.library-view,
 .library-track-pane {
   container-name: library-view;
   container-type: inline-size;
@@ -902,8 +896,7 @@ textarea:focus-visible {
   color: rgba(255, 255, 255, 0.8);
 }
 
-/* The list body: the collection above the songs, or in a column beside them
-   once the list is wide. Only the songs scroll. */
+/* The collection stays fixed. Only the songs scroll. */
 .library-body {
   flex: 1;
   min-height: 0;
@@ -917,21 +910,25 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
 }
-@container library-view (min-width: 900px) {
-  .library-body { flex-direction: row; }
-  .library-body > .library-collection-header {
-    flex: 0 0 clamp(260px, 28cqw, 340px);
-    flex-direction: column;
-    align-items: stretch;
-    overflow-y: auto;
-    padding: 20px 24px 24px;
-  }
-  .library-body > .library-collection-header .library-collection-header__art { width: 100%; }
-  .library-body > .library-collection-header .library-collection-header__title {
-    font-size: 26px;
-    -webkit-line-clamp: 3;
+/* Keep the original side-by-side treatment for exceptionally wide portrait windows. */
+@media (orientation: portrait) {
+  @container library-view (min-width: 900px) {
+    .library-body { flex-direction: row; }
+    .library-body > .library-collection-header {
+      flex: 0 0 clamp(260px, 28cqw, 340px);
+      flex-direction: column;
+      align-items: stretch;
+      overflow-y: auto;
+      padding: 20px 24px 24px;
+    }
+    .library-body > .library-collection-header .library-collection-header__art { width: 100%; }
+    .library-body > .library-collection-header .library-collection-header__title {
+      font-size: 26px;
+      -webkit-line-clamp: 3;
+    }
   }
 }
+.library-track-header :is(.library-track-artist, .library-track-album) { display: none; }
 
 /* Apple Music's playlist header: artwork, name and a short count. Sizes
    follow the list's width. */
@@ -959,7 +956,7 @@ textarea:focus-visible {
 }
 .library-collection-header__mosaic {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr));
 }
 .library-collection-header__placeholder {
   display: grid;
@@ -984,7 +981,7 @@ textarea:focus-visible {
   overflow: hidden;
   overflow-wrap: anywhere;
   color: var(--library-text);
-  font-size: clamp(20px, 4.2cqw, 30px);
+  font-size: clamp(24px, 6.75cqw, 32px);
   font-weight: 700;
   line-height: 1.15;
 }

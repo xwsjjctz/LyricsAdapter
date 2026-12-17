@@ -9,7 +9,7 @@ import LibraryWallView from './library/LibraryWallView';
 import LibraryView from './library/LibraryView';
 import { useLibraryLayoutTransition } from './library/useLibraryLayoutTransition';
 import type { LibraryCollection } from './library/LibraryCollectionHeader';
-import { resolveCloudSourceIconUrl, toCoverThumb } from '../services/covers/coverUrl';
+import { realCoverUrl, resolveCloudSourceIconUrl, toCoverThumb } from '../services/covers/coverUrl';
 import DownloadStatusPill from './wall/DownloadStatusPill';
 import WelcomePreview from './wall/WelcomePreview';
 import SettingsSurface, { NativeSettingsPrewarm } from './settings/SettingsSurface';
@@ -338,6 +338,23 @@ const AppShell: React.FC<AppShellProps> = ({
     })),
   ], [cloudSourceEntries, openPlaylistInfo, slots.local.tracks.length, slots.online.tracks.length,
     switchCloudSource, switchSource, t, visiblePlaylists]);
+  const switcher = useMemo(() => ({
+    items: switcherItems,
+    activeId: viewSlot === 'playlist' || viewSlot === 'cloud' ? librarySourceKey : `source:${viewSlot}`,
+  }), [librarySourceKey, switcherItems, viewSlot]);
+  // The sidebar and portrait menu share artwork. Keep the keyboard switcher's source symbols.
+  const listSwitcher = useMemo(() => {
+    if (libraryLayout !== 'list') return switcher;
+    return {
+      ...switcher,
+      items: switcher.items.map(item => {
+        const slot = item.id === 'source:local' ? slots.local : item.id === 'source:online' ? slots.online : null;
+        if (!slot) return item;
+        const coverUrl = slot.tracks.find(track => realCoverUrl(track.coverUrl))?.coverUrl;
+        return { ...item, coverUrl };
+      }),
+    };
+  }, [libraryLayout, switcher, slots.local.tracks, slots.online.tracks]);
   // The list's Apple Music-style header: the browsed playlist, or the shown source.
   // The count (and the artwork below) come from the rendered rows, so a hidden
   // provider's cache never inflates the cloud total.
@@ -404,6 +421,7 @@ const AppShell: React.FC<AppShellProps> = ({
                     {...(player.currentTrack?.id != null && { currentTrackId: player.currentTrack.id })}
                     nowPlayingAnimated={player.isPlaying && !isFocusMode && windowVisible}
                     collection={listCollection}
+                    switcher={listSwitcher}
                     onTrackSelect={selectViewTrack}
                     onRemoveTrack={library.removeTrack}
                     onRemoveMultipleTracks={library.removeTracks}
@@ -521,7 +539,7 @@ const AppShell: React.FC<AppShellProps> = ({
         />
       </div>
       <CommandPalette commands={commands} library={paletteLibrary} />
-      <PlaylistSwitcher items={switcherItems} activeId={viewSlot === 'playlist' ? librarySourceKey : viewSlot === 'cloud' ? `cloud:${activeCloudSource}` : `source:${viewSlot}`} />
+      <PlaylistSwitcher {...switcher} />
     </>
   );
 };

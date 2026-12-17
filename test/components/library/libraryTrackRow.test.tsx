@@ -19,13 +19,14 @@ function setup(selecting = false, available = true, current: { isCurrentTrack?: 
   return { ...rendered, onTrackSelect, onToggleSelect, onOpenMenu };
 }
 describe('song row interactions', () => {
-  it('plays the original track index from a filtered list, without a number or album column', () => {
+  it('keeps one set of responsive fields inside the same clickable song row', () => {
     const { container, onTrackSelect } = setup();
-    fireEvent.click(screen.getByText('A Song'));
+    fireEvent.click(screen.getByText('Album'));
     expect(onTrackSelect).toHaveBeenCalledWith(12);
-    // Song (cover, title, artist — album) and duration.
     expect(container.firstElementChild?.children).toHaveLength(2);
-    expect(screen.getByText('Artist — Album')).toBeInTheDocument();
+    expect(container.querySelector('.library-track-row__subtitle')).toHaveTextContent('Artist — Album');
+    expect(screen.getByText('Artist')).toHaveClass('library-track-artist');
+    expect(screen.getByText('Album')).toHaveClass('library-track-album');
   });
   it('marks the current song with bars on its cover that move only while it plays', () => {
     const paused = setup(false, true, { isCurrentTrack: true });
