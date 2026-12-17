@@ -15,6 +15,7 @@ interface PosterWallProps {
   tracks: Track[];
   /** Identity of the source being shown; changing it restores its saved scroll offset. */
   sourceKey: string;
+  initialLayoutTrackId?: string | undefined;
   currentTrackId?: string | undefined;
   /** The playing tile's glow moves with the music; false lets it rest. */
   nowPlayingAnimated?: boolean;
@@ -103,8 +104,9 @@ const PosterWall: React.FC<PosterWallProps> = ({
   hasMore = false, loadError = false, onLoadMore, onTrackSelect, hasMenu, onOpenMenu,
   emptyContent, selecting = false, selectedIds, onToggleSelect, onSwap,
   autoLocateToken = 0, locateRequest, onLocateRequestHandled,
-  topInset = 0, bottomInset = 0, restoreScrollTop, onScrollPositionChange,
+  topInset = 0, bottomInset = 0, restoreScrollTop, onScrollPositionChange, initialLayoutTrackId,
 }) => {
+  const initialAnchor = useRef({ sourceKey, id: initialLayoutTrackId });
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -236,13 +238,18 @@ const PosterWall: React.FC<PosterWallProps> = ({
     if (requestToken != null) { restorePendingRef.current = false; return; }
     if (tracks.length === 0 || layout.height === 0 || viewportHeight === 0) return;
     restorePendingRef.current = false;
-    const top = Math.max(0, Math.min(restoreScrollTop ?? 0, layout.height - viewportHeight));
+    const anchor = initialAnchor.current;
+    const index = anchor.sourceKey === sourceKey && anchor.id
+      ? tracks.findIndex(track => track.id === anchor.id) : -1;
+    initialAnchor.current = { sourceKey, id: undefined };
+    const offset = layout.tiles[index]?.y ?? restoreScrollTop ?? 0;
+    const top = Math.max(0, Math.min(offset, layout.height - viewportHeight));
     if (top === 0) return;
     container.scrollTop = top;
     // The scroll event arrives later; a resize before it must see this offset.
     lastScrollTopRef.current = top;
     setScrollTop(top);
-  }, [layout.height, tracks.length, requestToken, restoreScrollTop, sourceKey, viewportHeight]);
+  }, [layout, tracks, requestToken, restoreScrollTop, sourceKey, viewportHeight]);
 
   // Report scrolling only after restoration, so opening a source does not
   // overwrite its saved offset with the initial reset to the top.

@@ -9,7 +9,7 @@ beforeEach(() => {
   (settingsManager as any).bgBlurTrans = 1.0;
   (settingsManager as any).gsapButtonBounce = true;
   (settingsManager as any).focusBgBlurRadius = 80;
-  (settingsManager as any).focusLyricsFontSize = 32;
+  (settingsManager as any).focusLyricsFontSize = 36;
   (settingsManager as any).focusLyricLineSpacing = 30;
   (settingsManager as any).focusInactiveLyricBlur = 2;
   (settingsManager as any).focusAmlLyricsEnabled = true;
@@ -130,10 +130,16 @@ describe('focusBgBlurRadius', () => {
 });
 
 describe('focus lyrics appearance', () => {
-  it('should default to a 32px font size and 30px line spacing', () => {
+  it('should default to a 36px font size and 30px line spacing', () => {
+    settingsManager.reload();
+    expect(settingsManager.getFocusLyricsFontSize()).toBe(36);
+    expect(settingsManager.getFocusLyricLineSpacing()).toBe(30);
+  });
+
+  it('preserves an explicitly saved 32px font size on reload', async () => {
+    await settingsManager.setFocusLyricsFontSize(32);
     settingsManager.reload();
     expect(settingsManager.getFocusLyricsFontSize()).toBe(32);
-    expect(settingsManager.getFocusLyricLineSpacing()).toBe(30);
   });
 
   it('should clamp the lyric font size to a 24px minimum', () => {

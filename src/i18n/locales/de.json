@@ -161,6 +161,8 @@
   "settingsDialog.gdriveClientSecretPlaceholder": "Nur nötig, wenn Google eines ausgegeben hat",
   "settingsDialog.gdriveClientSecretStored": "Ein Secret ist gespeichert; leer lassen, um es zu behalten",
   "settingsDialog.gdriveClearSecret": "Gespeichertes Client-Secret löschen",
+  "settingsDialog.gdriveClearSecretConfirm": "Beim Löschen des gespeicherten Secrets wird Google Drive getrennt. Du kannst die App anschließend erneut autorisieren.",
+  "settingsDialog.gdriveSecretRemoved": "Gespeichertes Client-Secret gelöscht",
   "settingsDialog.gdriveFillClientId": "Bitte zuerst die OAuth-Client-ID eintragen",
   "settingsDialog.gdriveConfigSaved": "OAuth-Client gespeichert",
   "settingsDialog.gdriveAuthorize": "Bei Google Drive anmelden",

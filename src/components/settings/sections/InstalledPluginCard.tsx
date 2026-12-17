@@ -54,7 +54,6 @@ export default function InstalledPluginCard({
   theme, plugin, update, busy, available, error, onSetEnabled, onUninstall, onUpdate, onSetUpdateSource,
 }: InstalledPluginCardProps) {
   const { t } = useTranslation();
-  const { colors } = theme;
   const [open, setOpen] = useState(false);
   const { isSource, signsIn, configurable, translates } = pluginCardCapabilities(plugin);
   const detailsId = `plugin-details-${plugin.id}`;
@@ -64,12 +63,12 @@ export default function InstalledPluginCard({
   if (signsIn) summary.push(<SignInSummary source={plugin.id} />);
   if (update?.status === 'available') summary.push(t('musicPlugins.updateAvailable', { version: update.targetVersion }));
   return (
-    <div data-testid={`installed-plugin-${plugin.id}`} className="r-card border p-4 space-y-3" style={{ backgroundColor: colors.backgroundCard, borderColor: colors.borderLight }}>
+    <div data-testid={`installed-plugin-${plugin.id}`} className="r-card border p-4 space-y-3 bg-[var(--theme-background-card)] border-[var(--theme-border-light)]">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 text-xs space-y-1" style={{ color: colors.textPrimary }}>
+        <div className="min-w-0 text-xs space-y-1 text-[var(--theme-text-primary)]">
           <p>{plugin.name} · {plugin.version}</p>
           {summary.length > 0 && (
-            <p style={{ color: colors.textSecondary }}>
+            <p className="text-[var(--theme-text-secondary)]">
               {summary.map((part, index) => <Fragment key={index}>{index > 0 && ' · '}{part}</Fragment>)}
             </p>
           )}
@@ -93,7 +92,7 @@ export default function InstalledPluginCard({
         </div>
       </div>
       {open && (
-        <div id={detailsId} className="space-y-4 pt-3 border-t" style={{ borderColor: colors.borderLight }}>
+        <div id={detailsId} className="space-y-4 pt-3 border-t border-[var(--theme-border-light)]">
           {/* Mounted only while open, so QR login polls only while someone is looking. */}
           {isSource && <SourceLoginSection source={plugin.id} theme={theme} />}
           {translates && <TranslationLanguageField plugin={plugin} theme={theme} />}

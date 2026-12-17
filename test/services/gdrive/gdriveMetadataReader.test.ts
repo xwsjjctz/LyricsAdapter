@@ -5,7 +5,6 @@ const mocks = vi.hoisted(() => ({
   gdriveGetRange: vi.fn(),
   saveCoverThumbnail: vi.fn(),
   parseMetadataFromBuffer: vi.fn(),
-  parseVorbisComment: vi.fn(),
   parseCoverFromRange: vi.fn(),
 }));
 
@@ -16,9 +15,9 @@ vi.mock('@/services/desktopAdapter', () => ({
   }),
 }));
 
-vi.mock('@/services/metadata/metadataService', () => ({
+vi.mock('@/services/metadata/metadataService', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/metadata/metadataService')>(),
   parseMetadataFromBuffer: mocks.parseMetadataFromBuffer,
-  parseVorbisComment: mocks.parseVorbisComment,
   parseCoverFromRange: mocks.parseCoverFromRange,
 }));
 

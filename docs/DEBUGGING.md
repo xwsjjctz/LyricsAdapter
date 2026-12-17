@@ -12,13 +12,19 @@ CDP 不能代替主进程调试器；9222 和 9229 各自负责不同的运行�
 
 ## 命令
 
+代理按 [AGENTS.md 的验证规则](../AGENTS.md#verification)决定何时运行测试、类型检查和构建。
+命令以 [package.json](../package.json) 为准。
+
 ```bash
 npm run dev              # 仅浏览器渲染层，不启动 Electron
 npm run electron:dev     # 普通 Electron 开发，不开放调试端口
 npm run electron:debug   # Electron + CDP 9222 + Main Inspector 9229
-npm run test:e2e         # 构建并运行真实 Electron 冒烟测试
+npm test -- <path>       # 运行指定 Vitest 用例文件
+npm run typecheck        # 应用类型检查，单测与 E2E 分别用 typecheck:test 和 typecheck:e2e
+npm run check            # 依赖边界、三项类型检查、单元测试和生产构建
+npm run test:e2e -- <spec>      # 构建并运行指定 Electron 测试
+npm run test:e2e:run -- <spec>  # 复用与当前代码一致的应用构建
 npm run test:memory      # 构建并采集空闲/FocusMode 跨平台内存报告
-npm run check            # 应用/E2E 类型检查 + 单元测试 + 生产构建
 ```
 
 Vite 仅监听本机 `127.0.0.1`，端口固定为 3000。该端口被占用时启动会直接失败，避免 Vite 自动切到 3001、Electron 却仍连接 3000 的隐蔽错误。
@@ -130,10 +136,25 @@ npx cross-env MEMORY_BENCHMARK_CYCLES=8 MEMORY_BENCHMARK_SETTLE_MS=5000 npm run 
 
 ## macOS 签名、公证与应用内更新
 
-仓库已预留 Developer ID 分发流程；证书与凭证配置完成、真实安装包验收通过后，才能发布首个签名版本。
+正式包使用 Developer ID 签名，并向 Apple 提交公证。打包命令不会创建 GitHub Release。
 现有未签名下载包不会因为代码改动而自动获得更新能力。分发继续使用 GitHub Releases，当前目标为 Apple Silicon。
 
-### 账号开通后配置
+### 本机钥匙串打包
+
+确认登录钥匙串中有带私钥的 **Developer ID Application** 证书。首次使用时，在终端运行
+`xcrun notarytool store-credentials LyricsAdapter`，按提示保存凭证。使用 Apple ID 时，
+在 `Path to App Store Connect API private key` 提示处直接回车，按提示输入开发者账号、
+[Team ID](https://developer.apple.com/help/glossary/team-id/) 和
+[App 专用密码](https://support.apple.com/zh-cn/102654)。已有其他名称的配置时，
+可直接运行 `APPLE_KEYCHAIN_PROFILE=配置名 npm run electron:build:mac`。
+
+此后运行 `npm run electron:build:mac` 即可。预检通过 `notarytool history` 验证配置，
+不打印公证历史。若使用自定义钥匙串，设置 `APPLE_KEYCHAIN` 指向公证配置所在的钥匙串。
+签名默认使用本机证书，也可提供下表中的两项 CSC 变量。公证凭证按 Apple ID、
+App Store Connect 团队 API 密钥（`APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`）、
+钥匙串配置的顺序选择。显式提供的证书或凭证组需完整。
+
+### GitHub Actions 配置
 
 创建 **Developer ID Application** 证书，在钥匙串中导出包含私钥的 `.p12`，设置导出密码。
 当前流程使用 Apple 账号、App 专用密码和 Team ID 向苹果公证，不使用账号登录密码。
@@ -148,13 +169,13 @@ npx cross-env MEMORY_BENCHMARK_CYCLES=8 MEMORY_BENCHMARK_SETTLE_MS=5000 npm run 
 | `APPLE_TEAM_ID` | 开发者团队 ID |
 
 证书、私钥和密码不要写进源码或提交到 Git。`.p12`、`.p8` 已加入忽略规则。
-后续若改用 App Store Connect API Key，需要同时调整凭证检查脚本及工作流的环境变量映射。
+GitHub Actions 仍使用上表五项 Secrets，本机无法直接复用这些 Secrets。
 
 ### 构建与发布边界
 
 ```bash
 npm run electron:build:mac:dev  # 无需证书，只生成本机调试用 .app，不公证、不启用更新
-npm run electron:build:mac      # 正式签名、公证、附加票据，生成 DMG + ZIP；不上传、不发布
+npm run electron:build:mac      # 正式签名、提交 Apple 公证、附加票据，生成 DMG + ZIP
 npm run release:verify -- mac  # 检查更新元数据、版本、产物完整性与 SHA-512
 ```
 
@@ -165,15 +186,15 @@ Hardened Runtime 使用打包工具自带的 Electron 权限配置；原生模�
 五项凭证都未配置时，发布工作流改用 `npm run electron:build:mac:unsigned` 生成未签名 DMG，
 不上传 ZIP 和 `latest-mac.yml`，Windows 安装包与更新照常发布；只配置了一部分则直接失败。
 
-正式构建在缺少任一凭证时失败。打包钩子要求签名、公证和 Hardened Runtime，签名后核验 Developer ID、
+GitHub 正式构建在缺少任一凭证时失败。打包钩子要求签名、公证和 Hardened Runtime，签名后核验 Developer ID、
 整个应用包的签名、公证票据及 Gatekeeper 评估；这些检查通过后才生成分发包。
 更新元数据与文件校验通过后，CI 才上传构建产物。
 
 发布工作流只能手动运行（Actions → Release → Run workflow，或 `gh workflow run release.yml --ref <分支>`），
 构建所选分支的最新提交，版本取自其中的 `package.json`。不要手动推 `v*` 标签：`v<版本>` 由 GitHub
 在 Release 公开时创建，构建期间和构建失败时都不存在，客户端检查更新不会因此 404。
-修改配置或本机构建不会触发发布。只有用户明确要求发布后才运行工作流；此前按 AGENTS.md 运行
-`npm run check` 和相关 Electron 测试。该版本的标签或 Release（含草稿）已存在时，工作流第一步即失败；
+修改配置或本机构建不会触发发布。只有用户明确要求发布并完成[发布前检查](../AGENTS.md#verification)后才运行工作流。
+该版本的标签或 Release（含草稿）已存在时，工作流第一步即失败；
 GitHub Release 先作为草稿上传全部产物，再公开，不会删除或覆盖已有版本。
 上传失败留下的草稿需核对后另行处理，不能替换已公开版本的文件。
 

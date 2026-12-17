@@ -591,7 +591,14 @@ export class GDriveSyncService {
         const file = toParse[nextIndex++];
         if (!file) continue;
 
-        let track: Track;
+        const previous = cachedMetadata[file.id];
+        let track = fileToGDriveTrack(file);
+        if (previous && isGDriveCacheValid(previous, file, false) && !missingCoverFileIds.has(file.id)) {
+          track = enrichGDriveTrack(track, previous);
+          // Retain the legacy entry if the lyric refresh fails. Its missing scan
+          // marker keeps it eligible for another attempt on the next sync.
+          metadata[file.id] = previous;
+        }
         try {
           const meta = await readGDriveMetadata(file);
           if (runId !== this.runCounter) return;
@@ -606,13 +613,10 @@ export class GDriveSyncService {
               enqueueIncrementalFlush();
             }
             track = enrichGDriveTrack(fileToGDriveTrack(file), meta);
-          } else {
-            track = fileToGDriveTrack(file);
           }
         } catch (error) {
           if (runId !== this.runCounter) return;
           logger.warn('[GDriveSync] Metadata parse failed for', file.name, '-', errorMessage(error));
-          track = fileToGDriveTrack(file);
         }
 
         if (runId !== this.runCounter) return;

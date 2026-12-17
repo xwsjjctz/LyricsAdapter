@@ -40,13 +40,14 @@ test('poster wall is the home page, plays in place and switches sources from the
   let app: ElectronApplication | undefined;
   try {
     const errors: string[] = [];
-    const launch = async () => {
+    const launch = async (width = 1200) => {
       app = await electron.launch({ cwd: root, args: [
         ...(process.platform === 'linux' ? ['--no-sandbox'] : []), `--user-data-dir=${userData}`, repo,
       ], env });
       const window = await app.firstWindow();
       window.on('pageerror', error => errors.push(error.message));
-      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.getParentWindow())?.setSize(1200, 800));
+      await app.evaluate(({ BrowserWindow }, width) =>
+        BrowserWindow.getAllWindows().find(w => !w.getParentWindow())?.setSize(width, 800), width);
       return window;
     };
     let page = await launch();
@@ -169,13 +170,15 @@ test('poster wall is the home page, plays in place and switches sources from the
 
     // The wall stays the home page after a restart.
     await app!.close(); app = undefined;
-    page = await launch();
+    // The three-song compact wall has both landscape and portrait tiles.
+    page = await launch(600);
     await expect(page.locator('.wall-tile')).toHaveCount(3);
     await expect(page.locator('aside')).toHaveCount(0);
 
     // The classic list stays one palette command away, and the choice is remembered.
     const listRows = page.locator('.library-view .library-track-row');
-    const runFeature = async (query: string, title: string) => {
+    const runFeature = async (query: string, title: string, reduced = false) => {
+      await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
       await expect(page.locator('html')).toHaveAttribute('data-startup', 'ready');
       await page.keyboard.press('ControlOrMeta+K');
       await expect(page.locator('.command-palette__input')).toBeFocused();
@@ -183,7 +186,25 @@ test('poster wall is the home page, plays in place and switches sources from the
       await expect(page.getByRole('tab', { name: 'Features', selected: true })).toBeVisible();
       await page.locator('.command-palette__input').fill(query);
       await expect(page.getByRole('option').first()).toContainText(title);
-      await page.keyboard.press('Enter');
+      // The square artwork zooms independently of the moving rectangular
+      // frame. Check both orientations mid-flight in either direction.
+      await Promise.all([
+        reduced ? Promise.resolve() : page.waitForFunction(() => {
+          const tiles = document.querySelectorAll('.wall-tile');
+          const art = document.querySelector('.library-track-row__art');
+          if (tiles.length < 2 || !art || !document.querySelector('[inert] [data-track-id]')) return false;
+          return Array.from(tiles).slice(0, 2).every(tile => {
+            const slot = tile.getBoundingClientRect();
+            const frame = tile.querySelector('.wall-tile__inner')!.getBoundingClientRect();
+            const image = tile.querySelector('.wall-tile__cover')!.getBoundingClientRect();
+            const side = Math.min(frame.width, frame.height);
+            return side > art.getBoundingClientRect().width + 1 && side < Math.min(slot.width, slot.height) - 1
+              && Math.abs(image.width - image.height) < 1
+              && image.width > side + 1 && image.width < Math.max(frame.width, frame.height) - 1;
+          });
+        }),
+        page.keyboard.press('Enter'),
+      ]);
       await expect(page.locator('.command-palette')).toHaveCount(0);
     };
     await runFeature('classic list', 'Switch to classic list view');
@@ -191,10 +212,32 @@ test('poster wall is the home page, plays in place and switches sources from the
     await expect(page.locator('.wall-tile')).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath('classic-list.png') });
     await app!.close(); app = undefined;
-    page = await launch();
+    page = await launch(600);
     await expect(page.locator('.library-view .library-track-row')).toHaveCount(3);
     await runFeature('poster wall view', 'Switch to poster wall view');
     await expect(page.locator('.wall-tile')).toHaveCount(3);
+    await expect(page.locator('.library-view')).toHaveCount(0);
+    await runFeature('classic list', 'Switch to classic list view', true);
+    await expect(page.locator('.library-view .library-track-row')).toHaveCount(3);
+    expect(await page.locator('.wall-tile').count()).toBe(0);
+
+    // The same playing row keeps the theme's fill and text through rotation.
+    const playing = page.locator('.library-track-row[data-current]');
+    await page.locator('.library-track-row').first().click();
+    await page.mouse.move(2, 2);
+    await expect(playing).toBeVisible();
+    const playingColors = () => playing.evaluate(async row => {
+      await Promise.allSettled(row.getAnimations().map(animation => animation.finished));
+      const color = (selector: string) => getComputedStyle(row.querySelector(selector)!).color;
+      return [getComputedStyle(row).backgroundColor, color('.library-track-row__title'),
+        color('.library-track-artist'), color('.library-track-album'), color('.library-track-row__time')];
+    });
+    const portraitColors = await playingColors();
+    await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.getParentWindow())!.setSize(1200, 800));
+    await expect(page.locator('.library-track-header .library-track-artist')).toBeVisible();
+    await expect.poll(playingColors).toEqual(portraitColors);
+    await playing.hover();
+    await expect.poll(playingColors).toEqual(portraitColors);
     expect(errors).toEqual([]);
   } finally {
     if (app) await app.close();

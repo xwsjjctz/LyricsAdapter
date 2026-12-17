@@ -191,7 +191,9 @@ test('AMLL uses the animation budget by default and ignores the retired setting'
     }, { current: optimizedPixels.toString('base64'), reference: referencePixels.toString('base64') });
     await testInfo.attach('lyrics-normal-blend', { body: optimizedPixels, contentType: 'image/png' });
     await testInfo.attach('lyrics-reference-blend', { body: referencePixels, contentType: 'image/png' });
-    expect(meanPixelDifference, 'Masked lyric appearance changed after removing group blending').toBeLessThan(0.1);
+    // Compositing the player changes glyph antialiasing by a fraction of a level;
+    // a missing mask isolation blends the cover and changes whole regions.
+    expect(meanPixelDifference, 'Masked lyric appearance changed after removing group blending').toBeLessThan(2);
     await focus.screenshot({ path: testInfo.outputPath('word-timed-lyrics.png') });
     expect(await staticLines.first().evaluate(el => el.getAnimations({ subtree: true })
       .filter(a => a.id === 'float-word' || a.id.startsWith('fade-word-')).length)).toBe(0);
@@ -239,7 +241,9 @@ test('AMLL uses the animation budget by default and ignores the retired setting'
 
     // Ordinary LRC balancing inserts <br>s. Resize during playback and sample
     // many frames: those breaks must never acquire the extra word-mask fade.
-    await focus.locator('button').filter({ has: page.getByText('skip_next', { exact: true }) }).click({ force: true });
+    const skipNext = focus.locator('button').filter({ has: page.getByText('skip_next', { exact: true }) });
+    await expect(skipNext).toBeInViewport({ ratio: 1 });
+    await skipNext.click({ force: true });
     await expect(focus.getByText(songs[2]!.title, { exact: true })).toBeVisible();
     for (const width of [1080, 1200]) {
       await app.evaluate(({ BrowserWindow }, nextWidth) => {

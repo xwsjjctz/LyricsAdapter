@@ -7,10 +7,10 @@ import { getDesktopAPI } from '../../services/desktopAdapter';
 import type { PlaylistSwitcherAction, PlaylistSwitcherFrameAction } from '../../types/playlistSwitcher';
 import { toNativeSwitcherState } from './nativeSwitcherState';
 import { usePlaylistSwitcher } from './usePlaylistSwitcher';
-import type { PlaylistSwitchItem } from './types';
+import type { PlaylistSwitcherProps } from './types';
 import './PlaylistSwitcher.css';
 
-export default function PlaylistSwitcher({ items, activeId }: { items: readonly PlaylistSwitchItem[]; activeId: string }) {
+export default function PlaylistSwitcher({ items, activeId }: PlaylistSwitcherProps) {
   const { t } = useTranslation();
   const { session, select, cancel, activate } = usePlaylistSwitcher(items, activeId);
   const focusRef = useRef<HTMLDivElement>(null);

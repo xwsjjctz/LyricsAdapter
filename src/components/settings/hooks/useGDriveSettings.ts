@@ -29,7 +29,6 @@ interface UseGDriveSettingsResult {
   clientId: string;
   clientSecret: string;
   hasStoredSecret: boolean;
-  clearStoredSecret: boolean;
   folderId: string | null;
   folderName: string | null;
   /** Id of the folder the browser is showing; "use this folder" targets it. */
@@ -51,7 +50,7 @@ interface UseGDriveSettingsResult {
   message: SettingsMessageState | null;
   setClientId: (value: string) => void;
   setClientSecret: (value: string) => void;
-  toggleClearStoredSecret: () => void;
+  removeStoredSecret: () => Promise<void>;
   saveCredentials: () => Promise<void>;
   authorize: () => Promise<void>;
   disconnect: () => Promise<void>;
@@ -75,7 +74,6 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
   const [savedClientId, setSavedClientId] = useState('');
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
-  const [clearStoredSecret, setClearStoredSecret] = useState(false);
   const [folder, setFolder] = useState<{ id: string | null; name: string | null }>({ id: null, name: null });
   const [crumbs, setCrumbs] = useState<GDriveFolderCrumb[]>([ROOT_CRUMB]);
   const [folders, setFolders] = useState<GDriveFolderItem[]>([]);
@@ -101,7 +99,6 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
     setSavedClientId(next.clientId);
     setClientId(next.clientId);
     setClientSecret('');
-    setClearStoredSecret(false);
     setFolder({ id: next.folderId, name: next.folderName });
     setCrumbs(next.folderId && next.folderId !== ROOT_CRUMB.id
       ? [ROOT_CRUMB, { id: next.folderId, name: next.folderName ?? next.folderId }]
@@ -166,8 +163,7 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
   }, [applyStatus, available, listFolders, load]);
 
   const isDirty = clientId.trim() !== savedClientId
-    || clientSecret.trim().length > 0
-    || clearStoredSecret;
+    || clientSecret.trim().length > 0;
 
   const saveCredentials = useCallback(async () => {
     if (!api?.gdriveSaveConfig) return;
@@ -184,11 +180,9 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
       const next = await api.gdriveSaveConfig({
         clientId: nextClientId,
         ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
-        ...(clearStoredSecret ? { clearClientSecret: true } : {}),
       });
       const credentialsChanged = savedClientId !== next.clientId
         || clientSecret.trim().length > 0
-        || clearStoredSecret
         || Boolean(status?.hasClientSecret) !== next.hasClientSecret;
       applyStatus(next);
       // The tokens and any listing in flight belong to the previous client.
@@ -202,7 +196,29 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
     } finally {
       setIsSaving(false);
     }
-  }, [api, applyStatus, clearMessage, clearStoredSecret, clientId, clientSecret, savedClientId, showMessage, status?.hasClientSecret, t]);
+  }, [api, applyStatus, clearMessage, clientId, clientSecret, savedClientId, showMessage, status?.hasClientSecret, t]);
+
+  const removeStoredSecret = useCallback(async () => {
+    if (!api?.gdriveSaveConfig || !status?.hasClientSecret || isSaving || isAuthorizing) return;
+    clearMessage();
+    setIsSaving(true);
+    try {
+      const next = await api.gdriveSaveConfig({ clearClientSecret: true });
+      gdriveSyncService.cancelSync();
+      gdriveSyncService.clearError();
+      // Refresh the connection status without overwriting unsaved OAuth fields.
+      setStatus(next);
+      setFolders([]);
+      setFolderError(null);
+      cloudSources.publishDriveStatus(next);
+      showMessage(t('settingsDialog.gdriveSecretRemoved'), 'success');
+    } catch (error) {
+      logger.warn('[GDriveSettings] Removing OAuth client secret failed:', error);
+      showMessage(messageForError(error), 'error');
+    } finally {
+      setIsSaving(false);
+    }
+  }, [api, clearMessage, isAuthorizing, isSaving, showMessage, status?.hasClientSecret, t]);
 
   const authorize = useCallback(async () => {
     if (!api?.gdriveAuthorize || !api.gdriveSaveConfig) return;
@@ -222,7 +238,6 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
         const savedStatus = await api.gdriveSaveConfig({
           clientId: nextClientId,
           ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
-          ...(clearStoredSecret ? { clearClientSecret: true } : {}),
         });
         applyStatus(savedStatus);
       } catch (error) {
@@ -251,7 +266,7 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
     } finally {
       setIsAuthorizing(false);
     }
-  }, [api, applyStatus, clearMessage, clearStoredSecret, clientId, clientSecret, isDirty, listFolders, showMessage, t]);
+  }, [api, applyStatus, clearMessage, clientId, clientSecret, isDirty, listFolders, showMessage, t]);
 
   const disconnect = useCallback(async () => {
     if (!api?.gdriveDisconnect) return;
@@ -350,7 +365,6 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
     clientId,
     clientSecret,
     hasStoredSecret: Boolean(status?.hasClientSecret),
-    clearStoredSecret,
     folderId: folder.id,
     folderName: folder.name,
     currentFolderId: currentFolder.id,
@@ -368,7 +382,7 @@ export function useGDriveSettings(load = true): UseGDriveSettingsResult {
     message,
     setClientId,
     setClientSecret,
-    toggleClearStoredSecret: () => setClearStoredSecret(previous => !previous),
+    removeStoredSecret,
     saveCredentials,
     authorize,
     disconnect,

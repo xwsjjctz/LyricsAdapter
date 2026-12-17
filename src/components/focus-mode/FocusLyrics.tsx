@@ -79,7 +79,7 @@ export default function FocusLyrics({
 
   return (
     <div
-      className="focus-lyrics-viewport flex-1 h-full min-h-0 min-w-0 max-h-[50vh] lg:max-h-[60vh] overflow-hidden relative px-8 select-none"
+      className="focus-lyrics-viewport flex-1 h-full min-h-0 min-w-0 overflow-hidden relative select-none"
       data-testid={useAmlLyrics ? 'focus-amll-lyrics' : undefined}
     >
       {!useAmlLyrics ? (

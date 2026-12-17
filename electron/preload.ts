@@ -72,6 +72,7 @@ const typedIpc = {
   },
   contextMenu: {
     popup: invoker('ipc:contextMenu:popup'),
+    prepareCovers: invoker('ipc:contextMenu:prepareCovers'),
   },
   playerControlbar: {
     start: invoker('ipc:playerControlbar:start'),

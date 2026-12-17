@@ -1,4 +1,5 @@
 import type { Track } from '../../types';
+import { supportsEmbeddedWordLyrics } from '../metadata/metadataService';
 import { gdriveTrackId, type GDriveAudioFile } from '../../shared/gdrive';
 import { parseArtistTitleFromFilename } from '../../shared/audioFileName';
 import type {
@@ -53,11 +54,13 @@ export function enrichGDriveTrack(track: Track, meta: GDriveCachedMetadata): Tra
 export function isGDriveCacheValid(
   meta: GDriveCachedMetadata | null | undefined,
   file: GDriveAudioFile,
+  refreshEmbeddedLyrics = true,
 ): boolean {
   if (!meta) return false;
   return meta.size === file.size
     && meta.modifiedTime === file.modifiedTime
-    && meta.md5Checksum === file.md5Checksum;
+    && meta.md5Checksum === file.md5Checksum
+    && (!refreshEmbeddedLyrics || meta.embeddedWordLyricsScanned === true || !supportsEmbeddedWordLyrics(file.name));
 }
 
 /** The listing fingerprint recorded after a consistent scan. */

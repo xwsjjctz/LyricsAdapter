@@ -8,7 +8,11 @@ import { toCoverThumb } from '../../services/covers/coverUrl';
 import { ThemeConfig } from '../../types/theme';
 import { resolveThemeAppearance } from '../../services/themes/themeAppearance';
 import LibraryTrackRow from './LibraryTrackRow';
+import { useLibraryBannerTransition } from './useLibraryBannerTransition';
 import LibraryCollectionHeader, { type LibraryCollection } from './LibraryCollectionHeader';
+import LibraryCollectionTitle from './LibraryCollectionTitle';
+import LibraryCollectionSidebar from './LibraryCollectionSidebar';
+import type { PlaylistSwitcherProps } from '../playlist-switcher/types';
 import TrackMenu from '../TrackMenu';
 import type { TrackDownloadQuality } from '../../domain/trackMenuItems';
 import LibrarySelectionBar from './LibrarySelectionBar';
@@ -34,6 +38,7 @@ interface LibraryViewProps {
   nowPlayingAnimated?: boolean;
   /** Shown above the songs, like Apple Music's playlist header. */
   collection?: LibraryCollection | undefined;
+  switcher?: PlaylistSwitcherProps | undefined;
   onTrackSelect: (index: number) => void;
   onRemoveTrack: (trackId: string) => void | Promise<void>;
   onRemoveMultipleTracks?: (trackIds: string[]) => void | Promise<void>;
@@ -67,6 +72,8 @@ interface LibraryViewProps {
   pendingLocateToken?: number | undefined;
   onPendingLocatePrepared?: (token: number) => void;
   onSlotContentReady?: (slot: SlotId) => void;
+  onInitialPositionReady?: () => void;
+  initialLayoutTrackId?: string | undefined;
 }
 
 
@@ -78,6 +85,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
   currentTrackId,
   nowPlayingAnimated = false,
   collection,
+  switcher,
   onTrackSelect,
   onRemoveTrack,
   onRemoveMultipleTracks,
@@ -108,6 +116,8 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
   pendingLocateToken,
   onPendingLocatePrepared,
   onSlotContentReady,
+  onInitialPositionReady,
+  initialLayoutTrackId,
 }) => {
   const { t } = useTranslation();
   const dataSource = useLibraryState(state => state.viewSlot);
@@ -115,6 +125,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
   const currentTrackIndex = useLibraryState(state => state.slots[state.viewSlot].currentTrackIndex);
   const savedScrollPosition = useLibraryState(state => state.slots[state.viewSlot].scrollPosition);
   const filterType = useLibraryState(state => state.slots[state.viewSlot].filterType);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const categorySelection = useLibraryState(state => state.slots[state.viewSlot].categorySelection);
   const desktopAPI = getDesktopAPI();
   const titleBarHeight = desktopAPI
@@ -122,6 +133,8 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
       : desktopAPI.platform === 'win32' ? WINDOWS_TITLE_BAR_HEIGHT : 36
     : 0;
   const progress = importProgress ?? (dataSource === 'cloud' ? loadProgress : null);
+  const showCollection = filterType === 'default' && !!collection && (tracks.length > 0 || progress != null);
+  useLibraryBannerTransition(bodyRef, showCollection && !isFocusMode);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null); // Track being reordered
   const [insertPosition, setInsertPosition] = useState<{ index: number; position: 'before' | 'after' } | null>(null); // Where to insert the dragged item
   const [scrollTop, setScrollTop] = useState(0);
@@ -355,32 +368,43 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
 
   // Track whether we've already auto-located to the playing track
   const hasAutoLocatedToTrackRef = useRef(false);
+  const initialAnchor = useRef({ dataSource, id: initialLayoutTrackId });
+  const anchorIndex = initialAnchor.current.dataSource === dataSource && initialAnchor.current.id && filterType === 'default'
+    ? displayIndexMap.get(initialAnchor.current.id) : undefined;
 
   // Handle scroll position restoration and scroll to playing track on first load
   useEffect(() => {
     // 已经定位过，或没有有效曲目时跳过
     if (hasAutoLocatedToTrackRef.current || pendingLocateSlot === dataSource) return;
-    if (currentTrackIndex < 0 || tracks.length === 0) return;
+    if ((currentTrackIndex < 0 && anchorIndex == null) || tracks.length === 0) {
+      onInitialPositionReady?.();
+      return;
+    }
 
     // 首次定位：等待 row height 计算完毕
     const timer = setTimeout(() => {
-      if (!scrollContainerRef.current) return;
+      if (!scrollContainerRef.current) {
+        onInitialPositionReady?.();
+        return;
+      }
 
       const container = scrollContainerRef.current;
-      const itemTop = rowTop(currentTrackIndex);
-      const itemBottom = itemTop + baseRowHeight;
-      const targetTop = itemBottom - container.clientHeight / 2; // Center the track
+      const targetTop = anchorIndex != null
+        ? rowTop(anchorIndex)
+        : rowTop(currentTrackIndex) + baseRowHeight - container.clientHeight / 2;
       const maxTop = maxScrollTop(container.clientHeight);
       const clampedTop = Math.max(0, Math.min(targetTop, maxTop));
 
       container.scrollTop = clampedTop;
+      lastScrollTopRef.current = clampedTop;
       setScrollTop(clampedTop);
       hasAutoLocatedToTrackRef.current = true;
-      logger.debug(`[LibraryView] Auto-located to playing track ${currentTrackIndex + 1} at position ${clampedTop}`);
+      onInitialPositionReady?.();
+      logger.debug(`[LibraryView] Initial track ${(anchorIndex ?? currentTrackIndex) + 1} at position ${clampedTop}`);
     }, 50);
 
     return () => clearTimeout(timer);
-  }, [currentTrackIndex, tracks.length, rowStride, baseRowHeight, totalHeight, topInset, pendingLocateSlot, dataSource]);
+  }, [anchorIndex, currentTrackIndex, tracks.length, rowStride, baseRowHeight, totalHeight, topInset, pendingLocateSlot, dataSource, onInitialPositionReady]);
 
   // Restore scroll position when switching between local/cloud
   useEffect(() => {
@@ -655,14 +679,8 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
     }
   }, [currentTrackId, showLocateButton, isCurrentTrackVisible]);
 
-  return (
-    <div
-      className="library-view w-full flex flex-col h-full relative transition-all duration-300"
-      data-row-style={playingIndicator}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
-    >
+  const trackPane = (
+    <div className="library-track-pane relative isolate flex min-w-0 flex-1 flex-col" data-slot-content>
       {/* Reserve only the desktop window controls; the list has no outer padding. */}
       {titleBarHeight > 0 && <div aria-hidden="true" className="flex-shrink-0" style={{ height: titleBarHeight }} />}
 
@@ -689,11 +707,11 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
       {/* 可滚动的歌曲列表 */}
       {filterType === 'default' ? (
         // The collection and the column labels stay put; only the songs scroll.
-        // Wide lists put the collection in a column beside the songs.
-        <div className="library-body">
-        {collection && (tracks.length > 0 || progress != null) && (
+        <div className="library-body" ref={bodyRef}>
+        {showCollection && collection ? (
           <LibraryCollectionHeader
             collection={collection}
+            switcher={switcher}
             tracks={tracks}
             progress={progress ? {
               label: t(importProgress ? 'library.importing' : 'library.loadingMetadata'),
@@ -702,12 +720,20 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
             } : null}
             onDoubleClick={handleScrollToTop}
           />
+        ) : collection && switcher && (
+          <div className="library-empty-switcher">
+            <LibraryCollectionTitle title={collection.title} switcher={switcher} />
+          </div>
         )}
         <div className="library-body__songs">
         {(filteredTracks.length > 0 || (dataSource === 'playlist' && playlistLoading)) && (
           <div className="library-track-header library-track-grid grid gap-4 px-4 py-2 mb-1 text-xs border-b select-none flex-shrink-0"
             onDoubleClick={handleScrollToTop}>
-            <span>{t('library.titleCol')}</span>
+            <div className="library-track-fields">
+              <span>{t('library.titleCol')}</span>
+              <span className="library-track-artist">{t('metadataView.fieldArtist')}</span>
+              <span className="library-track-album">{t('library.albumCol')}</span>
+            </div>
             <span className="text-right">{t('library.timeCol')}</span>
           </div>
         )}
@@ -823,7 +849,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
         <div className="library-bleed flex-1 flex gap-4 overflow-hidden">
           {/* 左侧分类列表 */}
           <div
-            className="w-64 flex-shrink-0 overflow-y-auto no-scrollbar"
+            className="library-category-list w-64 flex-shrink-0 overflow-y-auto no-scrollbar"
             style={bottomInset ? { paddingBottom: bottomInset } : undefined}
           >
             <div className="text-xs font-bold uppercase tracking-widest mb-2 px-2" style={{ color: colors.textMuted }}>
@@ -952,6 +978,21 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
           </div>
         </div>
       )}
+    </div>
+  );
+
+  return (
+    <div
+      className="library-view w-full flex h-full relative transition-colors duration-300"
+      data-row-style={playingIndicator}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {switcher && switcher.items.length > 0 && (
+        <LibraryCollectionSidebar {...switcher} titleBarHeight={titleBarHeight} bottomInset={bottomInset} />
+      )}
+      {trackPane}
 
       {/* Floating locate button - shows when current track is out of viewport or in a different slot,
           but never floats over an empty view. In glass mode the ControlBar overlays the bottom of <main>,
@@ -960,7 +1001,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
         <button
           onClick={handleLocateToCurrentTrack}
           // 粗粝风（inline）按钮 hover 不变阴影/底色，保持稳定外观；样式见 ui.css 的 .library-locate-fab
-          className={`library-locate-fab${inlineFab ? ' library-locate-fab--inline' : ''} absolute right-4 sm:right-6 w-9 h-9 shadow-md flex items-center justify-center transition-all z-30 animate-fadeIn`}
+          className={`library-locate-fab${inlineFab ? ' library-locate-fab--inline' : ''} absolute right-16 sm:right-6 w-9 h-9 shadow-md flex items-center justify-center transition-all z-30 animate-fadeIn`}
           style={{ bottom: bottomInset + 24 }}
           aria-label={t('library.locateToCurrent')}
         >

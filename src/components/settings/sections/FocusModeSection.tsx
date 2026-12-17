@@ -27,12 +27,11 @@ interface RangeRowProps {
 }
 
 function RangeRow({ theme, label, value, min, max, step, display, onChange }: RangeRowProps) {
-  const { colors } = theme;
   return (
-    <div className="settings-row" style={{ borderColor: colors.borderLight }}>
-      <span className="settings-row__label" style={{ color: colors.textSecondary }}>{label}</span>
+    <div className="settings-row border-[var(--theme-border-light)]">
+      <span className="settings-row__label text-[var(--theme-text-secondary)]">{label}</span>
       <div className="flex items-center gap-2">
-        <span className="text-xs tabular-nums w-10 text-right" style={{ color: colors.textMuted }}>{display}</span>
+        <span className="text-xs tabular-nums w-10 text-right text-[var(--theme-text-muted)]">{display}</span>
         <input
           type="range"
           aria-label={label}
@@ -84,17 +83,16 @@ export function useFocusModeSettings() {
 /** Focus mode appearance: backdrop and scrolling lyrics. Shown under Experimental features. */
 export default function FocusModeSection({ theme }: { theme: SettingsTheme }) {
   const { t } = useTranslation();
-  const { colors } = theme;
   const { opacity, changeOpacity, blurRadius, amllBackground, fontSize, lineSpacing, enhancedFont, isWindows } = useFocusModeSettings();
 
   return (
     <section className="space-y-2" aria-labelledby="focus-mode-settings-title">
       {/* The section is "Experimental features", so the card says what it configures. */}
-      <h3 id="focus-mode-settings-title" className="px-1 text-sm font-medium" style={{ color: colors.textPrimary }}>{t('settings.nav.focus')}</h3>
-      <div className="settings-card r-card border" style={{ backgroundColor: colors.backgroundCard, borderColor: colors.borderLight }}>
-        <div className="settings-row" style={{ borderColor: colors.borderLight }}>
+      <h3 id="focus-mode-settings-title" className="px-1 text-sm font-medium text-[var(--theme-text-primary)]">{t('settings.nav.focus')}</h3>
+      <div className="settings-card r-card border bg-[var(--theme-background-card)] border-[var(--theme-border-light)]">
+        <div className="settings-row border-[var(--theme-border-light)]">
           <div className="min-w-0">
-            <div className="settings-row__label" style={{ color: colors.textSecondary }}>{t('settings.focusAmllBackground')}</div>
+            <div className="settings-row__label text-[var(--theme-text-secondary)]">{t('settings.focusAmllBackground')}</div>
           </div>
           <Switch checked={amllBackground} label={t('settings.focusAmllBackground')}
             onChange={enabled => { void settingsManager.setFocusAmllBackgroundEnabled(enabled); }} />
@@ -112,9 +110,9 @@ export default function FocusModeSection({ theme }: { theme: SettingsTheme }) {
         <RangeRow theme={theme} label={t('settings.focusLyricLineSpacing')} value={lineSpacing} min={12} max={48} step={1}
           display={`${lineSpacing}px`} onChange={value => { void settingsManager.setFocusLyricLineSpacing(value); }} />
         {isWindows && (
-          <div className="settings-row" style={{ borderColor: colors.borderLight }}>
+          <div className="settings-row border-[var(--theme-border-light)]">
             <div className="min-w-0">
-              <div className="settings-row__label" style={{ color: colors.textSecondary }}>{t('settings.focusEnhancedFontEnabled')}</div>
+              <div className="settings-row__label text-[var(--theme-text-secondary)]">{t('settings.focusEnhancedFontEnabled')}</div>
             </div>
             <Switch checked={enhancedFont} label={t('settings.focusEnhancedFontEnabled')}
               onChange={enabled => { void settingsManager.setFocusEnhancedFontEnabled(enabled); }} />

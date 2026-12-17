@@ -126,6 +126,7 @@ const makeMeta = (file: GDriveAudioFile, title: string, duration = 210): GDriveC
   size: file.size,
   modifiedTime: file.modifiedTime,
   md5Checksum: file.md5Checksum,
+  embeddedWordLyricsScanned: true,
 });
 
 const flushMicrotasks = () => new Promise<void>(resolve => setTimeout(resolve, 0));

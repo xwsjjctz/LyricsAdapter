@@ -156,10 +156,10 @@ export function usePluginConfiguration(plugin: MusicPluginInfo) {
   return { fields, values, info, error, busy, write, clearCache };
 }
 
-export default function PluginConfiguration({ plugin, theme }: { plugin: MusicPluginInfo; theme: SettingsTheme }) {
+export default function PluginConfiguration({ plugin }: { plugin: MusicPluginInfo; theme: SettingsTheme }) {
   const { t } = useTranslation();
   const { fields, values, info, error, busy, write, clearCache } = usePluginConfiguration(plugin);
-  return <div className="w-full space-y-2 text-xs" style={{ color: theme.colors.textPrimary }}>
+  return <div className="w-full space-y-2 text-xs text-[var(--theme-text-primary)]">
     {fields.map(([key, field]) => {
       const control = field.format === 'secret'
         ? <SecretField field={field} busy={busy} configured={info.configuredSecrets.includes(key)}
@@ -170,12 +170,12 @@ export default function PluginConfiguration({ plugin, theme }: { plugin: MusicPl
         {isStacked(field)
           ? <><p>{field.title}</p>{control}</>
           : <div className="flex items-center justify-between gap-3"><span className="min-w-0">{field.title}</span>{control}</div>}
-        {field.description && <p style={{ color: theme.colors.textMuted }}>{field.description}</p>}
+        {field.description && <p className="text-[var(--theme-text-muted)]">{field.description}</p>}
       </div>;
     })}
     <div className="flex flex-wrap items-center gap-2">
       <Button size="sm" disabled={busy || !info.cacheEntries} onClick={() => void clearCache()}>{t('plugins.clearCache')}</Button>
-      <span style={{ color: theme.colors.textSecondary }}>{t('plugins.cacheSummary', { count: info.cacheEntries, size: formatBytes(info.cacheBytes) })}</span>
+      <span className="text-[var(--theme-text-secondary)]">{t('plugins.cacheSummary', { count: info.cacheEntries, size: formatBytes(info.cacheBytes) })}</span>
     </div>
     {error && <SettingsMessage tone="error">{error}</SettingsMessage>}
   </div>;

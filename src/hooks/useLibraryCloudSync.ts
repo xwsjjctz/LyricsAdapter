@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { Track, SlotId } from '../types';
+import { Track, SlotId, type SyncedLyricLine } from '../types';
 import { logger } from '../services/logger';
 import { webdavClient } from '../services/webdav/webdavClient';
 import { useWebDAV, WebDAVDiffResult } from '../hooks/useWebDAV';
-import { parseMetadataFromBuffer, parseCoverFromRange } from '../services/metadata/metadataService';
-import { metadataFolderService, Manifest, ManifestEntry, Chunk, ChunkEntry, assignChunkId, DEFAULT_CHUNK_SIZE } from '../services/webdav/metadataFolderService';
+import { completeCloudLyricTags, parseMetadataFromBuffer, parseCoverFromRange, supportsEmbeddedWordLyrics } from '../services/metadata/metadataService';
+import { metadataFolderService, Manifest, ManifestEntry, Chunk, ChunkEntry, assignChunkId, mergeChunkEntry, DEFAULT_CHUNK_SIZE } from '../services/webdav/metadataFolderService';
 import { getEffectiveConfig } from '../services/webdav/providerConfig';
 import { cloudSourceHealth } from '../services/cloud/cloudSourceHealth';
 import { registerCommand } from '../services/debugCommands';
@@ -151,12 +151,14 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
 
     // 决定哪些文件需要解析
     type ParsedEntry = {
-      meta: { title: string; artist: string; album: string; duration: number; fileSize: number; fileName: string; lastModified: string; lyrics?: string; syncedLyrics?: { time: number; text: string }[] };
+      meta: { title: string; artist: string; album: string; duration: number; fileSize: number; fileName: string; lastModified: string; lyrics?: string; syncedLyrics?: SyncedLyricLine[] };
       coverUrl?: string;
+      /** 逐字歌词所在的标签完整读到了（Range 补读没失败），才能记为已扫描。 */
+      wordLyricsScanned: boolean;
     };
     const parsedEntries: Record<string, ParsedEntry> = {};
 
-    const needsParse = (file: { path: string; size: number; lastModified: string }): boolean => {
+    const needsParse = (file: { path: string; name: string; size: number; lastModified: string }): boolean => {
       if (forceAll) return true;
       if (useFolder && existingManifest) {
         const existing = existingManifest.entries[file.path];
@@ -164,7 +166,7 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
         if (!(existing.duration > 0)) return true;                        // 时长无效
         if (existing.fileSize !== file.size) return true;                 // 大小变化
         if (existing.lastModified !== file.lastModified) return true;     // 修改时间变化
-        return false;                                                     // 完整，跳过（封面有无是结果，不作为重解析依据；想重解析封面用 forceAll）
+        return supportsEmbeddedWordLyrics(file.name) && existing.embeddedWordLyricsScanned !== true;
       }
       return true; // 旧模式/无 manifest，全部解析
     };
@@ -205,8 +207,15 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
             return { file, bufferFailed: true as const };
           }
 
-          const parsed = parseMetadataFromBuffer(buffer, file.name, file.size);
+          const parsed = await completeCloudLyricTags(
+            parseMetadataFromBuffer(buffer, file.name, file.size), buffer, file.name, file.size,
+            (start, end) => (skipCdn
+              ? webdavClient.fetchFileRangeDirect(file.path, start, end)
+              : webdavClient.fetchFileRange(file.path, start, end)),
+          );
           const nameFallback = file.name.replace(/\.[^/.]+$/, '');
+          // 补读失败时不记"已扫描"：保留旧缓存，下次同步还会再扫一次。
+          const wordLyricsScanned = !parsed.lyricTagScanIncomplete;
 
           // 解析封面
           let coverUrl: string | undefined;
@@ -247,6 +256,7 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
                 ...(parsed.syncedLyrics !== undefined && { syncedLyrics: parsed.syncedLyrics }),
               },
               ...(coverUrl ? { coverUrl } : {}),
+              wordLyricsScanned,
             } as ParsedEntry,
           };
         })
@@ -295,7 +305,7 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
       // 2. 覆盖：本次解析的条目（更新文本字段 + 重算 hasCover，保留/分配 chunkId）
       //    已有路径保留原 chunkId（原地更新该 chunk），新路径 assignChunkId
       const affectedChunkIds = new Set<string>();
-      const parsedHeavy: Record<string, { coverUrl?: string; lyrics?: string; syncedLyrics?: { time: number; text: string }[] }> = {};
+      const parsedHeavy: Record<string, { coverUrl?: string; lyrics?: string; syncedLyrics?: SyncedLyricLine[] }> = {};
       for (const [path, entry] of Object.entries(parsedEntries)) {
         const priorChunkId = existingManifest?.entries[path]?.chunkId;
         const chunkId = priorChunkId ?? assignChunkId(path, existingManifest, chunkSize);
@@ -315,6 +325,8 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
           hasCover,
           hasLyrics,
           hasSyncedLyrics: hasSynced,
+          // 只有完整读到了逐字歌词标签或确认其中没有逐字歌词才记标记，否则下次重扫。
+          ...(entry.wordLyricsScanned ? { embeddedWordLyricsScanned: true } : {}),
         };
 
         // 重量数据：本次解析的封面/歌词
@@ -335,10 +347,17 @@ export function useLibraryCloudSync({ dataSource, onLoadCloudTracks, onMergeClou
         if (existingChunk) {
           mergedEntries = { ...existingChunk.entries };
         }
-        // 覆盖本次解析的条目
+        // 覆盖本次解析的条目（重量字段按旧值合并，不整体替换）
         for (const [path, heavy] of Object.entries(parsedHeavy)) {
-          if (mergedManifestEntries[path]?.chunkId === chunkId) {
-            mergedEntries[path] = heavy;
+          if (mergedManifestEntries[path]?.chunkId !== chunkId) continue;
+          mergedEntries[path] = mergeChunkEntry(mergedEntries[path], heavy);
+          // manifest 的派生标志跟随合并后的实际内容（旧歌词可能被保留下来）
+          const finalEntry = mergedEntries[path];
+          const manifestEntry = mergedManifestEntries[path];
+          if (finalEntry && manifestEntry) {
+            manifestEntry.hasCover = Boolean(finalEntry.coverUrl);
+            manifestEntry.hasLyrics = Boolean(finalEntry.lyrics);
+            manifestEntry.hasSyncedLyrics = Boolean(finalEntry.syncedLyrics?.length);
           }
         }
         chunksToSave.set(chunkId, { chunkId, entries: mergedEntries });

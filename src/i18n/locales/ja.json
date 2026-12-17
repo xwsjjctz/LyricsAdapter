@@ -161,6 +161,8 @@
   "settingsDialog.gdriveClientSecretPlaceholder": "Google が発行した場合のみ入力",
   "settingsDialog.gdriveClientSecretStored": "シークレットは保存済みです。空欄ならそのまま保持します",
   "settingsDialog.gdriveClearSecret": "保存したクライアントシークレットを削除",
+  "settingsDialog.gdriveClearSecretConfirm": "保存したシークレットを削除すると、Google Drive との接続が解除されます。その後、再認証できます。",
+  "settingsDialog.gdriveSecretRemoved": "保存したクライアントシークレットを削除しました",
   "settingsDialog.gdriveFillClientId": "先に OAuth クライアント ID を入力してください",
   "settingsDialog.gdriveConfigSaved": "OAuth クライアントを保存しました",
   "settingsDialog.gdriveAuthorize": "Google Drive にログイン",

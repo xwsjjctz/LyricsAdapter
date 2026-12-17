@@ -19,24 +19,12 @@
 }
 
 .app-library-background {
-  background: #1e1e1e;
-}
-
-.theme-light .app-library-background {
-  background: #ffffff;
-}
-
-.theme-dark .app-library-background {
-  background: #1e1e1e;
+  background: var(--surface-library);
 }
 
 /* Windows 11: let Mica (tinted by the wallpaper) show through the list surface. */
-html[data-window-effect='mica'].theme-light .app-library-background {
-  background: color-mix(in srgb, #ffffff 78%, transparent);
-}
-
-html[data-window-effect='mica'].theme-dark .app-library-background {
-  background: color-mix(in srgb, #1e1e1e 78%, transparent);
+html[data-window-effect='mica'] .app-library-background {
+  background: color-mix(in srgb, var(--surface-library) 78%, transparent);
 }
 
 .poster-wall {

@@ -105,15 +105,16 @@ const LibraryTrackRow: React.FC<LibraryTrackRowProps> = memo(({
             {isCurrentTrack && <NowPlayingBars animated={nowPlayingAnimated} />}
           </span>
         )}
-        <div className="min-w-0 flex-1">
+        <div className="library-track-fields min-w-0 flex-1">
           <p className="library-track-row__title text-sm truncate" style={inlineCurrent ? { color: 'var(--theme-control-current-track-fg)' } : undefined}>
             {track.title}
             {isUnavailable && <span className="text-xs ml-2" style={{ color: '#facc15' }}>{t('library.needReimport')}</span>}
           </p>
-          {/* Like Apple Music: the album rides on the artist line instead of taking a column. */}
-          <p className="library-track-row__subtitle text-xs truncate" style={inlineCurrent ? { color: 'var(--theme-control-current-track-fg)' } : undefined}>
-            {[track.artist, track.album].filter(Boolean).join(' — ')}
-          </p>
+          <div className="library-track-row__subtitle text-xs truncate" style={inlineCurrent ? { color: 'var(--theme-control-current-track-fg)' } : undefined}>
+            <span className="library-track-artist">{track.artist}</span>
+            {track.artist && track.album && <span className="library-track-separator"> — </span>}
+            <span className="library-track-album">{track.album}</span>
+          </div>
         </div>
       </div>
       <div className="library-track-row__time text-sm text-right tabular-nums"

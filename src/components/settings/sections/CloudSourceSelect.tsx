@@ -42,7 +42,7 @@ const VIEWPORT_MARGIN = 8;
  */
 export default function CloudSourceSelect({ theme, value, options, onChange }: CloudSourceSelectProps) {
   const { t } = useTranslation();
-  const { colors, inputStyle } = theme;
+  const { inputStyle } = theme;
   const labelId = useId();
   const listId = useId();
   // Options are keyed by position for `aria-activedescendant`: the listbox keeps the
@@ -155,7 +155,7 @@ export default function CloudSourceSelect({ theme, value, options, onChange }: C
   if (options.length < 2) {
     return (
       <div className="settings-source">
-        <span id={labelId} className="settings-source__label" style={{ color: colors.textSecondary }}>
+        <span id={labelId} className="settings-source__label text-[var(--theme-text-secondary)]">
           {t('settingsDialog.cloudSource')}
         </span>
         <div className="settings-source__trigger r-control" style={inputStyle} aria-labelledby={labelId} role="group">
@@ -169,7 +169,7 @@ export default function CloudSourceSelect({ theme, value, options, onChange }: C
 
   return (
     <div className="settings-source">
-      <span id={labelId} className="settings-source__label" style={{ color: colors.textSecondary }}>
+      <span id={labelId} className="settings-source__label text-[var(--theme-text-secondary)]">
         {t('settingsDialog.cloudSource')}
       </span>
       <button

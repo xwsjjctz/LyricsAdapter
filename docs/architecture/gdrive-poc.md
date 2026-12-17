@@ -17,8 +17,19 @@
 
 - OAuth 使用系统浏览器 loopback 回调与 PKCE，授权 scope 为 `drive.file`。
 - Picker 返回 `LyricsAdapterPOC` 文件夹 ID 后，初次列举返回 0 项；当时目录是否非空未确认，因此不能据此判断已有子项是否被授权。
-- app 在授权流程中自行上传创建的合成 WAV 文件可以访问；其媒体头部、中段、尾部 Range 探测均返回 `206`，`Content-Range` 与请求区间相符。
-- 这证明了“app 创建的文件可读取”和“Picker 选择的文件夹可枚举”是两件事；测试没有证明已有子文件或用户之后手动加入的文件可见。
+- 2026-11-29 后续重新授权并扫描时，列举返回 **3 个直接文件、0 个子文件夹**。三项是此前由测试程序上传/创建的 FLAC 与合成 WAV。
+- 这次扫描当时只确认了 app-created 文件在 `drive.file` 下可见，尚无普通用户文件对照。后续对照结果见下文。
+- harness 输出的“children were returned”是基于非空结果的启发式提示，没有检查条目的创建/Picker 授权来源；此前的绿色提示不能作为“文件夹授予其子项访问权”的证据。
+- 合成 WAV 的头部、中段、尾部 Range 探测均返回 `206`，`Content-Range` 与请求区间相符。
+
+### 非应用创建文件对照与外部资料
+
+- **非应用创建文件对照已完成**：用户从 Drive 网页端手动上传 Nevada FLAC 后，重新授权 `drive.file` 并且只在 Picker 中选择根文件夹（没有单独选择该音频）。API 扫描返回 **3 个直接文件、0 个子文件夹**，无错误、未截断、`incompleteSearch=false`；对完整文件名的 `--expect-name` 检查结果为 `visible=false`。用户提供的同目录 Drive 截图同时显示该 Nevada FLAC、三个 Album 子文件夹及其他非应用创建文件都在此文件夹内。文件名、账号和 ID 不写入报告。
+- 对照结论：Picker 选中的文件夹可被列举，但其授权**没有覆盖预先存在/用户手动上传的文件与子文件夹**；扫描只返回此前由本应用创建/上传的三项。此前“children were returned”启发式把应用自建文件误判成文件夹子树授权，不能用于判断普通曲库内容。目录级联曲库方案不成立于当前 `drive.file` 测试流程。
+- Google 官方将 `drive.file` 描述为仅访问由应用创建、或用户通过 Google Picker/应用文件选择器打开并共享给应用的具体文件；桌面/移动 Picker 允许选文件夹，但官方说明没有承诺该授权自动覆盖文件夹已有子项、后代目录或未来新增项。[官方 scope 说明](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) [桌面/移动 Picker 说明](https://developers.google.com/workspace/drive/picker/guides/desktop-mobile-picker)
+- Google 的 `files.list` 文档说明可用 `'<folderId>' in parents` 查询某文件夹的直接子项；这描述的是目录查询语法，并不代表 `drive.file` 已授权这些子项。[官方搜索文件说明](https://developers.google.com/workspace/drive/api/guides/search-files)
+- 类似实现/开发者报告呈现两条路径：一个开源 Drive folder connector 明确选择较宽的 `drive.readonly`，理由是它要读取用户先前放入所选文件夹的内容；Google 官方将此 scope 列为 restricted。另一份 Picker 案例中，开发者报告选文件夹后 `files.list` 返回空，同时回答对级联行为存在相反说法。较早的 2018、2024 讨论也报告过只给文件夹本身授权的情况。这些公开案例是实现者经验，不是 Google 的规范保证，意见也并不完全一致；它们支持先实测权限边界，而不是据此代替实测。[开源 connector 的权限选择](https://github.com/Codenuclei/google-drive-connector) [2025 年 Picker 讨论](https://stackoverflow.com/questions/79702574/selecting-a-folder-in-the-google-picker-with-the-drive-file-scope) [2018 年案例](https://stackoverflow.com/questions/51274573/how-can-i-use-the-drive-file-oauth2-scope-with-a-folder-in-google-drive) [2024 年案例](https://stackoverflow.com/questions/77772682/accessing-contents-of-a-folder-with-drive-file-scope-google-drive-api)
+- 直接多选普通用户文件仍可作为另一种产品流程单独验证，但本次文件夹授权对照已经确认：若坚持 `drive.file`，必须让用户在 Picker 中逐个选取/多选具体音频，或另行探索只含必要权限的授权替代方案；不能把选文件夹视为整库授权。Google 官方把 `drive.readonly` 列为 restricted，任何改用更广 scope 的方案都需要重新评估验证与发布要求。
 
 ### 82.4 MB FLAC 播放与 seek
 

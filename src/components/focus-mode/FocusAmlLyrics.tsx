@@ -12,6 +12,7 @@ import './FocusAmlLyrics.css';
 import type { Track } from '../../types';
 import { trackToAmlLyricLines } from './amllLyrics';
 import { FocusAmlAnimationBudget } from './focusAmlAnimationBudget';
+import { LANDSCAPE_LYRIC_ANCHOR } from './focusModeScale';
 import { getDesktopAPI } from '../../services/desktopAdapter';
 import { settingsManager } from '../../services/storage/settingsManager';
 import { useWindowVisible } from '../../hooks/useWindowVisible';
@@ -307,7 +308,7 @@ export default function FocusAmlLyrics({
       playing={isPlaying}
       disabled={!isVisible || !windowVisible}
       alignAnchor={portrait ? 'top' : 'center'}
-      alignPosition={portrait ? 0.1 : 0.35}
+      alignPosition={portrait ? 0.1 : LANDSCAPE_LYRIC_ANCHOR}
       enableSpring
       enableScale
       enableBlur={inactiveBlur > 0}

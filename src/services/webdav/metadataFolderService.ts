@@ -41,6 +41,7 @@ export interface ManifestEntry {
   hasCover: boolean;
   hasLyrics: boolean;
   hasSyncedLyrics: boolean;
+  embeddedWordLyricsScanned?: boolean | undefined;
 }
 
 export interface Manifest {
@@ -62,6 +63,22 @@ export interface Chunk {
   /** 冗余但自描述，用于交叉校验部分写入截断 */
   chunkId: string;
   entries: Record<string, ChunkEntry>;
+}
+
+/**
+ * 合并一次扫描得到的重量字段到已有 chunk 条目。
+ * 扫描没拿到的封面/歌词（包含补读失败或文件本来就没有的情况）沿用旧值，
+ * 免得一次不完整或没有歌词的重扫抹掉已缓存的歌词/逐字歌词。
+ */
+export function mergeChunkEntry(prior: ChunkEntry | undefined, next: ChunkEntry): ChunkEntry {
+  const merged: ChunkEntry = {};
+  const coverUrl = next.coverUrl || prior?.coverUrl;
+  const lyrics = next.lyrics || prior?.lyrics;
+  const syncedLyrics = next.syncedLyrics?.length ? next.syncedLyrics : prior?.syncedLyrics;
+  if (coverUrl) merged.coverUrl = coverUrl;
+  if (lyrics) merged.lyrics = lyrics;
+  if (syncedLyrics?.length) merged.syncedLyrics = syncedLyrics;
+  return merged;
 }
 
 interface V2Index {
@@ -131,7 +148,8 @@ export function manifestEntriesEqual(a?: ManifestEntry, b?: ManifestEntry): bool
     a.chunkId === b.chunkId &&
     a.hasCover === b.hasCover &&
     a.hasLyrics === b.hasLyrics &&
-    a.hasSyncedLyrics === b.hasSyncedLyrics
+    a.hasSyncedLyrics === b.hasSyncedLyrics &&
+    a.embeddedWordLyricsScanned === b.embeddedWordLyricsScanned
   );
 }
 

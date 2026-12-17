@@ -16,6 +16,7 @@ export interface GDriveCachedMetadata {
   coverUrl?: string | undefined;
   lyrics?: string | undefined;
   syncedLyrics?: SyncedLyricLine[] | undefined;
+  embeddedWordLyricsScanned?: boolean | undefined;
   /** Listing fingerprint; a mismatch invalidates the entry. */
   size: number;
   modifiedTime: string;

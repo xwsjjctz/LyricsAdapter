@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { gsap } from 'gsap';
-import { realCoverUrl, toCoverThumb } from '../../services/covers/coverUrl';
-import { getCoverPalette, type CoverPalette } from '../../services/covers/coverPalette';
+import { useCoverPalette } from '../../hooks/useCoverPalette';
 import { retainAudioPulse, sampleAudioPulse } from '../../services/playback/audioPulse';
 import { INITIAL_PULSE_STATE, stepPulse, stepSpring, type PulseState, type Spring } from '../../services/playback/audioPulseEnvelope';
 
@@ -14,7 +13,6 @@ interface NowPlayingGlowProps {
 }
 
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
-const PALETTE_THUMB_SIZE = 128;
 /** Longer frames (a stalled tab) are clamped so springs never explode. */
 const MAX_FRAME_SECONDS = 1 / 30;
 
@@ -40,23 +38,6 @@ const WAVE_SPREAD = 28;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const follow = (current: number, target: number, tau: number, dt: number) =>
   current + (target - current) * (1 - Math.exp(-dt / tau));
-
-function useCoverPalette(coverUrl: string | undefined): CoverPalette | null {
-  const url = useMemo(() => toCoverThumb(realCoverUrl(coverUrl), PALETTE_THUMB_SIZE), [coverUrl]);
-  const [palette, setPalette] = useState<CoverPalette | null>(null);
-  useEffect(() => {
-    if (!url) {
-      setPalette(null);
-      return;
-    }
-    let cancelled = false;
-    void getCoverPalette(url).then(colors => {
-      if (!cancelled) setPalette(colors);
-    });
-    return () => { cancelled = true; };
-  }, [url]);
-  return palette;
-}
 
 interface Motion {
   pulse: PulseState;
