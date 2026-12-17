@@ -12,13 +12,19 @@ CDP 不能代替主进程调试器；9222 和 9229 各自负责不同的运行�
 
 ## 命令
 
+代理按 [AGENTS.md 的验证规则](../AGENTS.md#verification)决定何时运行测试、类型检查和构建。
+命令以 [package.json](../package.json) 为准。
+
 ```bash
 npm run dev              # 仅浏览器渲染层，不启动 Electron
 npm run electron:dev     # 普通 Electron 开发，不开放调试端口
 npm run electron:debug   # Electron + CDP 9222 + Main Inspector 9229
-npm run test:e2e         # 构建并运行真实 Electron 冒烟测试
+npm test -- <path>       # 运行指定 Vitest 用例文件
+npm run typecheck        # 应用类型检查，单测与 E2E 分别用 typecheck:test 和 typecheck:e2e
+npm run check            # 依赖边界、三项类型检查、单元测试和生产构建
+npm run test:e2e -- <spec>      # 构建并运行指定 Electron 测试
+npm run test:e2e:run -- <spec>  # 复用与当前代码一致的应用构建
 npm run test:memory      # 构建并采集空闲/FocusMode 跨平台内存报告
-npm run check            # 应用/E2E 类型检查 + 单元测试 + 生产构建
 ```
 
 Vite 仅监听本机 `127.0.0.1`，端口固定为 3000。该端口被占用时启动会直接失败，避免 Vite 自动切到 3001、Electron 却仍连接 3000 的隐蔽错误。
@@ -187,8 +193,8 @@ GitHub 正式构建在缺少任一凭证时失败。打包钩子要求签名、�
 发布工作流只能手动运行（Actions → Release → Run workflow，或 `gh workflow run release.yml --ref <分支>`），
 构建所选分支的最新提交，版本取自其中的 `package.json`。不要手动推 `v*` 标签：`v<版本>` 由 GitHub
 在 Release 公开时创建，构建期间和构建失败时都不存在，客户端检查更新不会因此 404。
-修改配置或本机构建不会触发发布。只有用户明确要求发布后才运行工作流；此前按 AGENTS.md 运行
-`npm run check` 和相关 Electron 测试。该版本的标签或 Release（含草稿）已存在时，工作流第一步即失败；
+修改配置或本机构建不会触发发布。只有用户明确要求发布并完成[发布前检查](../AGENTS.md#verification)后才运行工作流。
+该版本的标签或 Release（含草稿）已存在时，工作流第一步即失败；
 GitHub Release 先作为草稿上传全部产物，再公开，不会删除或覆盖已有版本。
 上传失败留下的草稿需核对后另行处理，不能替换已公开版本的文件。
 
