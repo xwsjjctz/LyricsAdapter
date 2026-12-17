@@ -5,12 +5,17 @@ interface Pose {
   y: number;
   size: number;
   tilt: number;
+  // Percentages keep the corners proportional as the image scales.
+  corners: number[];
 }
+
+const radius = (pose: Pose) => pose.corners.map(value => `${value}%`).join(' ');
 
 function frames(from: Pose, to: Pose): Keyframe[] {
   return [
-    { translate: `${from.x - to.x}px ${from.y - to.y}px`, scale: String(from.size / to.size), rotate: `${from.tilt}deg` },
-    { translate: '0px 0px', scale: '1', rotate: `${to.tilt}deg` },
+    { translate: `${from.x - to.x}px ${from.y - to.y}px`, scale: String(from.size / to.size),
+      rotate: `${from.tilt}deg`, borderRadius: radius(from) },
+    { translate: '0px 0px', scale: '1', rotate: `${to.tilt}deg`, borderRadius: radius(to) },
   ];
 }
 
@@ -22,9 +27,13 @@ function measure(body: HTMLElement, art: HTMLElement) {
   for (const slot of sleeves.length ? sleeves : [art]) {
     const rect = slot.getBoundingClientRect();
     if (!rect.width) continue;
+    const style = getComputedStyle(slot);
     covers.set(slot, {
       x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, size: rect.width,
-      tilt: parseFloat(getComputedStyle(slot).getPropertyValue('--tilt')) || 0,
+      tilt: parseFloat(style.getPropertyValue('--tilt')) || 0,
+      corners: [style.borderTopLeftRadius, style.borderTopRightRadius,
+        style.borderBottomRightRadius, style.borderBottomLeftRadius].map(value =>
+        (parseFloat(value) || 0) * (value.endsWith('%') ? 1 : 100 / rect.width)),
     });
   }
   return { banner: getComputedStyle(body).getPropertyValue('--library-banner').trim() === '1', covers };
@@ -65,6 +74,7 @@ export function useLibraryBannerTransition(ref: RefObject<HTMLElement>, enabled:
         const t = animation.effect?.getComputedTiming().progress;
         if (!to || t == null) continue;
         for (const key of ['x', 'y', 'size', 'tilt'] as const) to[key] = from[key] + (to[key] - from[key]) * t;
+        to.corners = to.corners.map((end, i) => from.corners[i]! * (1 - t) + end * t);
       }
       cancel();
       for (const [slot, to] of last.covers) {
@@ -72,7 +82,7 @@ export function useLibraryBannerTransition(ref: RefObject<HTMLElement>, enabled:
         const image = slot.querySelector('img');
         if (!from || !image) continue;
         const animation = image.animate(frames(from, to), {
-          duration: 560, easing: 'cubic-bezier(.35,0,.15,1)',
+          duration: 560, easing: 'cubic-bezier(.35,0,.15,1)', fill: 'both',
         });
         flights.set(slot, { from, animation });
         animations.push(animation);

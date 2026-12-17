@@ -126,7 +126,16 @@ test('the poster wall restores the browsing position and hands it to the respons
     const resize = (width: number, height: number) => app!.evaluate(({ BrowserWindow }, size) =>
       BrowserWindow.getAllWindows().find(w => !w.getParentWindow())!.setSize(size.width, size.height), { width, height });
     await resize(385, 800);
-    await page.waitForFunction(() => document.querySelectorAll('.library-body[data-moving-covers] .library-collection-header__sleeve img').length === 4);
+    // The group clip is disabled during travel. The four outside corners
+    // must already be round before the group takes clipping back.
+    await page.waitForFunction(() => {
+      const images = document.querySelectorAll('.library-body[data-moving-covers] .library-collection-header__sleeve img');
+      if (images.length !== 4) return false;
+      const progress = images[0]!.getAnimations()[0]?.effect?.getComputedTiming().progress;
+      if (progress == null || progress <= 0 || progress >= 1) return false;
+      const corners = ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius'];
+      return [...images].every((image, i) => parseFloat(getComputedStyle(image).getPropertyValue(corners[i]!)) > 0);
+    });
     await expect(page.locator('.library-body[data-moving-covers]')).toHaveCount(0);
     await expect(page.locator('.library-track-header .library-track-fields')).toBeHidden();
     await expect(sidebar).toBeHidden();

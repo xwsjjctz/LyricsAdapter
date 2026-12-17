@@ -6,9 +6,16 @@
 .library-body[data-moving-covers] .library-collection-header__art img {
   position: relative;
   z-index: 1;
+  border-radius: inherit;
 }
-.library-body[data-moving-covers] .library-collection-header__art > img {
-  border-radius: var(--theme-media-radius);
+
+/* While the parent clip is open, each moving tile owns its outer corner.
+   The resting mosaic is clipped just once by the artwork container. */
+@media (orientation: portrait) {
+  .library-collection-header__sleeve:nth-child(1) { border-top-left-radius: var(--theme-media-radius); }
+  .library-collection-header__sleeve:nth-child(2) { border-top-right-radius: var(--theme-media-radius); }
+  .library-collection-header__sleeve:nth-child(3) { border-bottom-left-radius: var(--theme-media-radius); }
+  .library-collection-header__sleeve:nth-child(4) { border-bottom-right-radius: var(--theme-media-radius); }
 }
 
 /* Portrait navigation stays available even on an empty list. */
@@ -221,9 +228,10 @@
     width: var(--sleeve-size);
     min-width: 0;
     height: 100%;
+    border-radius: var(--library-cover-radius);
   }
   .library-body .library-collection-header__sleeve img {
-    border-radius: var(--library-cover-radius);
+    border-radius: inherit;
     box-shadow: 0 5px 13px -3px rgb(0 0 0 / 25%), 0 0 0 1px rgb(255 255 255 / 15%);
     rotate: var(--tilt);
   }
