@@ -1,3 +1,4 @@
+import type { ConfirmationState } from './confirmation';
 import type { SettingsSectionId } from './settingsPanel';
 
 /** Text colour roles; AppKit maps them to its label colours. */
@@ -89,17 +90,6 @@ export interface NativeSettingsSection {
   blocks: NativeSettingsBlock[];
 }
 
-/** A confirmation shown over the sheet; a failed confirmation keeps it open with `error`. */
-export interface NativeSettingsDialog {
-  title: string;
-  message: string;
-  error: string;
-  confirmTitle: string;
-  cancelTitle: string;
-  destructive: boolean;
-  busy: boolean;
-}
-
 export interface NativeSettingsState {
   open: boolean;
   darkMode: boolean;
@@ -109,7 +99,7 @@ export interface NativeSettingsState {
   /** The list scrolls to `section` whenever `token` changes. */
   reveal: { section: SettingsSectionId; token: number };
   sections: NativeSettingsSection[];
-  dialog: NativeSettingsDialog | null;
+  dialog: ConfirmationState | null;
 }
 
 export type NativeSettingsActionType =

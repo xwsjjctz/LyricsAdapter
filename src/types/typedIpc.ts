@@ -60,6 +60,7 @@ export interface PersistenceCloseCommitResult {
 }
 
 export interface TypedElectronIPC {
+  confirm?: IpcInvoker<'ipc:dialog:confirm'>;
   /** The macOS 26 settings sheet: AppKit draws it in the player window, React keeps its state. */
   nativeSettings?: {
     start: () => Promise<IpcResult<boolean>>;

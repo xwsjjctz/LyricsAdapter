@@ -61,6 +61,7 @@ const downloadProgress = keyedListener<'download-progress', (progress: DownloadP
 const updaterEvents = keyedListener<'updater-event', (state: UpdaterState) => void>('updater-event');
 
 const typedIpc = {
+  confirm: invoker('ipc:dialog:confirm'),
   nativeSettings: {
     start: invoker('ipc:nativeSettings:start'),
     update: invoker('ipc:nativeSettings:update'),

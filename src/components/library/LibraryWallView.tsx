@@ -297,6 +297,7 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
           ? t('library.removeSelectedConfirmMessage', { count: actions.selectedIds.size })
           : t('library.removeConfirmMessage')}
         confirmLabel={t('library.remove')}
+        getIcon={actions.getRemovalIcon}
         busy={actions.isRemoving}
         error={actions.removalError ? t('library.removalFailed') : null}
         onConfirm={actions.confirmDelete}

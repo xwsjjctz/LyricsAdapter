@@ -18,6 +18,19 @@
   .library-collection-header__sleeve:nth-child(4) { border-bottom-right-radius: var(--theme-media-radius); }
 }
 
+/* The wall's selection mark replaces the duration, without moving the cover. */
+.library-track-row__check {
+  position: relative;
+  display: flex;
+  justify-self: end;
+  cursor: pointer;
+  color: var(--library-text);
+}
+.library-track-row__check:has(:focus-visible) {
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--library-selected);
+}
+
 /* Portrait navigation stays available even on an empty list. */
 .library-empty-switcher {
   padding: 12px calc(var(--library-row-inset, 0px) + var(--library-row-padding, 16px));

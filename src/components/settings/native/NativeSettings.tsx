@@ -8,7 +8,9 @@ import { shortcutManager, type ShortcutAction } from '@/services/shortcuts';
 import type { MusicPluginInfo } from '@/shared/musicPlugin';
 import type { PluginUpdateSource } from '@/shared/pluginUpdate';
 import type { SettingsFocusBlock, SettingsSectionId } from '@/types/settingsPanel';
-import type { NativeSettingsAction, NativeSettingsBlock, NativeSettingsDialog, NativeSettingsRow, NativeSettingsState } from '@/types/nativeSettings';
+import { useNativeConfirmation } from '@/hooks/useNativeConfirmation';
+import type { ConfirmationState } from '@/types/confirmation';
+import type { NativeSettingsAction, NativeSettingsBlock, NativeSettingsRow, NativeSettingsState } from '@/types/nativeSettings';
 import { useDocumentDarkMode } from '../../../hooks/useNativePalette';
 import { useCloudSourceHealthState } from '../../../hooks/useCloudSourceHealth';
 import { dispatchForwardedShortcut } from '../../palette/nativePaletteState';
@@ -260,7 +262,7 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
   };
 
   const uninstalling = manager.uninstalling;
-  const dialog: NativeSettingsDialog | null = uninstalling ? {
+  const dialog: ConfirmationState | null = uninstalling ? {
     title: t('musicPlugins.uninstallTitle', { name: uninstalling.name }),
     message: t('musicPlugins.uninstallMessage'),
     error: manager.errorFor(manager.uninstallKey) ?? '',
@@ -278,6 +280,8 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
     busy: false,
   } : null;
 
+  const localDialog = useNativeConfirmation(dialog, handleDialog);
+
   const state: NativeSettingsState = {
     open: !prewarm,
     darkMode,
@@ -294,10 +298,10 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
       unsaved: entry.id === 'cloud' && (webdav.isDirty || gdrive.isDirty),
       blocks: blocks[entry.id],
     })),
-    dialog,
+    dialog: localDialog,
   };
 
-  const handleDialog = (confirmed: boolean) => {
+  function handleDialog(confirmed: boolean) {
     if (uninstalling) {
       if (confirmed) void manager.confirmUninstall();
       else if (!manager.busy) { manager.setUninstalling(null); manager.setFailure(null); }
@@ -305,7 +309,7 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
       if (confirmed) editor.handleResetAll();
       else editor.setShowResetConfirm(false);
     }
-  };
+  }
 
   const handleShortcutRow = (action: NativeSettingsAction): boolean => {
     if (!action.id.startsWith(SHORTCUT_PREFIX)) return false;
@@ -327,7 +331,9 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
           || shortcutManager.matchesShortcut('toggleFocusMode', event))) onClose();
         return;
       }
-      case 'dialog': handleDialog(action.text === 'confirm'); return;
+      case 'dialog':
+        if (localDialog && !localDialog.busy) handleDialog(action.text === 'confirm');
+        return;
       case 'record':
         editor.cancelRecording();
         editor.setEditingAction(action.id.slice(SHORTCUT_PREFIX.length) as ShortcutAction);

@@ -24,6 +24,8 @@ describe('song row interactions', () => {
     fireEvent.click(screen.getByText('Album'));
     expect(onTrackSelect).toHaveBeenCalledWith(12);
     expect(container.firstElementChild?.children).toHaveLength(2);
+    expect(container.querySelector('.library-track-row__time')).toHaveTextContent('1:00');
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(container.querySelector('.library-track-row__subtitle')).toHaveTextContent('Artist — Album');
     expect(screen.getByText('Artist')).toHaveClass('library-track-artist');
     expect(screen.getByText('Album')).toHaveClass('library-track-album');
@@ -48,12 +50,16 @@ describe('song row interactions', () => {
     expect(onTrackSelect).not.toHaveBeenCalled();
   });
   it('lets unavailable songs be selected for removal and never plays during selection', () => {
-    const { onToggleSelect, onTrackSelect } = setup(true, false);
+    const { container, onToggleSelect, onTrackSelect } = setup(true, false);
+    const checkbox = screen.getByRole('checkbox');
+    expect(container.firstElementChild?.lastElementChild).toContainElement(checkbox);
+    expect(container.querySelector('.library-track-row__time')).toBeNull();
+    fireEvent.click(screen.getByTestId('cover'));
     fireEvent.click(screen.getByText('A Song'));
-    fireEvent.click(screen.getByRole('checkbox'));
-    expect(onToggleSelect.mock.calls).toEqual([['track'], ['track']]);
+    fireEvent.click(screen.getByText('radio_button_unchecked'));
+    fireEvent.click(checkbox);
+    expect(onToggleSelect.mock.calls).toEqual([['track'], ['track'], ['track'], ['track']]);
     expect(onTrackSelect).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('cover')).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
   it('supports keyboard playback and a keyboard menu', () => {

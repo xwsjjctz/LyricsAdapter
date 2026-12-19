@@ -857,8 +857,8 @@ textarea:focus-visible {
 }
 .library-view[data-row-style='floating'] .library-track-row:hover::after,
 .library-view[data-row-style='floating'] .library-track-row:has(+ .library-track-row:hover)::after,
-.library-view[data-row-style='floating'] .library-track-row[data-current]::after,
-.library-view[data-row-style='floating'] .library-track-row:has(+ .library-track-row[data-current])::after {
+.library-view[data-row-style='floating'] .library-track-row:is([data-current], [data-selected])::after,
+.library-view[data-row-style='floating'] .library-track-row:has(+ .library-track-row:is([data-current], [data-selected]))::after {
   opacity: 0;
 }
 
@@ -1104,7 +1104,7 @@ textarea:focus-visible {
   border-radius: max(0px, calc(var(--theme-surface-radius) - 6px));
 }
 .library-track-row:focus-visible,
-.library-menu-item:focus-visible, .library-selection-bar button:focus-visible {
+.library-menu-item:focus-visible {
   outline: 2px solid var(--theme-primary);
   outline-offset: -2px;
 }

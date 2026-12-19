@@ -374,7 +374,7 @@ html[data-window-effect='mica'] .app-library-background {
   filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.5));
 }
 
-.wall-tile__check .material-symbols-rounded {
+.track-selection-mark.material-symbols-rounded {
   font-size: 22px;
 }
 
@@ -382,15 +382,18 @@ html[data-window-effect='mica'] .app-library-background {
   transform: none;
 }
 
+.library-track-row[data-selecting]:not([data-selected]),
 .wall-tile--selecting:not(.wall-tile--selected) .wall-tile__inner {
   opacity: 0.55;
 }
 
+.library-track-row[data-selected]::before,
 .wall-tile--selected .wall-tile__inner::after,
 .wall-tile--drag-target .wall-tile__inner::after {
   content: '';
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   box-shadow: inset 0 0 0 3px var(--theme-primary);
   pointer-events: none;
 }

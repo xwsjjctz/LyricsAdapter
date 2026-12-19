@@ -7,6 +7,7 @@ import WallCloudGuide from '@/components/wall/WallCloudGuide';
 import WallWelcome from '@/components/wall/WallWelcome';
 import { commandPalette } from '@/hooks/useCommandPalette';
 import { shortcutManager } from '@/services/shortcuts';
+import i18n from '@/services/i18n';
 import { createLibraryState, LibraryStateProvider } from '@/stores/libraryState';
 import type { LibrarySlot, SlotId, Track } from '@/types';
 
@@ -181,6 +182,34 @@ describe('LibraryView unified empty states', () => {
     expect(fab).toBeInTheDocument();
     expect(fab).toHaveClass('right-4', 'sm:right-6');
     expect(fab).not.toHaveClass('right-28');
+  });
+
+  it('shares the wall toolbar and selection marks without replacing the locate button', () => {
+    const { container } = renderListView('local', { tracks: sampleTracks, currentTrackId: 'other' }, 'online');
+    const locate = () => container.querySelector('.library-locate-fab');
+    const time = () => container.querySelector('.library-track-row__time');
+    expect(locate()).toBeInTheDocument();
+    expect(time()).toHaveTextContent('3:00');
+    fireEvent.contextMenu(container.querySelector('.library-track-row')!);
+    fireEvent.click(screen.getByRole('menuitem', { name: i18n.t('library.selectMultiple') }));
+
+    expect(locate()).toBeInTheDocument();
+    expect(time()).toBeNull();
+    const toolbar = screen.getByRole('toolbar', { name: i18n.t('library.selectMultiple') });
+    expect(toolbar).toHaveClass('wall-selection-bar');
+    expect(container.querySelector('.track-selection-mark')).toHaveTextContent('check_circle');
+    expect(screen.queryByText(i18n.t('library.timeCol'))).toBeNull();
+    const remove = screen.getByRole('button', { name: i18n.t('library.removeSelected') });
+    expect(toolbar).toContainElement(remove);
+    expect(remove).toBeEnabled();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(remove).toBeDisabled();
+    expect(container.querySelector('.track-selection-mark')).toHaveTextContent('radio_button_unchecked');
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.done') }));
+    expect(toolbar).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(time()).toHaveTextContent('3:00');
+    expect(locate()).toBeInTheDocument();
   });
 
   it('renders collection header progress and suppresses the empty state while cloud metadata is loading at 0 tracks', () => {

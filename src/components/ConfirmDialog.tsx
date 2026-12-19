@@ -1,5 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNativeConfirmation } from '../hooks/useNativeConfirmation';
 import GsapModal from './ui/GsapModal';
 import Button from './ui/Button';
 
@@ -8,6 +9,8 @@ interface ConfirmDialogProps {
   title: string;
   message: React.ReactNode;
   confirmLabel: string;
+  /** Build only when the native sheet is about to open. */
+  getIcon?: () => Promise<string | undefined>;
   /** `danger` for destructive actions, `primary` for everything else. */
   tone?: 'danger' | 'primary';
   /** Disables both actions while the confirmed work is in flight. */
@@ -17,15 +20,20 @@ interface ConfirmDialogProps {
   onCancel: () => void;
 }
 
-/** Two-action confirmation built on GsapModal; Escape and backdrop cancel. */
+/** System confirmation for text, with a themed fallback for rich content or missing IPC. */
 const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
-  isOpen, title, message, confirmLabel, tone = 'danger', busy = false, error, onConfirm, onCancel,
+  isOpen, title, message, confirmLabel, getIcon, tone = 'danger', busy = false, error, onConfirm, onCancel,
 }) => {
   const { t } = useTranslation();
   const cancel = () => { if (!busy) onCancel(); };
+  const cancelTitle = t('common.cancel');
+  const local = useNativeConfirmation(isOpen && typeof message === 'string' ? {
+    title, message, confirmTitle: confirmLabel, cancelTitle, destructive: tone === 'danger',
+    busy, error: error ?? '',
+  } : null, confirmed => confirmed ? onConfirm() : cancel(), getIcon);
   return (
     <GsapModal
-      isOpen={isOpen}
+      isOpen={isOpen && (typeof message !== 'string' || !!local)}
       onDismiss={cancel}
       overlayClassName="z-50"
       overlayStyle={{ backgroundColor: 'rgba(0,0,0,0.5)' }}
@@ -35,7 +43,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       <p className="mb-4" style={{ color: 'var(--theme-text-secondary)' }}>{message}</p>
       {error && <p role="alert" className="mb-4" style={{ color: 'var(--theme-error)' }}>{error}</p>}
       <div className="confirm-dialog__actions flex justify-end gap-3">
-        <Button variant="ghost" onClick={cancel} disabled={busy}>{t('common.cancel')}</Button>
+        <Button variant="ghost" onClick={cancel} disabled={busy}>{cancelTitle}</Button>
         <Button variant={tone} onClick={onConfirm} disabled={busy}>{confirmLabel}</Button>
       </div>
     </GsapModal>

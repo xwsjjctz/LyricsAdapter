@@ -15,7 +15,7 @@ import LibraryCollectionSidebar from './LibraryCollectionSidebar';
 import type { PlaylistSwitcherProps } from '../playlist-switcher/types';
 import TrackMenu from '../TrackMenu';
 import type { TrackDownloadQuality } from '../../domain/trackMenuItems';
-import LibrarySelectionBar from './LibrarySelectionBar';
+import WallSelectionBar from '../wall/WallSelectionBar';
 import MetadataEditorPopup from '../MetadataEditorPopup';
 import ConfirmDialog from '../ConfirmDialog';
 import { useLibraryTrackActions } from '../../hooks/useLibraryTrackActions';
@@ -330,10 +330,11 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
   ]);
 
   // The header no longer overlays the track list, so no top inset is needed.
-  // bottomInset still lets the final rows clear the optional glass ControlBar.
   const topInset = 0;
-  const bottomInset = ['darwin', 'win32'].includes(desktopAPI?.platform ?? '')
+  const playerInset = ['darwin', 'win32'].includes(desktopAPI?.platform ?? '')
     ? FLOATING_PLAYER_BOTTOM_INSET : 0;
+  // Clear the floating selection bar (46px plus its gaps) when scrolling to the last row.
+  const bottomInset = playerInset + (isSelecting ? 72 : 0);
 
   const {
     baseRowHeight,
@@ -404,7 +405,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
     }, 50);
 
     return () => clearTimeout(timer);
-  }, [anchorIndex, currentTrackIndex, tracks.length, rowStride, baseRowHeight, totalHeight, topInset, pendingLocateSlot, dataSource, onInitialPositionReady]);
+  }, [anchorIndex, currentTrackIndex, tracks.length, rowStride, baseRowHeight, totalHeight, topInset, bottomInset, pendingLocateSlot, dataSource, onInitialPositionReady]);
 
   // Restore scroll position when switching between local/cloud
   useEffect(() => {
@@ -474,7 +475,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
       if (restoreTransitionFrame !== undefined) cancelAnimationFrame(restoreTransitionFrame);
       if (enterFrame !== undefined) cancelAnimationFrame(enterFrame);
     };
-  }, [dataSource, pendingLocateSlot, pendingLocateToken, currentTrackInFilteredIndex, rowStride, baseRowHeight, totalHeight, onPendingLocatePrepared, onSlotContentReady]);
+  }, [dataSource, pendingLocateSlot, pendingLocateToken, currentTrackInFilteredIndex, rowStride, baseRowHeight, totalHeight, bottomInset, onPendingLocatePrepared, onSlotContentReady]);
 
   // Auto-locate only when a track-switch action occurs.
   useEffect(() => {
@@ -663,7 +664,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
     });
     setShowLocateButton(false);
     logger.debug(`[LibraryView] Located to current track ${currentTrackIndex + 1} (filtered index: ${currentTrackInFilteredIndex})`);
-  }, [dataSource, activeSlotId, onSwitchSlot, currentTrackInFilteredIndex, currentTrackIndex, rowStride, baseRowHeight, totalHeight, topInset]);
+  }, [dataSource, activeSlotId, onSwitchSlot, currentTrackInFilteredIndex, currentTrackIndex, rowStride, baseRowHeight, totalHeight, topInset, bottomInset]);
 
   // The palette's "locate now playing" runs the same action as the locate button.
   useEffect(() => {
@@ -684,10 +685,9 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
       {/* Reserve only the desktop window controls; the list has no outer padding. */}
       {titleBarHeight > 0 && <div aria-hidden="true" className="flex-shrink-0" style={{ height: titleBarHeight }} />}
 
-      {/* Active progress (fallback when no collection header is shown) and selection controls. */}
-      <div className="flex-shrink-0">
+      {/* Progress fallback when no collection header is shown. */}
       {progress && !(filterType === 'default' && collection) && (
-        <div className="px-4 py-2 text-sm" style={{ color: colors.textMuted }} role="status" aria-live="polite">
+        <div className="flex-shrink-0 px-4 py-2 text-sm" style={{ color: colors.textMuted }} role="status" aria-live="polite">
           <p>{t(importProgress ? 'library.importing' : 'library.loadingMetadata')}{progress.total > 0 ? ` ${Math.min(progress.loaded, progress.total)}/${progress.total}` : ''}</p>
           <div className="mt-1 overflow-hidden" style={{ backgroundColor: 'var(--theme-control-slider-track)', height: 'var(--theme-progress-height)', borderRadius: 'var(--theme-progress-radius)' }}>
             <div className="h-full transition-all duration-300" style={{
@@ -698,11 +698,6 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
           </div>
         </div>
       )}
-
-      {isSelecting && <LibrarySelectionBar count={selectedIds.size} total={activeTracks.length} colors={colors}
-        onToggleAll={toggleSelectAll} onRemove={trackActions.requestBatchDelete} onDone={finishSelection} />}
-
-      </div>
 
       {/* 可滚动的歌曲列表 */}
       {filterType === 'default' ? (
@@ -734,7 +729,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
               <span className="library-track-artist">{t('metadataView.fieldArtist')}</span>
               <span className="library-track-album">{t('library.albumCol')}</span>
             </div>
-            <span className="text-right">{t('library.timeCol')}</span>
+            {!isSelecting && <span className="text-right">{t('library.timeCol')}</span>}
           </div>
         )}
         <div
@@ -926,7 +921,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
                    onDoubleClick={handleScrollToTop}
                  >
                    <span>{t('library.titleCol')}</span>
-                   <span className="text-right">{t('library.timeCol')}</span>
+                   {!isSelecting && <span className="text-right">{t('library.timeCol')}</span>}
                  </div>
                </div>
              )}
@@ -990,18 +985,26 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
       onDrop={handleDrop}
     >
       {switcher && switcher.items.length > 0 && (
-        <LibraryCollectionSidebar {...switcher} titleBarHeight={titleBarHeight} bottomInset={bottomInset} />
+        <LibraryCollectionSidebar {...switcher} titleBarHeight={titleBarHeight} bottomInset={playerInset} />
       )}
       {trackPane}
 
-      {/* Floating locate button - shows when current track is out of viewport or in a different slot,
-          but never floats over an empty view. In glass mode the ControlBar overlays the bottom of <main>,
-          so the button sits above it (bottomInset + margin) instead of being occluded. */}
+      {isSelecting && (
+        <WallSelectionBar
+          count={selectedIds.size}
+          total={activeTracks.length}
+          bottom={playerInset + 16}
+          onToggleAll={toggleSelectAll}
+          onRemove={trackActions.requestBatchDelete}
+          onDone={finishSelection}
+        />
+      )}
+
       {activeTracks.length > 0 && ((showLocateButton && currentTrackInFilteredIndex >= 0) || (dataSource !== activeSlotId && currentTrackId)) && (
         <button
           onClick={handleLocateToCurrentTrack}
           // 粗粝风（inline）按钮 hover 不变阴影/底色，保持稳定外观；样式见 ui.css 的 .library-locate-fab
-          className={`library-locate-fab${inlineFab ? ' library-locate-fab--inline' : ''} absolute right-16 sm:right-6 w-9 h-9 shadow-md flex items-center justify-center transition-all z-30 animate-fadeIn`}
+          className={`library-locate-fab${inlineFab ? ' library-locate-fab--inline' : ''} absolute right-16${isSelecting ? '' : ' sm:right-6'} w-9 h-9 shadow-md flex items-center justify-center transition-all z-30 animate-fadeIn`}
           style={{ bottom: bottomInset + 24 }}
           aria-label={t('library.locateToCurrent')}
         >
@@ -1020,6 +1023,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
           ? t('library.removeSelectedConfirmMessage', { count: selectedIds.size })
           : t('library.removeConfirmMessage')}
         confirmLabel={t('library.remove')}
+        getIcon={trackActions.getRemovalIcon}
         busy={trackActions.isRemoving}
         error={trackActions.removalError ? t('library.removalFailed') : null}
         onConfirm={trackActions.confirmDelete}

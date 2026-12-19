@@ -2,6 +2,7 @@ import React, { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Track } from '../../types';
 import TrackCover from '../TrackCover';
+import TrackSelectionMark from '../TrackSelectionMark';
 import type { WallTile } from './wallLayout';
 import { isPlainEnter } from '../../shared/keyboard';
 import type { OnlineProgressEntry } from '../../types/onlineProgress';
@@ -124,7 +125,7 @@ const PosterTile: React.FC<PosterTileProps> = memo(({
         {download && <PosterDownloadProgress entry={download} title={track.title} compact={tile.height < 160} />}
         {selecting && (
           <span className="wall-tile__check" aria-hidden="true">
-            <span className="material-symbols-rounded">{selected ? 'check_circle' : 'radio_button_unchecked'}</span>
+            <TrackSelectionMark selected={selected} />
           </span>
         )}
         <div className="wall-tile__text">
