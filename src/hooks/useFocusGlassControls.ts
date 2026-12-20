@@ -152,7 +152,12 @@ export function useFocusGlassControls(options: Options): FocusGlassStatus {
     const tick = () => {
       frame = 0;
       send();
-      if (!cancelled && performance.now() < deadline) frame = requestAnimationFrame(tick);
+      // A paused or reversed expansion can outlive the CSS sampling window.
+      // Continue until the overlay releases the shared animation.
+      if (!cancelled && (performance.now() < deadline ||
+          overlay?.getAnimations?.().some(animation => animation.id === 'focus-expansion'))) {
+        frame = requestAnimationFrame(tick);
+      }
     };
     const followTransition = () => {
       // Only sample at display frequency during page/control transitions. Playback

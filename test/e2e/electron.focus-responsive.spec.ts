@@ -85,7 +85,9 @@ for (const renderer of ['amll', 'legacy'] as const) {
       // Hidden controls remain inert, so hover their geometric bounds rather
       // than relying on the control element being a pointer-event target.
       const hoverPortraitControls = async () => {
-        // Re-entry sets the layout attribute before the page slide finishes.
+        // The glass starts at y=0 too, but its clip still excludes the pointer.
+        await expect(focus).toHaveAttribute('data-presented', 'true');
+        await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
         await expect.poll(async () => Math.abs((await focus.boundingBox())!.y)).toBeLessThan(.5);
         const rect = (await page.getByTestId('focus-portrait-controls').boundingBox())!;
         await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
