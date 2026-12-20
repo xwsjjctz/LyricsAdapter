@@ -180,7 +180,7 @@ describe('LibraryView unified empty states', () => {
     expect(container.querySelector('.library-track-header')).toBeInTheDocument();
     const fab = container.querySelector('.library-locate-fab');
     expect(fab).toBeInTheDocument();
-    expect(fab).toHaveClass('right-4', 'sm:right-6');
+    expect(fab).toHaveClass('right-16', 'sm:right-6');
     expect(fab).not.toHaveClass('right-28');
   });
 

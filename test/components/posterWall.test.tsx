@@ -18,7 +18,10 @@ const gsapMock = vi.hoisted(() => {
 
 vi.mock('gsap', () => ({ gsap: gsapMock.gsap }));
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string, values?: Record<string, string>) => (values ? `${values['title']} / ${values['artist']}` : key) }),
+  useTranslation: () => ({
+    t: (key: string, values?: Record<string, string>) =>
+      values && 'title' in values && 'artist' in values ? `${values['title']} / ${values['artist']}` : key,
+  }),
 }));
 
 import PosterWall from '@/components/wall/PosterWall';
