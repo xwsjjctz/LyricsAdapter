@@ -410,8 +410,6 @@
 :root[data-design-language='fluent'] .wall-float__button--primary { background: var(--theme-primary); color: var(--theme-on-primary); }
 :root[data-design-language='fluent'] .wall-float__button--primary:hover:not(:disabled) { background: color-mix(in srgb, var(--theme-primary) 90%, transparent); }
 :root[data-design-language='fluent'] .wall-float__button--primary:active:not(:disabled) { background: color-mix(in srgb, var(--theme-primary) 80%, transparent); }
-:root[data-design-language='fluent'] .wall-download-badge { border-radius: 8px; }
-:root[data-design-language='fluent'] .wall-tile__download--compact .wall-download-badge { border-radius: 4px; }
 :root[data-design-language='fluent'] .empty-state__badge,
 :root[data-design-language='fluent'] .empty-state__choice-icon { border-radius: 6px; }
 :root[data-design-language='fluent'] .empty-state__choice {

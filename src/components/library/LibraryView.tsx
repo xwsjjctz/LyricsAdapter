@@ -8,6 +8,8 @@ import { toCoverThumb } from '../../services/covers/coverUrl';
 import { ThemeConfig } from '../../types/theme';
 import { resolveThemeAppearance } from '../../services/themes/themeAppearance';
 import LibraryTrackRow from './LibraryTrackRow';
+import DownloadStatusPill from '../wall/DownloadStatusPill';
+import type { OnlineProgress } from '../../types/onlineProgress';
 import { useLibraryBannerTransition } from './useLibraryBannerTransition';
 import LibraryCollectionHeader, { type LibraryCollection } from './LibraryCollectionHeader';
 import LibraryCollectionTitle from './LibraryCollectionTitle';
@@ -34,6 +36,7 @@ import { useLibraryState } from '../../stores/libraryState';
 interface LibraryViewProps {
   tracks: Track[];
   currentTrackId?: string;
+  downloadProgress?: OnlineProgress;
   /** The current track is playing and visible, so its row's bars move. */
   nowPlayingAnimated?: boolean;
   /** Shown above the songs, like Apple Music's playlist header. */
@@ -82,6 +85,7 @@ const PLAYLIST_SKELETON_ROWS = 8;
 
 const LibraryView: React.FC<LibraryViewProps> = memo(({
   tracks,
+  downloadProgress,
   currentTrackId,
   nowPlayingAnimated = false,
   collection,
@@ -337,6 +341,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
   const bottomInset = playerInset + (isSelecting ? 72 : 0);
 
   const {
+    viewportHeight,
     baseRowHeight,
     rowStride,
     totalHeight,
@@ -360,6 +365,11 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
   // Absolute content-y of a row. Keep the inset term shared with the virtual-scroll
   // math even though the in-flow library header currently makes it zero.
   const rowTop = (idx: number) => idx * rowStride + topInset;
+  // Overscan rows and rows behind the player still need the floating progress fallback.
+  const showsDownload = (id: string) => !isSelecting && visibleTracks.some((track, offset) => {
+    const center = rowTop(startIndex + offset) + baseRowHeight / 2;
+    return track.id === id && center >= scrollTop && center < scrollTop + viewportHeight - playerInset;
+  });
   // Max scrollTop: list height (rows + top inset) plus bottom inset, minus viewport.
   const maxScrollTop = (clientHeight: number) =>
     Math.max(0, totalHeight + topInset + bottomInset - clientHeight);
@@ -778,6 +788,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
                     <LibraryTrackRow
                       key={track.id}
                       track={track}
+                      download={downloadProgress?.[track.id]}
                       filteredIndex={filteredIndex}
                       isCurrentTrack={isCurrentTrack}
                       isSelecting={isSelecting}
@@ -940,6 +951,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
                    >
                       {visibleTracks.map((track, idx) => (
                         <LibraryTrackRow key={track.id} track={track} filteredIndex={startIndex + idx}
+                          download={downloadProgress?.[track.id]}
                           realTrackIndex={displayIndexMap.get(track.id) ?? -1}
                           isCurrentTrack={track.id === currentTrackId} isSelecting={isSelecting}
                           isSelected={selectedIds.has(track.id)} isDragged={false} hasMenu={menuItemsFor(track).length > 0} canReorder={false}
@@ -988,6 +1000,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
         <LibraryCollectionSidebar {...switcher} titleBarHeight={titleBarHeight} bottomInset={playerInset} />
       )}
       {trackPane}
+      {downloadProgress && <DownloadStatusPill progress={downloadProgress} showsDownload={showsDownload} />}
 
       {isSelecting && (
         <WallSelectionBar

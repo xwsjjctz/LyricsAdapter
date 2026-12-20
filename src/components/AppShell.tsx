@@ -10,7 +10,6 @@ import LibraryView from './library/LibraryView';
 import { useLibraryLayoutTransition } from './library/useLibraryLayoutTransition';
 import type { LibraryCollection } from './library/LibraryCollectionHeader';
 import { realCoverUrl, resolveCloudSourceIconUrl, toCoverThumb } from '../services/covers/coverUrl';
-import DownloadStatusPill from './wall/DownloadStatusPill';
 import WelcomePreview from './wall/WelcomePreview';
 import SettingsSurface, { NativeSettingsPrewarm } from './settings/SettingsSurface';
 import CommandPalette from './palette/CommandPalette';
@@ -416,6 +415,7 @@ const AppShell: React.FC<AppShellProps> = ({
                 <div className="h-full">
                   <LibraryView
                     tracks={viewTracks}
+                    downloadProgress={online.progress}
                     onInitialPositionReady={listPositioned}
                     initialLayoutTrackId={anchor}
                     {...(player.currentTrack?.id != null && { currentTrackId: player.currentTrack.id })}
@@ -496,7 +496,6 @@ const AppShell: React.FC<AppShellProps> = ({
               )}
             </div>
           </div>
-          <DownloadStatusPill progress={online.progress} />
           <Controls
             track={player.currentTrack}
             isPlaying={player.isPlaying}

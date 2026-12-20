@@ -6,7 +6,7 @@ import TrackSelectionMark from '../TrackSelectionMark';
 import type { WallTile } from './wallLayout';
 import { isPlainEnter } from '../../shared/keyboard';
 import type { OnlineProgressEntry } from '../../types/onlineProgress';
-import PosterDownloadProgress from './PosterDownloadProgress';
+import TrackDownloadProgress from '../TrackDownloadProgress';
 import NowPlayingGlow from './NowPlayingGlow';
 
 interface PosterTileProps {
@@ -122,7 +122,7 @@ const PosterTile: React.FC<PosterTileProps> = memo(({
           thumbSize={thumbSizeFor(tile.width)}
         />
         <div className="wall-tile__scrim" aria-hidden="true" />
-        {download && <PosterDownloadProgress entry={download} title={track.title} compact={tile.height < 160} />}
+        {download && !download.status && <TrackDownloadProgress entry={download} title={track.title} />}
         {selecting && (
           <span className="wall-tile__check" aria-hidden="true">
             <TrackSelectionMark selected={selected} />

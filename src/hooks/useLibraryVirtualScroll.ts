@@ -10,6 +10,7 @@ interface UseLibraryVirtualScrollParams {
 }
 
 interface UseLibraryVirtualScrollResult {
+  viewportHeight: number;
   baseRowHeight: number;
   rowStride: number;
   rowGap: number;
@@ -130,6 +131,7 @@ export function useLibraryVirtualScroll({
   }, [isEditMode]);
 
   return {
+    viewportHeight: effectiveViewportHeight,
     baseRowHeight,
     rowStride,
     rowGap,

@@ -673,6 +673,20 @@
   background-color: color-mix(in srgb, var(--theme-primary) 12.5%, transparent);
 }
 
+.track-download {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  vertical-align: middle;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .track-download__fill { transition: stroke-dashoffset 160ms ease-out; }
+}
+
+.library-track-row:not([data-current]) .track-download { color: var(--library-accent); }
+
 .library-locate-fab {
   border-radius: var(--theme-button-radius);
   background-color: var(--theme-background-card);

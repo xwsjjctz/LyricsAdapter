@@ -3,6 +3,8 @@ import { Track } from '../../types';
 import { useTranslation } from 'react-i18next';
 import { ThemeColors } from '../../types/theme';
 import TrackCover from '../TrackCover';
+import TrackDownloadProgress from '../TrackDownloadProgress';
+import type { OnlineProgressEntry } from '../../types/onlineProgress';
 import TrackSelectionMark from '../TrackSelectionMark';
 import NowPlayingBars from '../NowPlayingBars';
 import { formatDuration } from '../../shared/formatDuration';
@@ -32,8 +34,7 @@ interface LibraryTrackRowProps {
   onDragOver?: ((e: React.DragEvent, index: number) => void) | undefined;
   onDrop?: ((e: React.DragEvent, index: number) => void) | undefined;
   onDragEnd?: (() => void) | undefined;
-  /** Download progress 0–100; replaces the duration while set. */
-  progress?: number | undefined;
+  download?: OnlineProgressEntry | undefined;
 }
 
 /** Shared by the default list and artist/album lists. Selection never plays audio. */
@@ -41,7 +42,7 @@ const LibraryTrackRow: React.FC<LibraryTrackRowProps> = memo(({
   track, filteredIndex, realTrackIndex, isCurrentTrack, isSelecting, isSelected,
   isDragged, hasMenu, canReorder, shouldShowAnimation, colors,
   playingIndicator = 'floating', nowPlayingAnimated = false, measureRef, onTrackSelect, onToggleSelect,
-  onOpenMenu, onDragStart, onDragOver, onDrop, onDragEnd, progress,
+  onOpenMenu, onDragStart, onDragOver, onDrop, onDragEnd, download,
 }) => {
   const { t } = useTranslation();
   const isUnavailable = track.available === false;
@@ -120,8 +121,10 @@ const LibraryTrackRow: React.FC<LibraryTrackRowProps> = memo(({
         </label>
       ) : (
         <div className="library-track-row__time text-sm text-right tabular-nums"
-          style={progress != null ? { color: colors.primary } : inlineCurrent ? { color: 'var(--theme-control-current-track-fg)' } : undefined}>
-          {progress != null ? `${Math.round(progress)}%` : formatDuration(track.duration)}
+          style={inlineCurrent ? { color: 'var(--theme-control-current-track-fg)' } : undefined}>
+          {download?.type === 'download' && !download.status
+            ? <TrackDownloadProgress entry={download} title={track.title} />
+            : formatDuration(track.duration)}
         </div>
       )}
     </div>

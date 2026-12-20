@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import type { Track } from '../../types';
 import type { OnlineProgress } from '../../types/onlineProgress';
 import PosterTile from './PosterTile';
+import DownloadStatusPill from './DownloadStatusPill';
 import { computeWallLayout, wallColumnsFor, type WallLayout, type WallTile } from './wallLayout';
 import { autoLocateScrollTop, centerLocateScrollTop, type WallLocateInput } from './wallLocate';
 
@@ -193,6 +194,13 @@ const PosterWall: React.FC<PosterWallProps> = ({
     return layout.tiles.filter(tile => tile.y + tile.height >= top && tile.y <= bottom);
   }, [layout.tiles, overscan, scrollTop, viewportHeight]);
 
+  // A partially visible cover can have its top-right progress ring off screen.
+  const showsDownload = (id: string) => visibleTiles.some(tile => {
+    const ringTop = tile.y + 8;
+    return tracks[tile.index]?.id === id && ringTop >= scrollTop + topInset
+      && ringTop + 26 <= scrollTop + viewportHeight - bottomInset;
+  });
+
   // Within one viewport of the end, ask for the next page.
   const loadMoreIfNearEnd = useCallback((automatic: boolean) => {
     const container = containerRef.current;
@@ -340,6 +348,7 @@ const PosterWall: React.FC<PosterWallProps> = ({
       aria-busy={loading || undefined}
       onScroll={handleScroll}
     >
+      {downloadProgress && <DownloadStatusPill progress={downloadProgress} showsDownload={showsDownload} />}
       {isEmpty ? (
         <div
           className="poster-wall__status"

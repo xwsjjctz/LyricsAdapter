@@ -1,17 +1,18 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import LibraryTrackRow from '@/components/library/LibraryTrackRow';
+import type { OnlineProgressEntry } from '@/types/onlineProgress';
 import { themeManager } from '@/services/themes/themeManager';
 
 vi.mock('@/components/TrackCover', () => ({ default: () => <div data-testid="cover" /> }));
-function setup(selecting = false, available = true, current: { isCurrentTrack?: boolean; nowPlayingAnimated?: boolean } = {}) {
+function setup(selecting = false, available = true, current: { isCurrentTrack?: boolean; nowPlayingAnimated?: boolean; download?: OnlineProgressEntry } = {}) {
   const onTrackSelect = vi.fn();
   const onToggleSelect = vi.fn();
   const onOpenMenu = vi.fn();
   const rendered = render(<LibraryTrackRow
     track={{ id: 'track', title: 'A Song', artist: 'Artist', album: 'Album', duration: 60, audioUrl: '', available }}
     filteredIndex={8} realTrackIndex={12} isCurrentTrack={current.isCurrentTrack ?? false} isSelecting={selecting}
-    nowPlayingAnimated={current.nowPlayingAnimated ?? false}
+    nowPlayingAnimated={current.nowPlayingAnimated ?? false} download={current.download}
     isSelected={false} isDragged={false} hasMenu canReorder={!selecting} shouldShowAnimation={false}
     colors={themeManager.getCurrentTheme().colors} onTrackSelect={onTrackSelect}
     onToggleSelect={onToggleSelect} onOpenMenu={onOpenMenu} onDragStart={vi.fn()}
@@ -30,6 +31,26 @@ describe('song row interactions', () => {
     expect(screen.getByText('Artist')).toHaveClass('library-track-artist');
     expect(screen.getByText('Album')).toHaveClass('library-track-album');
   });
+  it('uses the duration cell for active downloads only, with selection taking priority', () => {
+    const download = { type: 'download', percent: 37 } as const;
+    const row = setup(false, true, { download });
+    const time = row.container.querySelector('.library-track-row__time');
+    const ring = screen.getByRole('progressbar');
+    expect(time).toContainElement(ring);
+    expect(ring).toHaveAttribute('aria-valuenow', '37');
+    expect(time).not.toHaveTextContent('1:00');
+    row.unmount();
+
+    const selection = setup(true, true, { download });
+    expect(screen.getByRole('checkbox')).toBeInTheDocument();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    selection.unmount();
+
+    const done = setup(false, true, { download: { ...download, status: 'completed' } });
+    expect(done.container.querySelector('.library-track-row__time')).toHaveTextContent('1:00');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
   it('marks the current song with bars on its cover that move only while it plays', () => {
     const paused = setup(false, true, { isCurrentTrack: true });
     expect(paused.container.firstElementChild).toHaveAttribute('data-current', 'true');
