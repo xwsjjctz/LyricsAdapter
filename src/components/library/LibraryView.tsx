@@ -1004,7 +1004,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
         <button
           onClick={handleLocateToCurrentTrack}
           // 粗粝风（inline）按钮 hover 不变阴影/底色，保持稳定外观；样式见 ui.css 的 .library-locate-fab
-          className={`library-locate-fab${inlineFab ? ' library-locate-fab--inline' : ''} absolute right-16${isSelecting ? '' : ' sm:right-6'} w-9 h-9 shadow-md flex items-center justify-center transition-all z-30 animate-fadeIn`}
+          className={`library-locate-fab${inlineFab ? ' library-locate-fab--inline' : ''} absolute right-16 ${isSelecting ? '' : 'sm:right-6'} w-9 h-9 shadow-md flex items-center justify-center transition-all z-30 animate-fadeIn`}
           style={{ bottom: bottomInset + 24 }}
           aria-label={t('library.locateToCurrent')}
         >
