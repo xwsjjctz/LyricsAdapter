@@ -13,6 +13,7 @@ import FocusTrackMeta from './FocusTrackMeta';
 import { BACKDROP_ALPHA_EXIT_DURATION_MS } from './focusBackdropAlpha';
 import { useFocusModeScale } from './focusModeScale';
 import { useFocusPortraitLayout } from './useFocusPortraitLayout';
+import { useFocusCoverTransition } from './useFocusCoverTransition';
 import { useFocusControlsIdle } from './useFocusControlsIdle';
 import { FOCUS_CONTROLS_IDLE_MS } from './focusControlsIdle';
 import { hasTrackLyrics } from './focusLyricsTrack';
@@ -72,6 +73,7 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
   const overlayRef = useRef<HTMLDivElement>(null);
   const windowVisible = useWindowVisible();
   const portrait = useFocusPortraitLayout(overlayRef, isVisible && windowVisible);
+  useFocusCoverTransition(overlayRef, track?.id, isVisible);
   const portraitIdle = useFocusControlsIdle(portrait, isVisible, overlayRef);
   const [isPlayerVisible, setIsPlayerVisible] = useState(true);
   const playerHideTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -220,7 +222,7 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
       onPointerMoveCapture={portrait ? portraitIdle.pointerMove : undefined}
       onPointerLeave={portrait ? portraitIdle.pointerLeave : undefined}
       onKeyDownCapture={portrait ? portraitIdle.keyboardActivity : undefined}
-      className={`focus-mode-overlay fixed inset-0 z-[120] transition-transform duration-600 ease-in-out motion-reduce:transition-none overflow-hidden ${isVisible ? 'translate-y-0' : 'translate-y-full pointer-events-none'}${isLinux ? ' rounded-lg' : ''}`}>
+      className={`focus-mode-overlay fixed inset-0 z-[120] transition-transform duration-600 motion-reduce:transition-none overflow-hidden ${isVisible ? 'translate-y-0' : 'translate-y-full pointer-events-none'}${isLinux ? ' rounded-lg' : ''}`}>
       <FocusBackdrop
         amllBackground={amllBackground}
         trackId={track?.id}

@@ -214,7 +214,9 @@ test('macOS Liquid Glass controls route intents, resize and release their native
     // The page is deliberately frozen halfway in; keep the independent auto-hide
     // timer from expiring while native geometry is being inspected offscreen.
     await page.getByTestId('focus-native-controls').dispatchEvent('mouseover');
-    await expect.poll(async () => (await mainGlass())?.y ?? 0).toBeLessThan(mainGlassY);
+    // The main bar fades in place while its artwork moves into FocusMode.
+    await expect.poll(async () => (await mainGlass())?.hidden).toBe(true);
+    expect((await mainGlass())?.y).toBeCloseTo(mainGlassY, 0);
     await expect.poll(async () => (await mainSlider('player-controlbar-volume'))?.hidden).toBe(true);
     await expect(page.locator('html')).toHaveAttribute('data-paused-focus-transitions', '2');
     const pageOpacity = await page.locator('.focus-mode-content').evaluate(el => Number(getComputedStyle(el).opacity));

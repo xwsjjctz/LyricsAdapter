@@ -16,11 +16,10 @@
   z-index: 40;
 }
 
-/* FocusMode remains mounted until its exit animation finishes. Keep the
-   external player above that page for the complete enter and exit sequence. */
-body:has(.focus-mode-overlay) :is(.macos-floating-player, .floating-player) {
-  z-index: 140;
-}
+/* The bar stays at its resting coordinates, including during FocusMode's
+   two-frame prewarm. AppKit reads this same anchor's visibility and alpha. */
+.app-background:has(> .focus-mode-overlay) .main-controlbar { z-index: 140; }
+.app-background:has(> .focus-mode-overlay.translate-y-0) .main-controlbar { visibility: hidden; }
 
 /* Reserve metadata and transport widths; let the progress track absorb resize.
    These match the native bar's cover/text and transport proportions. */

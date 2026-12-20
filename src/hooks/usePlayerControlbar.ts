@@ -40,9 +40,8 @@ export function controlbarPresentation(element: HTMLElement | null, visible: boo
   const rect = element.getBoundingClientRect();
   for (const fraction of [0.05, 0.5, 0.95]) {
     const top = document.elementFromPoint(rect.left + rect.width * fraction, rect.top + rect.height / 2);
-    // FocusMode is itself transitioning while the bar slides out. The native
-    // controlbar intentionally stays above that page for both directions, so
-    // its temporary overlap must not be treated as an obscuring modal.
+    // FocusMode can overlap the bar during the artwork handoff. Follow the
+    // anchor's animated alpha rather than treating that overlap as a modal.
     const focusTransitionLayer = top instanceof Element && top.closest('.focus-mode-overlay');
     const passthroughScrim = top instanceof Element && top.hasAttribute(CONTROLBAR_PASSTHROUGH_ATTR);
     const startupLayer = top && startup?.contains(top);
@@ -144,7 +143,7 @@ export function usePlayerControlbar(options: Options): boolean {
     page.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-startup'] });
     const transition = (event: Event) => {
       const target = event.target;
-      if (target instanceof Element && (target === anchor || target.contains(anchor))) follow();
+      if (target instanceof Element && (target === anchor || target.contains(anchor) || target.matches('.focus-mode-overlay'))) follow();
     };
     document.addEventListener('transitionrun', transition);
     window.addEventListener('resize', follow);

@@ -109,13 +109,37 @@ test('poster wall is the home page, plays in place and switches sources from the
     await page.keyboard.press('Space');
     await expect.poll(audioPaused).toBe(true);
     const focusOverlay = page.locator('.focus-mode-overlay');
-    await page.keyboard.press('ControlOrMeta+Enter');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    // Start watching before the shortcut so even a short flight is observable.
+    const [flight] = await Promise.all([
+      page.waitForFunction(() => {
+        const cover = document.querySelector<HTMLElement>('.focus-cover-flight');
+        const flight = cover?.getAnimations()[0];
+        if (!cover || !flight) return;
+        // Sample the first frame even if Chromium scheduled the observer late.
+        const time = flight.currentTime;
+        flight.currentTime = 0;
+        const start = cover.getBoundingClientRect();
+        flight.currentTime = time;
+        const origin = document.querySelector('.player-track-cover')!.getBoundingClientRect();
+        return {
+          fromBar: Math.abs(start.x - origin.x) < 1 && Math.abs(start.y - origin.y) < 1,
+          title: cover.parentElement?.querySelector('h1')?.textContent,
+          artist: cover.parentElement?.querySelector('h1 + p')?.textContent,
+        };
+      }),
+      page.keyboard.press('ControlOrMeta+Enter'),
+    ]);
+    expect(await flight.jsonValue()).toEqual({ fromBar: true, title: 'Coral', artist: 'Test Artist' });
     await expect(focusOverlay).toHaveClass(/translate-y-0/);
     await page.waitForTimeout(500);
     expect(await audioPaused()).toBe(true);
     await page.keyboard.press('ControlOrMeta+Enter');
     await expect(focusOverlay).toHaveClass(/translate-y-full/);
-    await page.waitForTimeout(500);
+    await expect(page.locator('.focus-player-flight')).toHaveCount(0);
+    await expect(page.getByTestId('main-controlbar')).toBeVisible();
+    await expect(coral).toHaveCSS('opacity', '1');
+    expect(await coral.boundingBox()).toEqual(before);
     expect(await audioPaused()).toBe(true);
 
     // The wall owns every song action, multi-select included.

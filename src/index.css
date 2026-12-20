@@ -100,7 +100,7 @@ html.electron[data-window-effect='translucent'] #root {
 :root.theme-is-transitioning body .focus-mode-overlay {
   transition-property: transform, translate;
   transition-duration: 600ms;
-  transition-timing-function: ease-in-out;
+  transition-timing-function: var(--focus-slide-easing);
 }
 
 :root.theme-is-transitioning body .focus-mode-content {

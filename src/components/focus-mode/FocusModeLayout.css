@@ -91,6 +91,39 @@
 .focus-portrait-controls button:disabled { opacity: .3; }
 .focus-portrait-controls button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 8px; }
 
+/* Lead the artwork on entry and follow it back on exit so the moving
+   labels stay over the backdrop rather than crossing busy library text. */
+.focus-mode-overlay.translate-y-0 { --focus-slide-easing: cubic-bezier(.28, .65, .17, 1); }
+.focus-mode-overlay.translate-y-full { --focus-slide-easing: cubic-bezier(.83, 0, .72, .35); }
+.focus-mode-overlay { transition-timing-function: var(--focus-slide-easing); }
+
+.focus-player-flight {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  color: white;
+}
+.focus-cover-flight {
+  position: absolute;
+  aspect-ratio: 1;
+  overflow: hidden;
+  transform-origin: top left;
+  box-shadow: 0 30px 80px rgb(0 0 0 / .5);
+}
+.focus-flight-compact {
+  position: absolute;
+  transform-origin: top left;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-shadow: 0 1px 5px rgb(0 0 0 / .5);
+}
+.focus-flight-compact > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.focus-flight-compact > div + div { opacity: .8; }
+
 /* Keep the moving cover in front of the reflowing text. */
 .focus-cover-slot { z-index: 1; }
 
