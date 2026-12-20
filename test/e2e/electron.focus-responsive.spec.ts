@@ -22,6 +22,8 @@ for (const renderer of ['amll', 'legacy'] as const) {
     await writeFile(path.join(isolatedHome, '.la/settings.json'), JSON.stringify({
       'app-language': 'en', la_focus_amll_lyrics_enabled: String(renderer === 'amll'),
       la_focus_lyrics_font_size: '32',
+      // Exercise both presentation paths across the two renderer fixtures.
+      la_focus_glass_expansion: String(renderer === 'amll'),
     }));
     const pcmBytes = 8000 * 2 * 120;
     const audio = Buffer.alloc(44 + pcmBytes);
@@ -73,6 +75,11 @@ for (const renderer of ['amll', 'legacy'] as const) {
       await page.keyboard.press('ControlOrMeta+Enter');
       const focus = page.locator('.focus-mode-overlay');
       await expect(focus).toHaveAttribute('data-presented', 'true');
+      await expect(focus).toHaveAttribute('data-focus-transition', renderer === 'amll' ? 'glass' : 'drawer');
+      if (renderer === 'legacy') {
+        await expect(focus).toHaveCSS('transition-property', 'transform');
+        await expect(page.locator('.focus-player-flight')).toHaveCount(0);
+      }
       await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
       await expect.poll(async () => Math.abs((await focus.boundingBox())!.y)).toBeLessThan(.5);
       // Hidden controls remain inert, so hover their geometric bounds rather

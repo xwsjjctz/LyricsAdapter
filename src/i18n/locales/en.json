@@ -286,6 +286,8 @@
   "common.unknownArtist": "Unknown Artist",
   "common.unknownAlbum": "Unknown Album",
   "settings.focusBgBlurRadius": "Focus Mode Background Blur",
+  "settings.focusGlassExpansion": "Expand from the player bar",
+  "settings.focusGlassExpansionDesc": "Turn off to slide Focus Mode in and out from the bottom.",
   "settings.focusAmllBackground": "Flowing Background",
   "settings.focusAmllBackgroundDesc": "Use an Apple Music–style flowing gradient that pulses with the beat. Turn off to use the original blurred cover.",
   "settings.focusLyricsFontSize": "Focus Mode Lyric Font Size",

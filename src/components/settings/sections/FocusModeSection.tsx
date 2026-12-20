@@ -10,6 +10,7 @@ const BG_OPACITY_PERSIST_DELAY_MS = 500;
 
 const readBgBlurTrans = () => settingsManager.getBgBlurTrans();
 const readBlurRadius = () => settingsManager.getFocusBgBlurRadius();
+const readGlassExpansion = () => settingsManager.getFocusGlassExpansion();
 const readAmllBackground = () => settingsManager.getFocusAmllBackgroundEnabled();
 const readFontSize = () => settingsManager.getFocusLyricsFontSize();
 const readLineSpacing = () => settingsManager.getFocusLyricLineSpacing();
@@ -58,6 +59,7 @@ function previewBackdropOpacity(value: number): void {
 export function useFocusModeSettings() {
   const storedOpacity = useSettingValue(readBgBlurTrans);
   const blurRadius = useSettingValue(readBlurRadius);
+  const glassExpansion = useSettingValue(readGlassExpansion);
   const amllBackground = useSettingValue(readAmllBackground);
   const fontSize = useSettingValue(readFontSize);
   const lineSpacing = useSettingValue(readLineSpacing);
@@ -77,19 +79,27 @@ export function useFocusModeSettings() {
     previewBackdropOpacity(value);
   };
 
-  return { opacity, changeOpacity, blurRadius, amllBackground, fontSize, lineSpacing, enhancedFont, isWindows };
+  return { opacity, changeOpacity, blurRadius, glassExpansion, amllBackground, fontSize, lineSpacing, enhancedFont, isWindows };
 }
 
 /** Focus mode appearance: backdrop and scrolling lyrics. Shown under Experimental features. */
 export default function FocusModeSection({ theme }: { theme: SettingsTheme }) {
   const { t } = useTranslation();
-  const { opacity, changeOpacity, blurRadius, amllBackground, fontSize, lineSpacing, enhancedFont, isWindows } = useFocusModeSettings();
+  const { opacity, changeOpacity, blurRadius, glassExpansion, amllBackground, fontSize, lineSpacing, enhancedFont, isWindows } = useFocusModeSettings();
 
   return (
     <section className="space-y-2" aria-labelledby="focus-mode-settings-title">
       {/* The section is "Experimental features", so the card says what it configures. */}
       <h3 id="focus-mode-settings-title" className="px-1 text-sm font-medium text-[var(--theme-text-primary)]">{t('settings.nav.focus')}</h3>
       <div className="settings-card r-card border bg-[var(--theme-background-card)] border-[var(--theme-border-light)]">
+        <div className="settings-row border-[var(--theme-border-light)]">
+          <div className="min-w-0">
+            <div className="settings-row__label text-[var(--theme-text-secondary)]">{t('settings.focusGlassExpansion')}</div>
+            <p id="focus-expansion-help" className="text-xs text-[var(--theme-text-muted)]">{t('settings.focusGlassExpansionDesc')}</p>
+          </div>
+          <Switch checked={glassExpansion} label={t('settings.focusGlassExpansion')} describedBy="focus-expansion-help"
+            onChange={enabled => { void settingsManager.setFocusGlassExpansion(enabled); }} />
+        </div>
         <div className="settings-row border-[var(--theme-border-light)]">
           <div className="min-w-0">
             <div className="settings-row__label text-[var(--theme-text-secondary)]">{t('settings.focusAmllBackground')}</div>

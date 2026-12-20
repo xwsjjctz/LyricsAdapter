@@ -286,6 +286,8 @@
   "common.unknownArtist": "不明なアーティスト",
   "common.unknownAlbum": "不明なアルバム",
   "settings.focusBgBlurRadius": "Focus Mode の背景ぼかし",
+  "settings.focusGlassExpansion": "再生バーから展開",
+  "settings.focusGlassExpansionDesc": "オフにすると、集中モードが画面下部からスライドして開閉します。",
   "settings.focusAmllBackground": "流れる背景",
   "settings.focusAmllBackgroundDesc": "Apple Music 風の流れるグラデーション背景を使い、ビートに合わせて脈動させます。オフにすると従来のぼかしたカバー背景に戻ります。",
   "settings.focusLyricsFontSize": "Focus Mode の歌詞サイズ",

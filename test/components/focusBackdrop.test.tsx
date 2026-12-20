@@ -14,6 +14,7 @@ import FocusBackdrop from '@/components/focus-mode/FocusBackdrop';
 const renderBackdrop = (amllBackground: boolean) => render(
   <FocusBackdrop
     amllBackground={amllBackground}
+    glassExpansion
     trackId="t1"
     coverUrl="cover://a.jpg"
     isVisible

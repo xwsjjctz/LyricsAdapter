@@ -98,6 +98,7 @@ test('macOS settings are an AppKit sheet on the palette Liquid Glass that edits 
     // A preference edited in the sheet applies to the player immediately.
     await probe('native-settings-nav', SECTIONS.indexOf('focus'));
     await expect.poll(() => selected('focus')).toBe(true);
+    await expect.poll(async () => (await item('native-settings-focus:glass-expansion'))?.hidden).toBe(false);
     await probe('native-settings-focus:font-size', 32);
     await expect.poll(() => setting('la_focus_lyrics_font_size')).toBe('32');
 

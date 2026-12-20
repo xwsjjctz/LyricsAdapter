@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
-import { BACKDROP_ALPHA_EXIT_DURATION_MS } from './focusBackdropAlpha';
 
-const timing = { id: 'focus-expansion', duration: BACKDROP_ALPHA_EXIT_DURATION_MS, fill: 'both' } as const;
+export const FOCUS_EXPANSION_MS = 450;
+const timing = { id: 'focus-expansion', duration: FOCUS_EXPANSION_MS, fill: 'both' } as const;
 const movement = { ...timing, easing: 'cubic-bezier(.45, 0, .16, 1)' };
 
 function fade(element: Element, start: number, end: number, show = true) {
@@ -153,12 +153,14 @@ function startFlight(root: HTMLElement, entering: boolean, onEnd: () => void) {
     glass.animate(frames, expansion),
     glass.animate([
       { opacity: 0 }, { opacity: 1, offset: .1 },
-      { opacity: 1, offset: .88 }, { opacity: 0 },
+      { opacity: 1, offset: .68 }, { opacity: 0, offset: .9 }, { opacity: 0 },
     ], timing),
     root.animate(frames.map(({ inset, borderRadius, offset }) => ({
       clipPath: `inset(${inset} round ${borderRadius})`, offset, visibility: 'visible',
     })), expansion),
-    fade(backdrop, .13, .78),
+    // Resolve the cover before releasing the glass. In reverse the first
+    // frames only change the outline, not the underlying blur or brightness.
+    fade(backdrop, .12, .68),
     fade(content, .37, .9),
     image.animate([{ transform: 'scale(1)' }, { transform: `scale(${zoom})` }], movement),
     compact.animate([
@@ -208,17 +210,20 @@ function startFlight(root: HTMLElement, entering: boolean, onEnd: () => void) {
 }
 
 /** Follow presentation, not individual keyboard, menu or player-button intents. */
-export function useFocusCoverTransition(overlay: RefObject<HTMLElement>, trackId: string | undefined, presented: boolean) {
+export function useFocusCoverTransition(
+  overlay: RefObject<HTMLElement>, trackId: string | undefined, presented: boolean, enabled: boolean,
+) {
   const previous = useRef(presented);
   const flight = useRef<ReturnType<typeof startFlight>>();
-  useLayoutEffect(() => () => flight.current?.cancel(), [trackId]);
+  useLayoutEffect(() => () => flight.current?.cancel(), [trackId, enabled]);
   useLayoutEffect(() => {
     if (previous.current === presented) return;
     previous.current = presented;
+    if (!enabled) return;
     if (flight.current) {
       flight.current.reverse();
     } else if (overlay.current) {
       flight.current = startFlight(overlay.current, presented, () => { flight.current = undefined; });
     }
-  }, [overlay, trackId, presented]);
+  }, [overlay, trackId, presented, enabled]);
 }

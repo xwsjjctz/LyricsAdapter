@@ -245,6 +245,7 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
       },
     }, t),
     focus: focusBlocks({
+      glassExpansion: focus.glassExpansion,
       amllBackground: focus.amllBackground,
       opacity: focus.opacity,
       blurRadius: focus.blurRadius,
@@ -384,6 +385,7 @@ function NativeSettingsSheet({ initialSection, initialBlock = null, onClose, onP
       case 'cloud:drive:folder-refresh': void gdrive.refreshFolders(); return;
       case 'cloud:drive:folder-use': void gdrive.selectCurrentFolder(); return;
       case 'cloud:drive:sync': void gdrive.syncNow(); return;
+      case 'focus:glass-expansion': void settingsManager.setFocusGlassExpansion(action.value === 1); return;
       case 'focus:amll': void settingsManager.setFocusAmllBackgroundEnabled(action.value === 1); return;
       case 'focus:opacity': focus.changeOpacity(action.value); return;
       case 'focus:blur': void settingsManager.setFocusBgBlurRadius(action.value); return;

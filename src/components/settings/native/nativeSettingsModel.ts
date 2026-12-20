@@ -651,6 +651,7 @@ export function cloudBlocks(model: CloudModel, t: TFunction): NativeSettingsBloc
 // MARK: Experimental (Focus Mode)
 
 export interface FocusModel {
+  glassExpansion: boolean;
   amllBackground: boolean;
   opacity: number;
   blurRadius: number;
@@ -666,6 +667,11 @@ function slider(id: string, title: string, value: number, range: [number, number
 
 export function focusBlocks(model: FocusModel, t: TFunction): NativeSettingsBlock[] {
   const rows = [
+    row('focus:glass-expansion', 'inline', {
+      title: t('settings.focusGlassExpansion'),
+      detail: t('settings.focusGlassExpansionDesc'),
+      controls: [toggle('focus:glass-expansion', model.glassExpansion, { label: t('settings.focusGlassExpansion') })],
+    }),
     row('focus:amll', 'inline', {
       title: t('settings.focusAmllBackground'),
       controls: [toggle('focus:amll', model.amllBackground, { label: t('settings.focusAmllBackground') })],

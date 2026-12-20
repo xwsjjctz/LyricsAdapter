@@ -286,6 +286,8 @@
   "common.unknownArtist": "Unbekannter Künstler",
   "common.unknownAlbum": "Unbekanntes Album",
   "settings.focusBgBlurRadius": "Focus-Mode-Hintergrundunschärfe",
+  "settings.focusGlassExpansion": "Aus der Wiedergabeleiste aufklappen",
+  "settings.focusGlassExpansionDesc": "Wenn deaktiviert, gleitet der Fokusmodus von unten ein und aus.",
   "settings.focusAmllBackground": "Fließender Hintergrund",
   "settings.focusAmllBackgroundDesc": "Einen fließenden Farbverlauf im Stil von Apple Music verwenden, der im Takt pulsiert. Ausschalten stellt das ursprüngliche unscharfe Cover wieder her.",
   "settings.focusLyricsFontSize": "Schriftgröße der Focus-Mode-Texte",

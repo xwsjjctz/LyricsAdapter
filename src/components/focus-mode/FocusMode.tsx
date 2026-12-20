@@ -13,7 +13,8 @@ import FocusTrackMeta from './FocusTrackMeta';
 import { BACKDROP_ALPHA_EXIT_DURATION_MS } from './focusBackdropAlpha';
 import { useFocusModeScale } from './focusModeScale';
 import { useFocusPortraitLayout } from './useFocusPortraitLayout';
-import { useFocusCoverTransition } from './useFocusCoverTransition';
+import { FOCUS_EXPANSION_MS, useFocusCoverTransition } from './useFocusCoverTransition';
+import { useSettingValue } from '../../hooks/useSettingValue';
 import { useFocusControlsIdle } from './useFocusControlsIdle';
 import { FOCUS_CONTROLS_IDLE_MS } from './focusControlsIdle';
 import { hasTrackLyrics } from './focusLyricsTrack';
@@ -54,8 +55,8 @@ interface FocusModeProps {
   getCurrentPlaybackTime: () => number;
 }
 
-const FocusModeContent: React.FC<FocusModeProps> = memo(({
-  track, isVisible, currentTime,
+const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean }> = memo(({
+  track, isVisible, currentTime, glassExpansion,
   isPlaying, onTogglePlay, onSkipNext, onSkipPrev, onSeek, volume, onVolumeChange, onToggleMute, playbackMode, onTogglePlaybackMode, onToggleFocus: _onToggleFocus, getCurrentPlaybackTime
 }) => {
   const isLinux = getDesktopAPI()?.platform === 'linux';
@@ -73,7 +74,7 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
   const overlayRef = useRef<HTMLDivElement>(null);
   const windowVisible = useWindowVisible();
   const portrait = useFocusPortraitLayout(overlayRef, isVisible && windowVisible);
-  useFocusCoverTransition(overlayRef, track?.id, isVisible);
+  useFocusCoverTransition(overlayRef, track?.id, isVisible, glassExpansion);
   const portraitIdle = useFocusControlsIdle(portrait, isVisible, overlayRef);
   const [isPlayerVisible, setIsPlayerVisible] = useState(true);
   const playerHideTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -223,9 +224,11 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
       onPointerLeave={portrait ? portraitIdle.pointerLeave : undefined}
       onKeyDownCapture={portrait ? portraitIdle.keyboardActivity : undefined}
       data-presented={isVisible}
-      className={`focus-mode-overlay fixed inset-0 z-[120] overflow-hidden ${isVisible ? '' : 'invisible pointer-events-none'}${isLinux ? ' rounded-lg' : ''}`}>
+      data-focus-transition={glassExpansion ? 'glass' : 'drawer'}
+      className={`focus-mode-overlay fixed inset-0 z-[120] overflow-hidden ${isVisible ? '' : 'pointer-events-none'}${isLinux ? ' rounded-lg' : ''}`}>
       <FocusBackdrop
         amllBackground={amllBackground}
+        glassExpansion={glassExpansion}
         trackId={track?.id}
         coverUrl={coverUrl}
         isVisible={isVisible}
@@ -291,7 +294,7 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
   // FocusMode is expensive to render, so we want to minimize re-renders
 
   // Always re-render when visibility changes
-  if (prevProps.isVisible !== nextProps.isVisible) return false;
+  if (prevProps.isVisible !== nextProps.isVisible || prevProps.glassExpansion !== nextProps.glassExpansion) return false;
 
   // Re-render when track changes
   if (prevProps.track !== nextProps.track) return false;
@@ -325,10 +328,7 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
 
 FocusModeContent.displayName = 'FocusModeContent';
 
-// The glass contraction and the classic backdrop's exit alpha both finish around 600ms.
-// Keep a small buffer before unmounting the backdrop so the final frame is
-// painted and the exit remains interruptible.
-const FOCUS_MODE_EXIT_DURATION_MS = BACKDROP_ALPHA_EXIT_DURATION_MS + 100;
+const readGlassExpansion = () => settingsManager.getFocusGlassExpansion();
 
 /**
  * Keep the content mounted just long enough for its exit transition, then
@@ -336,6 +336,8 @@ const FOCUS_MODE_EXIT_DURATION_MS = BACKDROP_ALPHA_EXIT_DURATION_MS + 100;
  * component, so releasing FocusMode has no effect on background audio.
  */
 const FocusMode: React.FC<FocusModeProps> = (props) => {
+  const glassExpansion = useSettingValue(readGlassExpansion);
+  const exitDuration = glassExpansion ? FOCUS_EXPANSION_MS : BACKDROP_ALPHA_EXIT_DURATION_MS;
   const [shouldMountContent, setShouldMountContent] = useState(props.isVisible);
   const [isPresented, setIsPresented] = useState(false);
   const isExitTransitionRef = useRef(false);
@@ -374,12 +376,12 @@ const FocusMode: React.FC<FocusModeProps> = (props) => {
     const timer = window.setTimeout(() => {
       isExitTransitionRef.current = false;
       setShouldMountContent(false);
-    }, FOCUS_MODE_EXIT_DURATION_MS);
+    }, exitDuration + 100); // Leave a frame budget for the final paint.
     return () => window.clearTimeout(timer);
-  }, [props.isVisible, shouldMountContent]);
+  }, [props.isVisible, shouldMountContent, exitDuration]);
 
   return shouldMountContent
-    ? <FocusModeContent {...props} isVisible={isPresented} />
+    ? <FocusModeContent {...props} isVisible={isPresented} glassExpansion={glassExpansion} />
     : null;
 };
 

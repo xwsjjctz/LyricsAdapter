@@ -16,10 +16,15 @@
   z-index: 40;
 }
 
-/* The bar stays at its resting coordinates, including during FocusMode's
-   two-frame prewarm. AppKit reads this same anchor's visibility and alpha. */
+/* Glass fades the bar in place; the classic drawer slides it away. AppKit
+   follows the same DOM anchor for both position and visibility. */
 .app-background:has(> .focus-mode-overlay) .main-controlbar { z-index: 140; }
-.app-background:has(> .focus-mode-overlay[data-presented="true"]) .main-controlbar { visibility: hidden; }
+.app-background:has(> [data-focus-transition="glass"][data-presented="true"]) .main-controlbar { visibility: hidden; }
+.app-background:has(> [data-focus-transition="drawer"]) .main-controlbar { transition: translate 500ms ease; }
+.app-background:has(> [data-focus-transition="drawer"][data-presented="true"]) .main-controlbar { translate: 0 8rem; }
+@media (prefers-reduced-motion: reduce) {
+  .app-background:has(> [data-focus-transition="drawer"]) .main-controlbar { transition: none; }
+}
 
 /* Reserve metadata and transport widths; let the progress track absorb resize.
    These match the native bar's cover/text and transport proportions. */

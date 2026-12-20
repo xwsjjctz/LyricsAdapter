@@ -20,6 +20,7 @@ const FOCUS_INACTIVE_LYRIC_BLUR_KEY = 'la_focus_inactive_lyric_blur';
 const FOCUS_AMLL_LYRICS_ENABLED_KEY = 'la_focus_amll_lyrics_enabled';
 const FOCUS_ENHANCED_FONT_ENABLED_KEY = 'la_focus_enhanced_font_enabled';
 const FOCUS_AMLL_BACKGROUND_ENABLED_KEY = 'la_focus_amll_background_enabled';
+const FOCUS_GLASS_EXPANSION_KEY = 'la_focus_glass_expansion';
 
 /** Which online music source is active in Browse/Search. Mirrors `OnlineSource` in onlineMusicProvider. */
 export type OnlineSource = OnlineMusicSource;
@@ -46,6 +47,7 @@ class SettingsManager {
   private focusAmlLyricsEnabled: boolean = true;
   private focusEnhancedFontEnabled = false;
   private focusAmllBackgroundEnabled = false;
+  private focusGlassExpansion = true;
   private focusAmlLyricsDurableValue: boolean = true;
   private focusAmlLyricsPersistenceQueue: Promise<void> = Promise.resolve();
   private listeners: Set<Listener> = new Set();
@@ -72,6 +74,7 @@ class SettingsManager {
       this.focusAmlLyricsEnabled = true;
       this.focusEnhancedFontEnabled = false;
       this.focusAmllBackgroundEnabled = false;
+      this.focusGlassExpansion = true;
       this.focusAmlLyricsDurableValue = true;
 
       this.downloadPath = appStorage.getItem(DOWNLOAD_PATH_KEY) || '';
@@ -134,6 +137,7 @@ class SettingsManager {
       this.focusAmlLyricsDurableValue = this.focusAmlLyricsEnabled;
       this.focusEnhancedFontEnabled = appStorage.getItem(FOCUS_ENHANCED_FONT_ENABLED_KEY) === 'true';
       this.focusAmllBackgroundEnabled = appStorage.getItem(FOCUS_AMLL_BACKGROUND_ENABLED_KEY) === 'true';
+      this.focusGlassExpansion = appStorage.getItem(FOCUS_GLASS_EXPANSION_KEY) !== 'false';
     } catch (error) {
       logger.error('[SettingsManager] Failed to load from settings store:', error);
     }
@@ -326,6 +330,20 @@ class SettingsManager {
     this.focusEnhancedFontEnabled = enabled;
     const persisted = this.persistSetting(FOCUS_ENHANCED_FONT_ENABLED_KEY, String(enabled), () => {
       this.focusEnhancedFontEnabled = previous;
+    });
+    this.notify();
+    return persisted;
+  }
+
+  getFocusGlassExpansion(): boolean {
+    return this.focusGlassExpansion;
+  }
+
+  setFocusGlassExpansion(enabled: boolean): Promise<boolean> {
+    const previous = this.focusGlassExpansion;
+    this.focusGlassExpansion = enabled;
+    const persisted = this.persistSetting(FOCUS_GLASS_EXPANSION_KEY, String(enabled), () => {
+      this.focusGlassExpansion = previous;
     });
     this.notify();
     return persisted;

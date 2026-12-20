@@ -444,12 +444,10 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
               observer.disconnect();
             };
             sample();
-          }, 600);
+          }, 450);
         }
 
-        const underlyingBlur = overlay.querySelector<HTMLElement>(
-          '[data-focus-library-backdrop-blur]',
-        );
+        const underlyingBlur = document.querySelector<HTMLElement>('.focus-expanding-glass');
         if (underlyingBlur && !probe.underlyingBlurObserved) {
           const style = getComputedStyle(underlyingBlur);
           probe.underlyingBlurObserved = true;
@@ -494,7 +492,7 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
             expansionDuration: probe.expansionDuration,
           }
         : null;
-    })).toEqual({ initiallyHidden: true, hiddenAfterFirstFrame: true, expansionDuration: 600 });
+    })).toEqual({ initiallyHidden: true, hiddenAfterFirstFrame: true, expansionDuration: 450 });
     await expect(focusOverlay).toHaveAttribute('data-presented', 'true');
 
     const backdropCanvas = focusOverlay.locator('canvas');
@@ -519,17 +517,11 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
       (window as typeof window & { __focusEntranceProbe?: FocusEntranceProbe })
         .__focusEntranceProbe?.pageSettleBackdropPixel ?? null);
     if (!pageSettleBackdropPixel) throw new Error('Focus page-settle pixel probe did not run');
-    // A loaded renderer can shift this timer-to-RAF sample by several frames.
-    // Keep a broad intermediate band that still catches skipped or already
-    // completed reveals without treating CI scheduling as animation behavior.
-    // The 700ms reveal from 50% is at about 94% (≈239/255) when the page
-    // settles and completes a few frames later, so a late sample may already
-    // be opaque; only check that the reveal is well under way.
-    expect(pageSettleBackdropPixel[3]).toBeGreaterThanOrEqual(190);
+    // The expanding layer owns the entire reveal. The classic canvas must
+    // already be opaque, not run the drawer's independent 700ms alpha ramp.
+    expect(initialBackdropPixel[3]).toBeGreaterThanOrEqual(250);
+    expect(pageSettleBackdropPixel[3]).toBeGreaterThanOrEqual(250);
 
-    // The page itself settles at 600ms while the delayed Canvas reveal continues
-    // to 700ms. Poll the actual backing pixel instead of coupling to wall-clock
-    // scheduling margin.
     await expect.poll(() => backdropCanvas.evaluate((element) => {
       const canvas = element as HTMLCanvasElement;
       const context = canvas.getContext('2d');
@@ -589,7 +581,7 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
     for (const [sample, alpha] of Object.entries(canvasMetrics.alpha)) {
       expect(alpha, `Focus backdrop ${sample} alpha`).toBeGreaterThanOrEqual(250);
     }
-    // Alpha changes throughout entrance, but RGB must start at the resting
+    // Like alpha, the RGB channels must start at the resting
     // brightness and remain there. This catches the removed 0.3 -> 0.55
     // first-cover brightness animation without depending on RAF wall time.
     for (let channel = 0; channel < 3; channel++) {
@@ -817,8 +809,8 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
     expect(thumbnailStats.every(fileStat => fileStat.size > 0)).toBe(true);
 
     // Interrupt a real exit with the same CmdOrCtrl+Enter shortcut used by the
-    // app. Exit alpha must fall quickly, then the existing overlay must reverse
-    // in place without replaying the full entry timeline.
+    // app. Only the glass should contract: the backing pixels must stay
+    // opaque throughout the reversal instead of revealing the library twice.
     const focusShortcut = process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter';
     await focusOverlay.evaluate((element) => {
       element.setAttribute('data-focus-interruption-probe', 'same-overlay');
@@ -840,7 +832,9 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
 
     await page.waitForTimeout(100);
     const interruptedExitAlpha = await readBackdropCenterAlpha();
-    expect(interruptedExitAlpha).toBeLessThan(200);
+    expect(immediateExitAlpha).toBeGreaterThanOrEqual(250);
+    expect(interruptedExitAlpha).toBeGreaterThanOrEqual(250);
+    await expect(page.locator('[data-focus-library-backdrop-blur]')).toHaveCount(0);
 
     await page.keyboard.press(focusShortcut);
     await expect(focusOverlay).toHaveAttribute('data-focus-interruption-probe', 'same-overlay');

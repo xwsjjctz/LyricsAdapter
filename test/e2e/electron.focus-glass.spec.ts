@@ -80,7 +80,7 @@ test('macOS Liquid Glass controls route intents, resize and release their native
         for (const animation of document.getAnimations()) {
           if (animation.id !== 'focus-expansion') continue;
           animation.pause();
-          animation.currentTime = 300;
+          animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
         }
         observer.disconnect();
       });

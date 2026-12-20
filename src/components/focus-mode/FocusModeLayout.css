@@ -104,8 +104,16 @@
     inset 0 0 0 1px rgb(255 255 255 / .16), 0 14px 40px rgb(0 0 0 / .22);
 }
 
-/* The classic backdrop's lighter blur is only needed after the handoff. */
-.focus-expanding-glass + .focus-mode-overlay [data-focus-library-backdrop-blur] { display: none; }
+.focus-mode-overlay[data-focus-transition="glass"][data-presented="false"] { visibility: hidden; }
+
+/* The classic drawer moves the entire viewport, including the controls. */
+.focus-mode-overlay[data-focus-transition="drawer"] {
+  transform: translateY(0);
+  transition: transform 600ms ease-in-out;
+}
+.focus-mode-overlay[data-focus-transition="drawer"] .focus-mode-content { transition: opacity 600ms ease-in-out; }
+.focus-mode-overlay[data-focus-transition="drawer"][data-presented="false"] { transform: translateY(100%); }
+.focus-mode-overlay[data-focus-transition="drawer"][data-presented="false"] .focus-mode-content { opacity: 0; }
 
 .focus-player-flight {
   position: fixed;

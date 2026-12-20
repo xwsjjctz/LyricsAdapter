@@ -101,6 +101,19 @@ describe('SettingsManager persistence contract', () => {
     expect(storageMocks.setItem).toHaveBeenLastCalledWith('la_focus_enhanced_font_enabled', 'false');
   });
 
+  it('defaults to glass expansion, restores drawer mode and rolls back a failed change', async () => {
+    settingsManager.reload();
+    expect(settingsManager.getFocusGlassExpansion()).toBe(true);
+    await expect(settingsManager.setFocusGlassExpansion(false)).resolves.toBe(true);
+    expect(storageMocks.setItem).toHaveBeenLastCalledWith('la_focus_glass_expansion', 'false');
+    storageMocks.getItem.mockImplementation(key => key === 'la_focus_glass_expansion' ? 'false' : null);
+    settingsManager.reload();
+    expect(settingsManager.getFocusGlassExpansion()).toBe(false);
+    storageMocks.setItem.mockRejectedValueOnce(new Error('disk full'));
+    await expect(settingsManager.setFocusGlassExpansion(true)).resolves.toBe(false);
+    expect(settingsManager.getFocusGlassExpansion()).toBe(false);
+  });
+
   it('defaults the Focus background to the classic cover and restores saved values', async () => {
     settingsManager.reload();
     expect(settingsManager.getFocusAmllBackgroundEnabled()).toBe(false);

@@ -286,6 +286,8 @@
   "common.unknownArtist": "Artiste inconnu",
   "common.unknownAlbum": "Album inconnu",
   "settings.focusBgBlurRadius": "Flou d’arrière-plan du mode Focus",
+  "settings.focusGlassExpansion": "Déployer depuis la barre de lecture",
+  "settings.focusGlassExpansionDesc": "Désactivez cette option pour faire glisser le mode concentration depuis le bas.",
   "settings.focusAmllBackground": "Arrière-plan fluide",
   "settings.focusAmllBackgroundDesc": "Utilise un dégradé fluide façon Apple Music qui pulse au rythme de la musique. Désactivez pour retrouver la pochette floutée d'origine.",
   "settings.focusLyricsFontSize": "Taille des paroles du mode Focus",
