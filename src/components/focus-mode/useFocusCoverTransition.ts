@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { BACKDROP_ALPHA_EXIT_DURATION_MS } from './focusBackdropAlpha';
 
-const timing = { duration: BACKDROP_ALPHA_EXIT_DURATION_MS, fill: 'both' } as const;
+const timing = { id: 'focus-expansion', duration: BACKDROP_ALPHA_EXIT_DURATION_MS, fill: 'both' } as const;
 const movement = { ...timing, easing: 'cubic-bezier(.45, 0, .16, 1)' };
 
 function fade(element: Element, start: number, end: number, show = true) {
@@ -38,20 +38,47 @@ function readControlbar(bar: HTMLElement) {
   };
 }
 
+// Use one outline for the glass and the reveal. AppKit's artwork anchor is
+// transparent, so its outer radius comes from LAPlayerControlbarHost.layout.
+function glassFrames(bar: HTMLElement, viewport: DOMRect) {
+  const rect = bar.getBoundingClientRect();
+  const radius = bar.hasAttribute('data-native-controlbar')
+    ? Math.min(22, rect.height / 2)
+    : parseFloat(getComputedStyle(bar).borderTopLeftRadius) || 0;
+  const frame = (vertical: number, horizontal: number, corner: number, offset: number) => {
+    const top = (rect.top - viewport.top) * vertical;
+    const right = (viewport.right - rect.right) * horizontal;
+    const bottom = (viewport.bottom - rect.bottom) * vertical;
+    const left = (rect.left - viewport.left) * horizontal;
+    const inset = `${top}px ${right}px ${bottom}px ${left}px`;
+    return { offset, inset, borderRadius: `${corner}px` };
+  };
+  return [
+    frame(1, 1, radius, 0),
+    frame(.55, .36, 26, .45),
+    frame(.14, .08, 18, .86),
+    frame(0, 0, 0, 1),
+  ];
+}
+
 function startFlight(root: HTMLElement, entering: boolean, onEnd: () => void) {
   const bar = root.parentElement?.querySelector<HTMLElement>('.main-controlbar');
+  const backdrop = root.querySelector<HTMLElement>('.focus-backdrop');
+  const content = root.querySelector<HTMLElement>('.focus-mode-content');
   const column = root.querySelector<HTMLElement>('.focus-artwork-column');
   const stage = column?.querySelector<HTMLElement>('.focus-cover-stage');
   const art = stage?.querySelector('img');
   const meta = column?.querySelector<HTMLElement>('.focus-track-meta');
-  if (!bar || !column || !stage || !art || !meta || document.hidden || typeof stage.animate !== 'function') return;
+  if (!bar || !backdrop || !content || !column || !stage || !art || !meta) return;
+  if (document.hidden || typeof stage.animate !== 'function') return;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   if (reduced.matches) return;
 
-  // Read both layouts before writing. The page is still offscreen on entry;
-  // the shared elements travel to its resting position, not its current one.
+  // Read both layouts before writing. Focus is already laid out at full size;
+  // only the aperture and the independent cover/text copies move.
   const source = readControlbar(bar);
   const overlay = root.getBoundingClientRect();
+  const frames = glassFrames(bar, overlay);
   const target = stage.getBoundingClientRect();
   const labels = meta.getBoundingClientRect();
   if (!source?.cover.width || !target.width || !labels.width) return;
@@ -65,6 +92,9 @@ function startFlight(root: HTMLElement, entering: boolean, onEnd: () => void) {
   const textX = labels.left - overlay.left;
   const textY = labels.top - overlay.top;
 
+  const glass = document.createElement('div');
+  glass.className = 'focus-expanding-glass';
+  glass.setAttribute('aria-hidden', 'true');
   const layer = document.createElement('div');
   layer.className = 'focus-player-flight';
   layer.setAttribute('aria-hidden', 'true');
@@ -102,8 +132,10 @@ function startFlight(root: HTMLElement, entering: boolean, onEnd: () => void) {
     compact.append(line);
   }
   layer.append(compact, expanded, cover);
+  root.before(glass);
   root.after(layer);
 
+  const expansion = { ...timing, easing: 'cubic-bezier(.32, .1, .16, 1)' };
   const travel = cover.animate([
     { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, borderRadius: `${source.radius / scale}px` },
     { borderRadius: `${(source.radius + parseFloat(radius)) / (1 + scale)}px`, offset: .5 },
@@ -118,6 +150,16 @@ function startFlight(root: HTMLElement, entering: boolean, onEnd: () => void) {
   const incomingY = portrait ? labelY : from.bottom + 12 - textY;
   const animations = [
     travel,
+    glass.animate(frames, expansion),
+    glass.animate([
+      { opacity: 0 }, { opacity: 1, offset: .1 },
+      { opacity: 1, offset: .88 }, { opacity: 0 },
+    ], timing),
+    root.animate(frames.map(({ inset, borderRadius, offset }) => ({
+      clipPath: `inset(${inset} round ${borderRadius})`, offset, visibility: 'visible',
+    })), expansion),
+    fade(backdrop, .13, .78),
+    fade(content, .37, .9),
     image.animate([{ transform: 'scale(1)' }, { transform: `scale(${zoom})` }], movement),
     compact.animate([
       { transform: 'translate(0, 0)' },
@@ -136,41 +178,27 @@ function startFlight(root: HTMLElement, entering: boolean, onEnd: () => void) {
     ], timing),
     fade(column, .93, .97),
     layer.animate([
-      { opacity: 0, backgroundColor: 'transparent' },
-      { opacity: 1, offset: .08 },
-      { backgroundColor: 'rgb(0 0 0 / .28)', offset: .24 },
-      { backgroundColor: 'transparent', offset: .64 },
+      { opacity: 0 }, { opacity: 1, offset: .08 },
       { opacity: 1, offset: .97 }, { opacity: 0 },
     ], timing),
   ];
   const album = expanded.children[2];
   if (album) animations.push(fade(album, .58, .93));
   const lyrics = root.querySelector('.focus-lyrics-viewport, .focus-empty-lyrics');
-  if (lyrics) animations.push(fade(lyrics, .38, .9));
+  if (lyrics) animations.push(fade(lyrics, portrait ? .58 : .4, .86));
 
   const events = new AbortController();
   const { signal } = events;
   const cancel = () => {
     events.abort();
     animations.forEach(animation => animation.cancel());
+    glass.remove();
     layer.remove();
     onEnd();
   };
-  const reverse = (opening: boolean) => {
-    // CSS shortens a reversed transition by *eased* progress, whereas WAAPI
-    // retraces elapsed time. Keep the page from lagging behind the returning bar.
-    const elapsed = Number(travel.currentTime);
-    const remaining = opening ? timing.duration - elapsed : elapsed;
-    if (remaining <= 0) return cancel();
-    const content = root.querySelector('.focus-mode-content');
-    for (const transition of [...root.getAnimations(), ...(content?.getAnimations() ?? [])]) {
-      if (transition instanceof CSSTransition && transition.effect) {
-        transition.effect.updateTiming({ duration: remaining });
-      }
-    }
-    animations.forEach(animation => animation.reverse());
-  };
-  if (!entering) animations.forEach(animation => animation.reverse());
+  // All elements share the same timeline, including mid-gesture reversals.
+  const reverse = () => animations.forEach(animation => animation.reverse());
+  if (!entering) reverse();
   travel.addEventListener('finish', cancel, { signal });
   image.addEventListener('error', cancel, { signal });
   window.addEventListener('resize', cancel, { signal });
@@ -188,8 +216,8 @@ export function useFocusCoverTransition(overlay: RefObject<HTMLElement>, trackId
     if (previous.current === presented) return;
     previous.current = presented;
     if (flight.current) {
-      flight.current.reverse(presented);
-    } else if (overlay.current && trackId) {
+      flight.current.reverse();
+    } else if (overlay.current) {
       flight.current = startFlight(overlay.current, presented, () => { flight.current = undefined; });
     }
   }, [overlay, trackId, presented]);

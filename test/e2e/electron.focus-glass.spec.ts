@@ -72,24 +72,24 @@ test('macOS Liquid Glass controls route intents, resize and release their native
       await run('screencapture', ['-x', '-l', String((await probe()).windowNumber), file]);
       await testInfo.attach(name, { path: file, contentType: 'image/png' });
     };
-    // Register before opening: native module startup can outlast the transition
-    // on busy machines, so pause the page when its transitions actually start.
+    // Stop the common clock before native startup can outlast the expansion.
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.evaluate(() => {
-      let count = 0;
-      const pause = (event: TransitionEvent) => {
-        const element = event.target;
-        if (!(element instanceof Element) || !element.matches('.focus-mode-overlay, .focus-mode-content')) return;
-        for (const animation of element.getAnimations()) {
-          if (animation instanceof CSSTransition && animation.transitionProperty === event.propertyName
-            && ['transform', 'translate', 'opacity'].includes(event.propertyName)) {
-            animation.pause(); animation.currentTime = 300; count++;
-          }
+    const freezeExpansion = () => page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector('.focus-expanding-glass')) return;
+        for (const animation of document.getAnimations()) {
+          if (animation.id !== 'focus-expansion') continue;
+          animation.pause();
+          animation.currentTime = 300;
         }
-        document.documentElement.dataset['pausedFocusTransitions'] = String(count);
-        if (count >= 2) document.removeEventListener('transitionrun', pause);
-      };
-      document.addEventListener('transitionrun', pause);
+        observer.disconnect();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    const resumeExpansion = () => page.evaluate(() => {
+      for (const animation of document.getAnimations()) {
+        if (animation.id === 'focus-expansion') animation.play();
+      }
     });
     const panel = page.getByTestId('main-controlbar');
     await expect(panel).toHaveAttribute('data-native-controlbar', 'true');
@@ -206,6 +206,7 @@ test('macOS Liquid Glass controls route intents, resize and release their native
     if (!(await page.locator('audio').evaluate((el: HTMLAudioElement) => el.paused))) await probe('player-controlbar-play');
     await probe('player-controlbar-seek', 0);
     const mainGlassY = (await mainGlass())!.y;
+    await freezeExpansion();
     await probe('player-controlbar-volume-button:hover');
     await expect.poll(async () => (await mainSlider('player-controlbar-volume'))?.hidden).toBe(false);
     await toggle.click();
@@ -218,7 +219,7 @@ test('macOS Liquid Glass controls route intents, resize and release their native
     await expect.poll(async () => (await mainGlass())?.hidden).toBe(true);
     expect((await mainGlass())?.y).toBeCloseTo(mainGlassY, 0);
     await expect.poll(async () => (await mainSlider('player-controlbar-volume'))?.hidden).toBe(true);
-    await expect(page.locator('html')).toHaveAttribute('data-paused-focus-transitions', '2');
+    await expect(page.locator('.focus-expanding-glass')).toBeVisible();
     const pageOpacity = await page.locator('.focus-mode-content').evaluate(el => Number(getComputedStyle(el).opacity));
     expect(pageOpacity).toBeGreaterThan(0);
     expect(pageOpacity).toBeLessThan(1);
@@ -231,9 +232,7 @@ test('macOS Liquid Glass controls route intents, resize and release their native
       const height = await page.evaluate(() => innerHeight);
       return native && rect ? Math.abs(native.y - (height - rect.y - rect.height)) : Infinity;
     }).toBeLessThan(2);
-    await page.locator('.focus-mode-overlay').evaluate(element => {
-      for (const animation of element.getAnimations({ subtree: true })) animation.play();
-    });
+    await resumeExpansion();
     await page.getByTestId('focus-native-controls').hover();
     await expect.poll(async () => (await bar())?.alpha).toBe(1);
     expect((await bar())?.class).toBe('NSGlassEffectView');
@@ -294,21 +293,15 @@ test('macOS Liquid Glass controls route intents, resize and release their native
     await expect.poll(async () => (await bar())?.hidden).toBe(true);
     await page.getByTestId('focus-native-controls').hover();
     await expect.poll(async () => (await bar())?.hidden).toBe(false);
+    // On exit the native controls fade in place, in sync with the content.
+    await freezeExpansion();
     await toggle.click();
-    // Exit must move/fade the native surface with the page, rather than hiding
-    // it immediately while the rest of FocusMode is still on screen.
-    await page.locator('.focus-mode-overlay').evaluate(element => {
-      for (const animation of element.getAnimations({ subtree: true })) {
-        if (animation instanceof CSSTransition && ['transform', 'translate', 'opacity'].includes(animation.transitionProperty)) {
-          animation.pause(); animation.currentTime = 250;
-        }
-      }
-    });
-    await expect.poll(async () => (await bar())?.alpha ?? 0).toBeGreaterThan(0.1);
-    await expect.poll(async () => (await bar())?.y ?? 0).toBeLessThan(0);
-    await page.locator('.focus-mode-overlay').evaluate(element => {
-      for (const animation of element.getAnimations({ subtree: true })) animation.play();
-    });
+    await expect(page.locator('.focus-expanding-glass')).toBeVisible();
+    const exitAlpha = await page.locator('.focus-mode-content').evaluate(el => Number(getComputedStyle(el).opacity));
+    expect(exitAlpha).toBeGreaterThan(0);
+    expect(exitAlpha).toBeLessThan(1);
+    await expect.poll(async () => (await bar())?.alpha).toBeCloseTo(exitAlpha, 2);
+    await resumeExpansion();
     await expect.poll(async () => (await probe()).items.filter(item => item.id.startsWith('focus-glass')).length).toBe(0);
     await expect.poll(async () => (await mainGlass())?.hidden).toBe(false);
     await toggle.click();

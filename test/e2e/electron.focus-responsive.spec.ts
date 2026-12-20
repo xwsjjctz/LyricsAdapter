@@ -72,7 +72,8 @@ for (const renderer of ['amll', 'legacy'] as const) {
       await expect.poll(() => page.locator('audio').evaluate((node: HTMLAudioElement) => node.readyState)).toBeGreaterThanOrEqual(2);
       await page.keyboard.press('ControlOrMeta+Enter');
       const focus = page.locator('.focus-mode-overlay');
-      await expect(focus).toHaveClass(/translate-y-0/);
+      await expect(focus).toHaveAttribute('data-presented', 'true');
+      await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
       await expect.poll(async () => Math.abs((await focus.boundingBox())!.y)).toBeLessThan(.5);
       // Hidden controls remain inert, so hover their geometric bounds rather
       // than relying on the control element being a pointer-event target.

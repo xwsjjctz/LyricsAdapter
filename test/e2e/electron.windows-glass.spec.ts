@@ -230,7 +230,7 @@ test('Windows glass samples the live page, keeps native proportions and routes b
     await expect(page.locator(`[id="${focusFilterId}"] feImage`)).toHaveAttribute('href', focusMap!);
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.getParentWindow())!.setContentSize(1200, 800));
     await page.keyboard.press('ControlOrMeta+Enter');
-    await expect(main).toHaveClass(/translate-y-0/);
+    await expect(main).toBeVisible();
     await expect(page.locator('.liquid-glass-definitions')).toHaveCount(2);
     for (let cycle = 0; cycle < 2; cycle++) {
       await page.keyboard.press('ControlOrMeta+Enter');

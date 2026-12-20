@@ -134,16 +134,18 @@ export function usePlayerControlbar(options: Options): boolean {
     const anchor = latest.current.anchorRef.current;
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(follow);
     if (anchor) resize?.observe(anchor);
+    // A reversal reuses the glass nodes, so also follow the presentation flag.
     const mutations = new MutationObserver(records => {
-      if (records.some(record => [...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element))) follow();
+      if (records.some(record => record.type === 'attributes' ||
+          [...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element))) follow();
     });
-    mutations.observe(document.body, { childList: true, subtree: true });
+    mutations.observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-presented'] });
     // Follow theme changes, startup and ancestor transitions.
     const page = new MutationObserver(follow);
     page.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-startup'] });
     const transition = (event: Event) => {
       const target = event.target;
-      if (target instanceof Element && (target === anchor || target.contains(anchor) || target.matches('.focus-mode-overlay'))) follow();
+      if (target instanceof Element && (target === anchor || target.contains(anchor))) follow();
     };
     document.addEventListener('transitionrun', transition);
     window.addEventListener('resize', follow);

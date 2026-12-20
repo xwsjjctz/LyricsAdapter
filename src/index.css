@@ -93,20 +93,9 @@ html.electron[data-window-effect='translucent'] #root {
   transition-timing-function: ease;
 }
 
-/* Theme colour interpolation must not replace FocusMode's own entrance
-   choreography. Without these scoped overrides, entering during the theme
-   manager's 420ms window drops the slide transform and shortens both layers
-   from 600ms to 360ms. */
-:root.theme-is-transitioning body .focus-mode-overlay {
-  transition-property: transform, translate;
-  transition-duration: 600ms;
-  transition-timing-function: var(--focus-slide-easing);
-}
-
-:root.theme-is-transitioning body .focus-mode-content {
-  transition-property: opacity;
-  transition-duration: 600ms;
-  transition-timing-function: ease-in-out;
+/* Theme interpolation must not override the reversible glass handoff. */
+:root.theme-is-transitioning body :is(.focus-mode-overlay, .focus-mode-content, .focus-expanding-glass, .focus-backdrop) {
+  transition: none;
 }
 
 .theme-preview-card,

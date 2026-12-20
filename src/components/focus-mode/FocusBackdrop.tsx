@@ -27,7 +27,7 @@ const FocusBackdrop: React.FC<FocusBackdropProps> = ({
   opacity,
   blurRadius,
 }) => (
-  <>
+  <div className="focus-backdrop absolute inset-0 pointer-events-none">
     {amllBackground ? (
       <FocusAmllBackdrop coverUrl={coverUrl} isVisible={isVisible} isPlaying={isPlaying} opacity={opacity} />
     ) : (
@@ -44,7 +44,7 @@ const FocusBackdrop: React.FC<FocusBackdropProps> = ({
       data-focus-backdrop-overlay
       className={`fixed inset-0 pointer-events-none bg-gradient-to-b from-black/30 via-transparent to-black/50${isLinux ? ' rounded-lg overflow-hidden' : ''}`}
     />
-  </>
+  </div>
 );
 
 export default FocusBackdrop;

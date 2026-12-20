@@ -222,7 +222,8 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
       onPointerMoveCapture={portrait ? portraitIdle.pointerMove : undefined}
       onPointerLeave={portrait ? portraitIdle.pointerLeave : undefined}
       onKeyDownCapture={portrait ? portraitIdle.keyboardActivity : undefined}
-      className={`focus-mode-overlay fixed inset-0 z-[120] transition-transform duration-600 motion-reduce:transition-none overflow-hidden ${isVisible ? 'translate-y-0' : 'translate-y-full pointer-events-none'}${isLinux ? ' rounded-lg' : ''}`}>
+      data-presented={isVisible}
+      className={`focus-mode-overlay fixed inset-0 z-[120] overflow-hidden ${isVisible ? '' : 'invisible pointer-events-none'}${isLinux ? ' rounded-lg' : ''}`}>
       <FocusBackdrop
         amllBackground={amllBackground}
         trackId={track?.id}
@@ -235,7 +236,7 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
       />
 
       <div data-focus-controls-visible={portrait ? portraitIdle.shown : isPlayerVisible}
-        className={`focus-mode-content relative h-full flex flex-col z-10 overflow-hidden transition-opacity duration-600 ease-in-out motion-reduce:transition-none ${isVisible ? 'opacity-100' : 'opacity-0'}`}>
+        className="focus-mode-content relative h-full flex flex-col z-10 overflow-hidden">
         {/* Spacer to avoid content behind titlebar */}
         <div className="focus-top-spacer shrink-0 pt-12" style={hasScaledLayout ? { paddingTop: `${48 * focusScale}px` } : undefined} />
 
@@ -324,7 +325,7 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
 
 FocusModeContent.displayName = 'FocusModeContent';
 
-// The page slide and the classic backdrop's exit alpha both finish around 600ms.
+// The glass contraction and the classic backdrop's exit alpha both finish around 600ms.
 // Keep a small buffer before unmounting the backdrop so the final frame is
 // painted and the exit remains interruptible.
 const FOCUS_MODE_EXIT_DURATION_MS = BACKDROP_ALPHA_EXIT_DURATION_MS + 100;
@@ -345,7 +346,7 @@ const FocusMode: React.FC<FocusModeProps> = (props) => {
       isExitTransitionRef.current = false;
       setShouldMountContent(true);
       if (isReversingExit) {
-        // The existing DOM and CSS transitions are still alive. Reverse them
+        // The existing DOM and animations are still alive. Reverse them
         // immediately from their computed state instead of staging a new entry.
         setIsPresented(true);
         return;

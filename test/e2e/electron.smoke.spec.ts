@@ -94,8 +94,9 @@ interface SmokeElectronAPI {
 }
 
 interface FocusEntranceProbe {
-  initialOffscreen: boolean | null;
-  offscreenAfterFirstFrame: boolean | null;
+  initiallyHidden: boolean | null;
+  hiddenAfterFirstFrame: boolean | null;
+  expansionDuration: number | null;
   initialBackdropPixel: number[] | null;
   pageSettleBackdropPixel: number[] | null;
   pageSettleSampleScheduled: boolean;
@@ -393,17 +394,16 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
     }).first();
     await expect(focusToggle).toBeVisible();
 
-    // Observe the mount before clicking. The Focus host deliberately presents
-    // on its second RAF so Chromium commits one off-screen frame before the
-    // 600ms slide begins; checking only the final class would miss regressions
-    // where the overlay mounts directly at its destination.
+    // Mount hidden for one frame, then expand the aperture without translating the page.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.evaluate(() => {
       const probeWindow = window as typeof window & {
         __focusEntranceProbe?: FocusEntranceProbe;
       };
       const probe: FocusEntranceProbe = {
-        initialOffscreen: null,
-        offscreenAfterFirstFrame: null,
+        initiallyHidden: null,
+        hiddenAfterFirstFrame: null,
+        expansionDuration: null,
         initialBackdropPixel: null,
         pageSettleBackdropPixel: null,
         pageSettleSampleScheduled: false,
@@ -416,17 +416,16 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
         const overlay = document.querySelector<HTMLElement>('.focus-mode-overlay');
         if (!overlay) return;
 
-        if (probe.initialOffscreen === null) {
-          probe.initialOffscreen = overlay.classList.contains('translate-y-full');
+        if (probe.initiallyHidden === null) {
+          probe.initiallyHidden = getComputedStyle(overlay).visibility === 'hidden';
           requestAnimationFrame(() => {
-            probe.offscreenAfterFirstFrame = overlay.classList.contains('translate-y-full');
+            probe.hiddenAfterFirstFrame = getComputedStyle(overlay).visibility === 'hidden';
           });
         }
 
-        if (
-          overlay.classList.contains('translate-y-0')
-          && !probe.pageSettleSampleScheduled
-        ) {
+        if (overlay.dataset['presented'] === 'true' && !probe.pageSettleSampleScheduled) {
+          const expansion = overlay.getAnimations().find(animation => animation.id === 'focus-expansion');
+          probe.expansionDuration = Number(expansion?.effect?.getTiming().duration);
           probe.pageSettleSampleScheduled = true;
           window.setTimeout(() => {
             const sample = () => {
@@ -490,37 +489,13 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
       }).__focusEntranceProbe;
       return probe
         ? {
-            initialOffscreen: probe.initialOffscreen,
-            offscreenAfterFirstFrame: probe.offscreenAfterFirstFrame,
+            initiallyHidden: probe.initiallyHidden,
+            hiddenAfterFirstFrame: probe.hiddenAfterFirstFrame,
+            expansionDuration: probe.expansionDuration,
           }
         : null;
-    })).toEqual({ initialOffscreen: true, offscreenAfterFirstFrame: true });
-    await expect.poll(() => focusOverlay.evaluate((element) =>
-      element.classList.contains('translate-y-0'))).toBe(true);
-
-    const entranceStyles = await focusOverlay.evaluate((element) => {
-      const overlayStyle = getComputedStyle(element);
-      const content = Array.from(element.children).find((child) =>
-        child.classList.contains('focus-mode-content'));
-      if (!(content instanceof HTMLElement)) {
-        throw new Error('Focus content layer was not mounted');
-      }
-      const contentStyle = getComputedStyle(content);
-      return {
-        overlayProperty: overlayStyle.transitionProperty,
-        overlayDuration: overlayStyle.transitionDuration,
-        contentProperty: contentStyle.transitionProperty,
-        contentDuration: contentStyle.transitionDuration,
-      };
-    });
-    expect(entranceStyles.overlayProperty.split(',').map(value => value.trim()))
-      .toContain('transform');
-    expect(entranceStyles.overlayDuration.split(',').map(value => value.trim()))
-      .toContain('0.6s');
-    expect(entranceStyles.contentProperty.split(',').map(value => value.trim()))
-      .toContain('opacity');
-    expect(entranceStyles.contentDuration.split(',').map(value => value.trim()))
-      .toContain('0.6s');
+    })).toEqual({ initiallyHidden: true, hiddenAfterFirstFrame: true, expansionDuration: 600 });
+    await expect(focusOverlay).toHaveAttribute('data-presented', 'true');
 
     const backdropCanvas = focusOverlay.locator('canvas');
     await expect(backdropCanvas).toBeVisible();
@@ -625,7 +600,7 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
     }
     await testInfo.attach('focus-entrance-metrics', {
       body: Buffer.from(JSON.stringify({
-        entranceStyles,
+        expansionDuration: entranceProbe?.expansionDuration,
         initialBackdropPixel,
         pageSettleBackdropPixel,
         finalBackdropPixel: canvasMetrics.centerRgba,

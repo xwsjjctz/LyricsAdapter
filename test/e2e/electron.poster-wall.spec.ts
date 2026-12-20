@@ -114,28 +114,37 @@ test('poster wall is the home page, plays in place and switches sources from the
     const [flight] = await Promise.all([
       page.waitForFunction(() => {
         const cover = document.querySelector<HTMLElement>('.focus-cover-flight');
-        const flight = cover?.getAnimations()[0];
-        if (!cover || !flight) return;
+        const glass = document.querySelector<HTMLElement>('.focus-expanding-glass');
+        if (!cover || !glass) return;
         // Sample the first frame even if Chromium scheduled the observer late.
-        const time = flight.currentTime;
-        flight.currentTime = 0;
+        const animations = [...cover.getAnimations(), ...glass.getAnimations()];
+        const times = animations.map(animation => animation.currentTime);
+        animations.forEach(animation => { animation.currentTime = 0; });
         const start = cover.getBoundingClientRect();
-        flight.currentTime = time;
+        const panel = glass.getBoundingClientRect();
+        animations.forEach((animation, i) => { animation.currentTime = times[i]!; });
+        const bar = document.querySelector('.main-controlbar')!.getBoundingClientRect();
         const origin = document.querySelector('.player-track-cover')!.getBoundingClientRect();
         return {
           fromBar: Math.abs(start.x - origin.x) < 1 && Math.abs(start.y - origin.y) < 1,
+          glassMatchesBar: Math.abs(panel.x - bar.x) < 1 && Math.abs(panel.y - bar.y) < 1
+            && Math.abs(panel.width - bar.width) < 1 && Math.abs(panel.height - bar.height) < 1,
+          blurred: getComputedStyle(glass).backdropFilter.includes('blur('),
           title: cover.parentElement?.querySelector('h1')?.textContent,
           artist: cover.parentElement?.querySelector('h1 + p')?.textContent,
         };
       }),
       page.keyboard.press('ControlOrMeta+Enter'),
     ]);
-    expect(await flight.jsonValue()).toEqual({ fromBar: true, title: 'Coral', artist: 'Test Artist' });
-    await expect(focusOverlay).toHaveClass(/translate-y-0/);
+    expect(await flight.jsonValue()).toEqual({
+      fromBar: true, glassMatchesBar: true, blurred: true, title: 'Coral', artist: 'Test Artist',
+    });
+    await expect(focusOverlay).toHaveAttribute('data-presented', 'true');
     await page.waitForTimeout(500);
     expect(await audioPaused()).toBe(true);
     await page.keyboard.press('ControlOrMeta+Enter');
-    await expect(focusOverlay).toHaveClass(/translate-y-full/);
+    await expect(focusOverlay).toHaveAttribute('data-presented', 'false');
+    await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
     await expect(page.locator('.focus-player-flight')).toHaveCount(0);
     await expect(page.getByTestId('main-controlbar')).toBeVisible();
     await expect(coral).toHaveCSS('opacity', '1');
