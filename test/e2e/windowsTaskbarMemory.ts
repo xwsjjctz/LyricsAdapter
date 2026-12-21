@@ -14,7 +14,7 @@ export interface TaskbarMemorySnapshot {
   error?: string;
 }
 
-/** app.getAppMetrics excludes the WPF process spawned outside Chromium. */
+/** app.getAppMetrics excludes the taskbar process spawned outside Chromium. */
 export async function collectTaskbarMemory(browserPid: number): Promise<TaskbarMemorySnapshot> {
   if (process.platform !== 'win32') return { status: 'not-applicable', processes: [] };
   if (!Number.isSafeInteger(browserPid) || browserPid <= 0) {

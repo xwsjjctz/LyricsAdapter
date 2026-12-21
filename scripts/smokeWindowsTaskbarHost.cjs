@@ -2,7 +2,8 @@
 
 const path = require('node:path');
 const readline = require('node:readline');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+const assert = require('node:assert/strict');
 
 if (process.platform !== 'win32') process.exit(0);
 
@@ -51,6 +52,34 @@ const executablePath = executableArgument
     `win-${targetArch}`,
     'LyricsAdapter.TaskbarHost.exe',
   );
+// Exercise framing independently of Explorer, including recovery from a bad
+// command and a split-sized line, title fallback, Unicode and EOF shutdown.
+if (process.argv.includes('--verify-protocol')) {
+  const run = (version, input = '') => spawnSync(executablePath, ['--protocol-version', version], {
+    input, encoding: 'utf8', windowsHide: true, timeout: 10_000,
+  });
+  assert.equal(run('1').status, 2, 'Unsupported protocol versions must be rejected');
+  const inspect = JSON.stringify({ type: 'inspect-current-lyric' });
+  const result = run('2', [
+    '{invalid',
+    ' '.repeat(65536) + JSON.stringify({ type: 'shutdown' }),
+    JSON.stringify({ type: 'update', state: { line: '  春天  🌸 e\u0301', lineProgress: 3 } }),
+    inspect,
+    JSON.stringify({ type: 'visibility', visible: false }),
+    JSON.stringify({ type: 'update', state: { title: '标题', artist: '歌手' } }),
+    inspect,
+    '',
+  ].join('\n'));
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  const messages = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.deepEqual(messages[0], { type: 'ready', apiVersion: 2 });
+  assert.deepEqual(messages.filter(message => message.type === 'current-lyric-diagnostics')
+    .map(({ text, textTrimming }) => [text, textTrimming]), [
+    ['春天 🌸 e\u0301', 'None'], ['标题', 'CharacterEllipsis'],
+  ]);
+  console.log('[TaskbarHostSmoke] Protocol version, framing, UTF-8, title fallback and EOF passed.');
+}
+
 const child = spawn(executablePath, ['--protocol-version', '2'], {
   windowsHide: true,
   shell: false,
@@ -68,7 +97,7 @@ let lyricDiagnosticsSummary = '';
 let stderrText = '';
 
 const timeout = setTimeout(() => {
-  console.error('[TaskbarHostSmoke] Timed out waiting for the WPF host.');
+  console.error('[TaskbarHostSmoke] Timed out waiting for the taskbar host.');
   child.kill();
 }, 10_000 + holdMs);
 

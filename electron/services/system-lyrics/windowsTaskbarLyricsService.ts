@@ -116,7 +116,7 @@ function finiteIndex(value: number | null): number | null {
 }
 
 /**
- * Owns the Windows-only C# WPF taskbar host. Electron sends presentation state
+ * Owns the Windows-only taskbar host. Electron sends presentation state
  * over a private stdio channel; only player intents cross back into the app.
  */
 export class WindowsTaskbarLyricsService {
@@ -152,7 +152,7 @@ export class WindowsTaskbarLyricsService {
 
     if (!this.dependencies.hostExists(this.dependencies.hostExecutablePath)) {
       logger.error(
-        '[WindowsTaskbarLyrics] C# taskbar host is unavailable:',
+        '[WindowsTaskbarLyrics] taskbar host is unavailable:',
         this.dependencies.hostExecutablePath,
       );
       return false;
@@ -233,7 +233,7 @@ export class WindowsTaskbarLyricsService {
         host.setVisible(false);
         host.stop();
       } catch (error) {
-        logger.warn('[WindowsTaskbarLyrics] Failed to stop C# taskbar host:', error);
+        logger.warn('[WindowsTaskbarLyrics] Failed to stop taskbar host:', error);
       }
     }
   }
@@ -250,7 +250,7 @@ export class WindowsTaskbarLyricsService {
           onReady: () => {
             if (this.host !== launchedHost) return;
             this.restartAttempt = 0;
-            logger.info('[WindowsTaskbarLyrics] C# taskbar host is ready.');
+            logger.info('[WindowsTaskbarLyrics] taskbar host is ready.');
           },
           onAction: action => {
             if (this.host === launchedHost) this.runAction(action);
@@ -263,7 +263,7 @@ export class WindowsTaskbarLyricsService {
           },
           onError: error => {
             if (this.host === launchedHost) {
-              logger.warn('[WindowsTaskbarLyrics] C# taskbar host error:', error);
+              logger.warn('[WindowsTaskbarLyrics] taskbar host error:', error);
             }
           },
           onExit: (code, signal) => {
@@ -271,7 +271,7 @@ export class WindowsTaskbarLyricsService {
             this.host = null;
             this.lastStatusKey = '';
             if (this.enabled && this.state?.trackId) {
-              logger.warn('[WindowsTaskbarLyrics] C# taskbar host exited:', {
+              logger.warn('[WindowsTaskbarLyrics] taskbar host exited:', {
                 code,
                 signal,
               });
@@ -288,7 +288,7 @@ export class WindowsTaskbarLyricsService {
       this.host = launchedHost;
       return launchedHost;
     } catch (error) {
-      logger.error('[WindowsTaskbarLyrics] Failed to launch C# taskbar host:', error);
+      logger.error('[WindowsTaskbarLyrics] Failed to launch taskbar host:', error);
       this.scheduleRestart();
       return null;
     }
@@ -319,7 +319,7 @@ export class WindowsTaskbarLyricsService {
     try {
       host.update(presentation);
     } catch (error) {
-      logger.warn('[WindowsTaskbarLyrics] Failed to update C# taskbar host:', error);
+      logger.warn('[WindowsTaskbarLyrics] Failed to update taskbar host:', error);
     }
   }
 
@@ -337,9 +337,9 @@ export class WindowsTaskbarLyricsService {
     if (key === this.lastStatusKey) return;
     this.lastStatusKey = key;
     if (status.attached) {
-      logger.info('[WindowsTaskbarLyrics] WPF surface attached to Explorer taskbar:', status);
+      logger.info('[WindowsTaskbarLyrics] Taskbar surface attached to Explorer taskbar:', status);
     } else {
-      logger.warn('[WindowsTaskbarLyrics] WPF taskbar attachment deferred:', status.reason);
+      logger.warn('[WindowsTaskbarLyrics] Taskbar attachment deferred:', status.reason);
     }
   }
 

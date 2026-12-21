@@ -233,7 +233,7 @@ function isPathInsideDirectory(root: string, candidate: string): boolean {
     && !path.isAbsolute(relative);
 }
 
-/** Converts Electron-only cover:// artwork into a file URI the WPF host can read. */
+/** Converts Electron-only cover:// artwork into a file URI the taskbar host can read. */
 export function resolveWindowsTaskbarArtworkSource(
   value: string,
   userDataPath: string,

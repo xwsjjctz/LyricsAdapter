@@ -305,7 +305,7 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
     }
 
     if (process.platform === 'win32') {
-      // Windows taskbar lyrics now live in a separate C# WPF process. Ensure
+      // Windows taskbar lyrics now live in a separate host process. Ensure
       // Electron no longer creates the Chromium overlay that previously owned
       // this title; native host behavior is covered by the Windows build job.
       const chromiumTaskbarWindows = await electronApp.evaluate(({ BrowserWindow }) => (

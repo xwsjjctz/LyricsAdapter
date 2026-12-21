@@ -6,8 +6,9 @@ LyricsAdapter. It supplements, and does not replace, the project-wide
 
 ## Material Symbols
 
-LyricsAdapter bundles Google's Material Symbols Rounded icon font through the
+LyricsAdapter bundles a subset of Google's Material Symbols Rounded icon font from the
 [`material-symbols` npm package](https://github.com/marella/material-symbols).
+LyricsAdapter removes unused glyphs and ligatures with `scripts/subsetMaterialSymbols.py`.
 The font and package are distributed under the Apache License, Version 2.0.
 
 The complete upstream license is preserved in
@@ -36,11 +37,11 @@ Relevant upstream source reviewed at that revision:
 The adapted design details include the compact 40-pixel surface, rounded
 corners, inset top highlight, cover-art placement, lyric text hierarchy,
 light/dark hover transitions, and compact media controls. LyricsAdapter renders
-those ideas with an independently implemented C# WPF companion process. No
+those ideas with an independently implemented Win32 companion process. No
 FluentFlyout binary, branding asset, or source file is included.
 
 LyricsAdapter also follows the same general class of taskbar-hosting mechanisms
-demonstrated by FluentFlyout: parenting a WPF window with the Win32 `SetParent`
+demonstrated by FluentFlyout: parenting a layered window with the Win32 `SetParent`
 API and applying a window region for the hosted surface. The window lifecycle,
 IPC protocol, placement logic, karaoke rendering, theme handling, and controls
 were independently implemented for this repository.
@@ -54,7 +55,7 @@ targets and their later revisions:
 - `native/windows-taskbar-host/`
 
 The Windows surface combines Electron playback coordination with an
-independently implemented, self-contained C#/.NET WPF taskbar host connected by
+independently implemented, native Win32 taskbar host connected by
 a private newline-delimited JSON stdio channel. It does not use FluentFlyout
 binaries or branding. FluentFlyout is licensed under GPL-3.0-or-later, and
 LyricsAdapter is distributed under GPL version 3; the adapted design and
@@ -78,7 +79,7 @@ files of matched songs are downloaded at run time.
 
 The complete preferred form for modifying LyricsAdapter is maintained in the
 [LyricsAdapter source repository](https://github.com/xwsjjctz/LyricsAdapter),
-including the Electron service, stdio bridge, and C# WPF/Win32 host source. For
+including the Electron service, stdio bridge, and C++ Win32 and fallback WPF host sources. For
 a distributed binary, use the source revision or source
 archive associated with that release. If the matching source cannot be located,
 open an issue in the source repository.
