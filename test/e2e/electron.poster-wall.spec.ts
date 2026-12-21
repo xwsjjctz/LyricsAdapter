@@ -113,39 +113,84 @@ test('poster wall is the home page, plays in place and switches sources from the
     // Start watching before the shortcut so even a short flight is observable.
     const [flight] = await Promise.all([
       page.waitForFunction(() => {
-        const cover = document.querySelector<HTMLElement>('.focus-cover-flight');
+        const cover = document.querySelector<HTMLElement>('.focus-cover-stage');
         const glass = document.querySelector<HTMLElement>('.focus-expanding-glass');
-        if (!cover || !glass) return;
-        // Sample the first frame even if Chromium scheduled the observer late.
-        const animations = [...cover.getAnimations(), ...glass.getAnimations()];
+        const backdrop = document.querySelector<HTMLElement>('.focus-backdrop');
+        const title = document.querySelector('.focus-track-meta h1');
+        const artist = document.querySelector('.focus-track-meta h1 + p');
+        if (!cover || !glass || !backdrop || !title || !artist) return;
+        const animations = document.getAnimations().filter(animation => animation.id === 'focus-expansion');
+        if (!animations.length) return;
         const times = animations.map(animation => animation.currentTime);
-        animations.forEach(animation => { animation.currentTime = 0; });
+        const seek = (fraction: number) => animations.forEach(animation => {
+          animation.currentTime = Number(animation.effect!.getTiming().duration) * fraction;
+        });
+        seek(0);
         const start = cover.getBoundingClientRect();
         const panel = glass.getBoundingClientRect();
+        const blurRadius = () => parseFloat(getComputedStyle(glass).backdropFilter.match(/blur\(([\d.]+)px\)/)?.[1] ?? '0');
+        const albumAlpha = () => Number(getComputedStyle(backdrop).opacity);
+        const textBounds = (line: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(line);
+          return range.getBoundingClientRect();
+        };
+        const titleStart = textBounds(title);
+        const artistStart = textBounds(artist);
+        seek(.1);
+        const earlyBlur = blurRadius();
+        const earlyAlpha = albumAlpha();
+        const expanding = glass.getBoundingClientRect().height > panel.height
+          && Number(getComputedStyle(glass).opacity) > .5;
+        // The same labels should stay visible through the former text swap,
+        // travel around the cover together, and grow into their final sizes.
+        seek(.22);
+        const simultaneous = earlyBlur > 0 && blurRadius() > earlyBlur
+          && earlyAlpha > 0 && albumAlpha() > earlyAlpha && albumAlpha() < 1;
+        seek(.35);
+        const labelsVisible = getComputedStyle(title.parentElement!).opacity === '1';
+        seek(.5);
+        const titleMid = textBounds(title);
+        const artistMid = textBounds(artist);
+        const belowCover = titleMid.top > cover.getBoundingClientRect().bottom && artistMid.top > titleMid.bottom;
+        seek(.6);
+        const handedOff = Number(getComputedStyle(glass).opacity) === 0
+          && getComputedStyle(glass).backdropFilter === 'none' && albumAlpha() === 1;
+        seek(1);
+        const end = cover.getBoundingClientRect();
+        const labelsTravel = titleStart.left > start.right && artistStart.left > start.right
+          && labelsVisible && belowCover
+          && titleStart.width < titleMid.width && titleMid.width < textBounds(title).width
+          && artistStart.width < artistMid.width && artistMid.width < textBounds(artist).width;
+        const finalPanel = glass.getBoundingClientRect();
+        const slot = cover.parentElement!.getBoundingClientRect();
         animations.forEach((animation, i) => { animation.currentTime = times[i]!; });
         const bar = document.querySelector('.main-controlbar')!.getBoundingClientRect();
         const origin = document.querySelector('.player-track-cover')!.getBoundingClientRect();
         return {
           fromBar: Math.abs(start.x - origin.x) < 1 && Math.abs(start.y - origin.y) < 1,
-          glassMatchesBar: Math.abs(panel.x - bar.x) < 1 && Math.abs(panel.y - bar.y) < 1
-            && Math.abs(panel.width - bar.width) < 1 && Math.abs(panel.height - bar.height) < 1,
-          blurred: getComputedStyle(glass).backdropFilter.includes('blur('),
-          title: cover.parentElement?.querySelector('h1')?.textContent,
-          artist: cover.parentElement?.querySelector('h1 + p')?.textContent,
+          landsInSlot: Math.abs(end.x - slot.x) < .5 && Math.abs(end.y - slot.y) < .5
+            && Math.abs(end.width - slot.width) < .5,
+          expanding, simultaneous, handedOff,
+          boundedBlur: Math.abs(panel.height - bar.height) < 1 && Math.abs(panel.width - bar.width) < 1
+            && finalPanel.height > bar.height && finalPanel.height < innerHeight
+            && (finalPanel.width * finalPanel.height - bar.width * bar.height) * devicePixelRatio ** 2 <= 481_000,
+          labelsTravel, title: title.textContent, artist: artist.textContent,
         };
       }),
       page.keyboard.press('ControlOrMeta+Enter'),
     ]);
     expect(await flight.jsonValue()).toEqual({
-      fromBar: true, glassMatchesBar: true, blurred: true, title: 'Coral', artist: 'Test Artist',
+      fromBar: true, landsInSlot: true, expanding: true, handedOff: true, boundedBlur: true,
+      simultaneous: true, labelsTravel: true, title: 'Coral', artist: 'Test Artist',
     });
     await expect(focusOverlay).toHaveAttribute('data-presented', 'true');
-    await page.waitForTimeout(500);
+    await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
     expect(await audioPaused()).toBe(true);
     await page.keyboard.press('ControlOrMeta+Enter');
     await expect(focusOverlay).toHaveAttribute('data-presented', 'false');
     await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
-    await expect(page.locator('.focus-player-flight')).toHaveCount(0);
+    expect(await page.evaluate(() => document.getAnimations().some(a => a.id === 'focus-expansion'))).toBe(false);
     await expect(page.getByTestId('main-controlbar')).toBeVisible();
     await expect(coral).toHaveCSS('opacity', '1');
     expect(await coral.boundingBox()).toEqual(before);

@@ -49,7 +49,7 @@ test('platform packages install, configure and translate in both Focus renderers
   await translate.click();await expect(translate).toHaveAttribute('data-status','translated');await expect(translate).toHaveAttribute('aria-pressed','true');
   await expect(page.getByTestId('lyric-translation').first()).toHaveText('Test translation (zh) · Original one');
   await expect(page.getByTestId('lyric-translation').first()).toBeVisible();
-  await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.focus-mode-content')!).opacity) >= 0.99);
+  await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
   await page.screenshot({path:testInfo.outputPath('focus-parallel-translation.png')});
   await page.keyboard.press('ControlOrMeta+Enter');
   // Switch through persisted settings then reload, exercising independent AMLL conversion.
@@ -58,7 +58,7 @@ test('platform packages install, configure and translate in both Focus renderers
   // A reload starts a new session, so the translation is requested again.
   await expect(page.locator('.amll-lyric-player')).toBeVisible();await page.getByTestId('focus-translate-button').click();
   await expect(page.locator('.amll-lyric-player')).toContainText('Test translation (zh) · Original one');
-  await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.focus-mode-content')!).opacity) >= 0.99);
+  await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
   await page.screenshot({path:testInfo.outputPath('focus-amll-parallel-translation.png')});
   await page.evaluate(()=>((window as unknown as {electron:Bridge}).electron).pluginSetConfiguration('example-translation','prefix','Updated translation'));
   await expect(page.locator('.amll-lyric-player')).toContainText('Updated translation (zh) · Original one');

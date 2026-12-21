@@ -54,6 +54,10 @@ function lensMap(width: number, height: number, radius: number, bezel: number, p
   return map;
 }
 
+// Focus controls remount on every expansion. Reuse just the last lens PNG
+// (geometry only, no artwork or canvas) instead of re-encoding it on entry.
+let lastClearLens: (Geometry & { corner: number }) | undefined;
+
 /** Chromium samples the live backdrop. This map is rebuilt only when geometry changes. */
 export function useLiquidGlass(ref: RefObject<HTMLElement>, enabled: boolean, material: Material, radius: number) {
   const id = `glass-${useId().replace(/:/g, '')}`;
@@ -74,14 +78,22 @@ export function useLiquidGlass(ref: RefObject<HTMLElement>, enabled: boolean, ma
       // The frost needs mirrored backdrop beyond the silhouette to blur into.
       const padding = Math.ceil(optics.frost * 3);
       const corner = Math.min(radius, width / 2, height / 2);
+      if (material === 'clear' && lastClearLens?.width === width && lastClearLens.height === height
+          && lastClearLens.corner === corner) {
+        setGeometry(lastClearLens);
+        return;
+      }
       const map = lensMap(width, height, corner, Math.min(optics.bezel, corner), padding);
-      if (map) setGeometry({ width, height, padding, map });
+      if (!map) return;
+      const geometry = { width, height, padding, map, corner };
+      if (material === 'clear') lastClearLens = geometry;
+      setGeometry(geometry);
     };
     const observer = new ResizeObserver(() => { if (!frame) frame = requestAnimationFrame(update); });
     observer.observe(element, { box: 'border-box' });
     update();
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
-  }, [ref, enabled, optics, radius, id]);
+  }, [ref, enabled, material, optics, radius, id]);
 
   const active = enabled && geometry;
   const region = active ? {

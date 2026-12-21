@@ -78,14 +78,15 @@ for (const renderer of ['amll', 'legacy'] as const) {
       await expect(focus).toHaveAttribute('data-focus-transition', renderer === 'amll' ? 'glass' : 'drawer');
       if (renderer === 'legacy') {
         await expect(focus).toHaveCSS('transition-property', 'transform');
-        await expect(page.locator('.focus-player-flight')).toHaveCount(0);
+        expect(await focus.evaluate(node => node.getAnimations({ subtree: true })
+          .some(animation => animation.id === 'focus-expansion'))).toBe(false);
       }
       await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
       await expect.poll(async () => Math.abs((await focus.boundingBox())!.y)).toBeLessThan(.5);
       // Hidden controls remain inert, so hover their geometric bounds rather
       // than relying on the control element being a pointer-event target.
       const hoverPortraitControls = async () => {
-        // The glass starts at y=0 too, but its clip still excludes the pointer.
+        // The glass starts at y=0 too. Wait for its controls to finish fading in.
         await expect(focus).toHaveAttribute('data-presented', 'true');
         await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
         await expect.poll(async () => Math.abs((await focus.boundingBox())!.y)).toBeLessThan(.5);

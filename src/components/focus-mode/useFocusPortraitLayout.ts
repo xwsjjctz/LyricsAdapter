@@ -69,7 +69,9 @@ export function useFocusPortraitLayout(overlay: RefObject<HTMLElement>, visible:
     const remember = () => {
       if (reduced.matches || !visible || !root || !cover?.isConnected) return;
       if (active) active.retarget();
-      else lastBounds = stageBounds(root, cover);
+      // The same stage may still be flying in from the player bar. Remember
+      // its resting slot, not a transient transform from the first frame.
+      else lastBounds = stageBounds(root, cover.parentElement ?? cover);
     };
     const observer = visible && root ? new ResizeObserver(remember) : null;
     if (root) observer?.observe(root);

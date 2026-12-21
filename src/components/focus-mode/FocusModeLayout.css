@@ -91,17 +91,15 @@
 .focus-portrait-controls button:disabled { opacity: .3; }
 .focus-portrait-controls button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 8px; }
 
-/* Sample the library outside the clipped Focus stacking context. Only this
-   temporary surface changes size; the backdrop canvas stays full resolution. */
+/* Only the bounded glass samples the library, never the full overlay. */
 .focus-expanding-glass {
   position: fixed;
-  z-index: 119;
+  z-index: 118;
   pointer-events: none;
-  backdrop-filter: blur(24px) saturate(145%);
+  transform-origin: top left;
   background: linear-gradient(165deg, rgb(255 255 255 / .09), transparent 40%),
     color-mix(in srgb, var(--theme-control-panel-bg-floating, #171822) 38%, transparent);
-  box-shadow: inset 0 1px 1px rgb(255 255 255 / .45),
-    inset 0 0 0 1px rgb(255 255 255 / .16), 0 14px 40px rgb(0 0 0 / .22);
+  opacity: 0;
 }
 
 .focus-mode-overlay[data-focus-transition="glass"][data-presented="false"] { visibility: hidden; }
@@ -115,32 +113,9 @@
 .focus-mode-overlay[data-focus-transition="drawer"][data-presented="false"] { transform: translateY(100%); }
 .focus-mode-overlay[data-focus-transition="drawer"][data-presented="false"] .focus-mode-content { opacity: 0; }
 
-.focus-player-flight {
-  position: fixed;
-  inset: 0;
-  z-index: 150;
-  overflow: hidden;
-  pointer-events: none;
-  user-select: none;
-  color: white;
-}
-.focus-cover-flight {
-  position: absolute;
-  aspect-ratio: 1;
-  overflow: hidden;
-  transform-origin: top left;
-  box-shadow: 0 30px 80px rgb(0 0 0 / .5);
-}
-.focus-flight-compact {
-  position: absolute;
-  transform-origin: top left;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  text-shadow: 0 1px 5px rgb(0 0 0 / .5);
-}
-.focus-flight-compact > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.focus-flight-compact > div + div { opacity: .8; }
+/* During a flight WAAPI owns the Windows control opacity, including
+   reversals. Restore the normal idle transition when the glass is removed. */
+.focus-expanding-glass + .focus-mode-overlay .windows-focus-glass { transition: none; }
 
 /* Keep the moving cover in front of the reflowing text. */
 .focus-cover-slot { z-index: 1; }

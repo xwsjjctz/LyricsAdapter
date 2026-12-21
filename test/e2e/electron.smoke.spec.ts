@@ -564,6 +564,8 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
       return {
         widthRatio: canvas.width / (window.innerWidth + 200),
         heightRatio: canvas.height / (window.innerHeight + 200),
+        pixels: canvas.width * canvas.height,
+        expectedScale: Math.min(.5, Math.sqrt(512_000 / ((innerWidth + 200) * (innerHeight + 200)))),
         cssFilter: canvas.style.filter,
         centerRgba: rgbaAt(centerX, centerY),
         alpha: {
@@ -575,8 +577,9 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
         },
       };
     });
-    expect(canvasMetrics.widthRatio).toBeLessThanOrEqual(0.51);
-    expect(canvasMetrics.heightRatio).toBeLessThanOrEqual(0.51);
+    expect(canvasMetrics.pixels).toBeLessThanOrEqual(512_000);
+    expect(canvasMetrics.widthRatio).toBeCloseTo(canvasMetrics.expectedScale, 2);
+    expect(canvasMetrics.heightRatio).toBeCloseTo(canvasMetrics.expectedScale, 2);
     expect(canvasMetrics.cssFilter).toBe('');
     for (const [sample, alpha] of Object.entries(canvasMetrics.alpha)) {
       expect(alpha, `Focus backdrop ${sample} alpha`).toBeGreaterThanOrEqual(250);
@@ -776,8 +779,8 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
         },
       };
     });
-    expect(finalBreathingCanvasMetrics.widthRatio).toBeCloseTo(0.5, 2);
-    expect(finalBreathingCanvasMetrics.heightRatio).toBeCloseTo(0.5, 2);
+    expect(finalBreathingCanvasMetrics.widthRatio).toBeCloseTo(canvasMetrics.expectedScale, 2);
+    expect(finalBreathingCanvasMetrics.heightRatio).toBeCloseTo(canvasMetrics.expectedScale, 2);
     for (const [sample, alpha] of Object.entries(finalBreathingCanvasMetrics.alpha)) {
       expect(alpha, `Settled Focus backdrop ${sample} alpha`).toBeGreaterThanOrEqual(250);
     }

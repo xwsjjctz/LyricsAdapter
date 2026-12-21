@@ -55,8 +55,8 @@ interface FocusModeProps {
   getCurrentPlaybackTime: () => number;
 }
 
-const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean }> = memo(({
-  track, isVisible, currentTime, glassExpansion,
+const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean; preparing: boolean }> = memo(({
+  track, isVisible, currentTime, glassExpansion, preparing,
   isPlaying, onTogglePlay, onSkipNext, onSkipPrev, onSeek, volume, onVolumeChange, onToggleMute, playbackMode, onTogglePlaybackMode, onToggleFocus: _onToggleFocus, getCurrentPlaybackTime
 }) => {
   const isLinux = getDesktopAPI()?.platform === 'linux';
@@ -231,7 +231,9 @@ const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean }> =
         glassExpansion={glassExpansion}
         trackId={track?.id}
         coverUrl={coverUrl}
-        isVisible={isVisible}
+        // Start the classic cover decode during the hidden mount frames,
+        // not on the first moving frame. Don't start the AMLL clock early.
+        isVisible={isVisible || (preparing && !amllBackground)}
         isPlaying={isAnimating}
         isLinux={isLinux}
         opacity={bgBlurTrans}
@@ -284,7 +286,7 @@ const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean }> =
           />
         </main>
 
-        <div>{!externalControlGlass && focusControls}</div>
+        {!externalControlGlass && <div className="focus-controls-reveal">{focusControls}</div>}
       </div>
       {externalControlGlass && focusControls}
     </div>
@@ -294,7 +296,8 @@ const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean }> =
   // FocusMode is expensive to render, so we want to minimize re-renders
 
   // Always re-render when visibility changes
-  if (prevProps.isVisible !== nextProps.isVisible || prevProps.glassExpansion !== nextProps.glassExpansion) return false;
+  if (prevProps.isVisible !== nextProps.isVisible || prevProps.glassExpansion !== nextProps.glassExpansion
+    || prevProps.preparing !== nextProps.preparing) return false;
 
   // Re-render when track changes
   if (prevProps.track !== nextProps.track) return false;
@@ -381,7 +384,8 @@ const FocusMode: React.FC<FocusModeProps> = (props) => {
   }, [props.isVisible, shouldMountContent, exitDuration]);
 
   return shouldMountContent
-    ? <FocusModeContent {...props} isVisible={isPresented} glassExpansion={glassExpansion} />
+    ? <FocusModeContent {...props} isVisible={isPresented} glassExpansion={glassExpansion}
+        preparing={glassExpansion && props.isVisible && !isPresented} />
     : null;
 };
 

@@ -220,7 +220,7 @@ test('macOS Liquid Glass controls route intents, resize and release their native
     expect((await mainGlass())?.y).toBeCloseTo(mainGlassY, 0);
     await expect.poll(async () => (await mainSlider('player-controlbar-volume'))?.hidden).toBe(true);
     await expect(page.locator('.focus-expanding-glass')).toBeVisible();
-    const pageOpacity = await page.locator('.focus-mode-content').evaluate(el => Number(getComputedStyle(el).opacity));
+    const pageOpacity = await page.locator('.focus-controls-reveal').evaluate(el => Number(getComputedStyle(el).opacity));
     expect(pageOpacity).toBeGreaterThan(0);
     expect(pageOpacity).toBeLessThan(1);
     // Verify the presentation invariant, not a particular easing curve. Theme
@@ -297,7 +297,7 @@ test('macOS Liquid Glass controls route intents, resize and release their native
     await freezeExpansion();
     await toggle.click();
     await expect(page.locator('.focus-expanding-glass')).toBeVisible();
-    const exitAlpha = await page.locator('.focus-mode-content').evaluate(el => Number(getComputedStyle(el).opacity));
+    const exitAlpha = await page.locator('.focus-controls-reveal').evaluate(el => Number(getComputedStyle(el).opacity));
     expect(exitAlpha).toBeGreaterThan(0);
     expect(exitAlpha).toBeLessThan(1);
     await expect.poll(async () => (await bar())?.alpha).toBeCloseTo(exitAlpha, 2);
