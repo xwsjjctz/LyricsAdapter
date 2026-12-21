@@ -206,7 +206,9 @@ renderer 的根组合点是 `App.tsx` 中的私有 `AppContent`。默认导出�
 - `filterType`
 - `categorySelection`
 
-这让每个 slot 可以恢复自己的播放位置、音量、播放模式和列表浏览状态。
+每个 slot 独立保留曲目、选中位置、进度和列表浏览状态。运行时音量与播放模式全局共享，
+保存快照时只更新当前播放 slot 的这两个字段，启动时从上次播放的 slot 恢复并保持暂停。
+单独切换曲库视图不会改变播放状态。详见[播放流程](playback-flow.md#启动恢复)。
 
 ### activeSlotId 与 viewSlot
 
@@ -230,12 +232,14 @@ renderer 的根组合点是 `App.tsx` 中的私有 `AppContent`。默认导出�
 
 #### 曲库状态的写入方
 
-写入函数（`updateSlot`、`updateLocalTracks`、`loadCloudTracks`、`mergeCloudTracks` 等）由 `useLibrarySlots` 定义，经 `useLibraryWorkspace` 交给 `AppContent`，再分发给下列写入方。组件只读不写。
+`useLibrarySlots` 定义 `updateSlot` 等写入函数。`useLibraryWorkspace` 用它们保存浏览状态，
+并交给 `AppContent` 分发给其他写入方。组件只读，通过回调发出操作意图。
 
 | 写入方 | 写入内容 |
 | --- | --- |
 | `usePlayerController` | 跨 slot 选歌、在线播放写入 `online`、歌单播放写入 `playlist`、歌词补全 |
 | `useLibraryController` | 删除、批量删除、重排、元数据更新、下载完成后加入 `local` |
+| `useLibraryWorkspace` | 保存浏览 slot 的滚动位置、筛选条件和分类选择 |
 | `useImport`（经 `useImportRouting`） | 本地导入写入 `local`；云端导入上传后合并进 `cloud` |
 | `useLibraryCloudSync` | WebDAV 扫描的全量或增量结果写入 `cloud` |
 | `useOnlineMusicIntegration` | 在线歌曲上传 WebDAV 后合并进 `cloud` |

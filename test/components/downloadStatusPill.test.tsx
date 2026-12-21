@@ -32,6 +32,17 @@ describe('download status', () => {
     expect(summarizeDownloads([], t)).toBeNull();
   });
 
+  it('skips inline progress but keeps background downloads and failure details', () => {
+    const showsDownload = (id: string) => id === 'a';
+    const a = { type: 'download', percent: 30 } as const;
+    const { container, rerender } = render(<DownloadStatusPill progress={{ a }} showsDownload={showsDownload} />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<DownloadStatusPill progress={{ a, b: { ...a, percent: 60 } }} showsDownload={showsDownload} />);
+    expect(screen.getByRole('status')).toHaveTextContent('search.downloading:1 60%');
+    rerender(<DownloadStatusPill progress={{ a: { ...a, status: 'error', message: 'Offline' } }} showsDownload={showsDownload} />);
+    expect(screen.getByRole('status')).toHaveTextContent('notifications.downloadFailed: Offline');
+  });
+
   it('renders an in-app status the user can see without notifications', () => {
     const { container, rerender } = render(<DownloadStatusPill progress={{}} />);
     expect(container).toBeEmptyDOMElement();

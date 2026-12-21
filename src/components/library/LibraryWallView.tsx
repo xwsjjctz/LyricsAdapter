@@ -26,6 +26,7 @@ interface LibraryWallViewProps {
   tracks: Track[];
   /** Identity of the shown source; a change plays the wall's switch animation. */
   sourceKey: string;
+  initialLayoutTrackId?: string | undefined;
   dataSource: SlotId;
   currentTrackId?: string | undefined;
   /** The playing tile's glow moves with the music; false lets it rest. */
@@ -77,7 +78,7 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
   onRemoveTrack, onRemoveMultipleTracks, onUpdateTrack, onDownloadTrack,
   playlistLoading = false, playlistHasMore = false, playlistLoadError = null, onLoadMorePlaylist,
   pendingLocateSlot, pendingLocateToken, onPendingLocatePrepared, autoLocateToken, locateRequest, onLocateRequestHandled,
-  savedScrollPosition, onScrollPositionChange,
+  savedScrollPosition, onScrollPositionChange, initialLayoutTrackId,
   onSwapTracks, importDisabled = true, onImportClick, onImportFolderClick, onDropFiles, onDropFilePaths,
   importProgress, loadProgress, onRefreshCloud, onOpenSettings, selectionRequest,
 }) => {
@@ -231,6 +232,7 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
       onDrop={event => { void fileDrop.handleDrop(event); }}
     >
       <PosterWall
+        initialLayoutTrackId={initialLayoutTrackId}
         downloadProgress={downloadProgress}
         tracks={tracks}
         sourceKey={sourceKey}
@@ -295,6 +297,7 @@ const LibraryWallView: React.FC<LibraryWallViewProps> = ({
           ? t('library.removeSelectedConfirmMessage', { count: actions.selectedIds.size })
           : t('library.removeConfirmMessage')}
         confirmLabel={t('library.remove')}
+        getIcon={actions.getRemovalIcon}
         busy={actions.isRemoving}
         error={actions.removalError ? t('library.removalFailed') : null}
         onConfirm={actions.confirmDelete}

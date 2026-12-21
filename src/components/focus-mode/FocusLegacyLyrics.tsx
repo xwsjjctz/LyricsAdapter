@@ -10,6 +10,7 @@ import {
 import type { Track } from '../../types';
 import { sourcePrependsLyricsTitle } from '../../services/online/musicSources';
 import FocusLyricRow from './FocusLyricRow';
+import { LANDSCAPE_LYRIC_ANCHOR } from './focusModeScale';
 
 const PRE_SCROLL_TIME_SECONDS = 0.2;
 const MANUAL_SCROLL_RETURN_DELAY_MS = 3_000;
@@ -122,11 +123,19 @@ export default function FocusLegacyLyrics({
     }
 
     const firstLineHeight = lineElements[0]!.offsetHeight;
-    const minOffset = containerHeight * 0.02 - totalContentHeight + firstLineHeight / 2;
     const lastLineHeight = lineElements[lineElements.length - 1]!.offsetHeight;
+    if (!portrait) {
+      const padding = Number.parseFloat(getComputedStyle(lyricList).paddingTop) || 0;
+      const anchor = containerHeight * LANDSCAPE_LYRIC_ANCHOR - padding;
+      return {
+        min: anchor - totalContentHeight + lastLineHeight / 2,
+        max: anchor - firstLineHeight / 2,
+      };
+    }
+    const minOffset = containerHeight * 0.02 - totalContentHeight + firstLineHeight / 2;
     const maxOffset = containerHeight * 0.2 - lastLineHeight / 2;
     return { min: minOffset, max: maxOffset };
-  }, [lineSpacing]);
+  }, [lineSpacing, portrait]);
 
   useEffect(() => {
     const lyricsElement = lyricsRef.current;
@@ -244,10 +253,10 @@ export default function FocusLegacyLyrics({
       offsetToTarget += lineElements[index]!.offsetHeight + lineSpacing;
     }
     const targetLineHeight = lineElements[lyricScrollTargetIndex]!.offsetHeight;
-    // The desktop renderer includes its original list padding and centre
-    // anchor. Portrait anchors the whole current line below the top edge fade.
-    const targetOffset = container.clientHeight * 0.1 - offsetToTarget
-      - (portrait ? Number.parseFloat(getComputedStyle(lyricList).paddingTop) || 0 : targetLineHeight / 2);
+    const padding = Number.parseFloat(getComputedStyle(lyricList).paddingTop) || 0;
+    const anchor = portrait ? container.clientHeight * .1
+      : container.clientHeight * LANDSCAPE_LYRIC_ANCHOR - targetLineHeight / 2;
+    const targetOffset = anchor - padding - offsetToTarget;
     autoOffsetRef.current = targetOffset;
 
     if (lyricAnimationRef.current !== null) cancelAnimationFrame(lyricAnimationRef.current);

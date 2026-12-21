@@ -39,11 +39,16 @@ export function summarizeDownloads(
 
 interface DownloadStatusPillProps {
   progress: Readonly<Record<string, OnlineProgressEntry>>;
+  /** Suppress duplicate progress while the song's own ring is visible. */
+  showsDownload?: (id: string) => boolean;
 }
 
-export default function DownloadStatusPill({ progress }: DownloadStatusPillProps) {
+export default function DownloadStatusPill({ progress, showsDownload }: DownloadStatusPillProps) {
   const { t } = useTranslation();
-  const status = summarizeDownloads(Object.values(progress), (key, values) => t(key, values ?? {}));
+  const entries = Object.entries(progress)
+    .filter(([id, entry]) => entry.status || !showsDownload?.(id))
+    .map(([, entry]) => entry);
+  const status = summarizeDownloads(entries, (key, values) => t(key, values ?? {}));
   if (!status) return null;
   return (
     <div className={`wall-float wall-status-pill wall-status-pill--download wall-status-pill--${status.tone}`} role="status">

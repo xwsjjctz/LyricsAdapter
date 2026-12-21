@@ -37,6 +37,7 @@ interface PreparedBackdrop {
 }
 
 interface FocusCanvasBackdropProps {
+  glassExpansion: boolean;
   trackId: string | undefined;
   /** Resolved cover (the app-icon default when the track has none). */
   coverUrl: string | undefined;
@@ -54,7 +55,7 @@ interface FocusCanvasBackdropProps {
  * bitmap with no per-frame work.
  */
 const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
-  trackId, coverUrl, isVisible, isLinux, opacity, blurRadius,
+  trackId, coverUrl, isVisible, isLinux, opacity, blurRadius, glassExpansion,
 }) => {
   // Canvas-based color gradient transition
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -76,8 +77,9 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
   const scratchReleaseTimerRef = useRef<number | null>(null);
   const preparedBackdropCacheRef = useRef<WeakMap<BackdropSource, PreparedBackdrop>>(new WeakMap());
 
-  // 0..1 enter/exit factor for the backdrop alpha (0 → alpha 0.3, 1 → bgBlurTrans).
-  const canvasOpacityRef = useRef(0);
+  // Only the drawer animates the canvas alpha. Glass reveals the already
+  // composited cover via its parent, so a second fade would expose the library.
+  const canvasOpacityRef = useRef(glassExpansion ? 1 : 0);
   const enterExitAnimRef = useRef<number | null>(null);
   const bgBlurTransRef = useRef(opacity);
   const bgBlurRadiusRef = useRef(blurRadius);
@@ -348,6 +350,7 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
   // Library View can show through its entrance/exit alpha. Once the cover is
   // opaque, remove that compositor layer completely.
   useLayoutEffect(() => {
+    if (glassExpansion) return;
     if (!isVisible) {
       setBlurUnderlyingView(true);
       return;
@@ -364,9 +367,9 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
       setBlurUnderlyingView(false);
     }, remainingDuration);
     return () => window.clearTimeout(timer);
-  }, [isVisible]);
+  }, [isVisible, glassExpansion]);
 
-  // The page slide lasts 600ms. The backdrop uses a delayed 700ms reveal:
+  // The drawer slide lasts 600ms. The backdrop uses a delayed 700ms reveal:
   // alpha 0.5 → ~0.94 while the page enters, then → bgBlurTrans just after.
 
   // Animate the backdrop alpha on enter/exit. canvasOpacityRef is a 0..1 factor
@@ -376,6 +379,16 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
     if (enterExitAnimRef.current) {
       cancelAnimationFrame(enterExitAnimRef.current);
       enterExitAnimRef.current = null;
+    }
+
+    if (glassExpansion) {
+      // No per-frame redraw on entry or exit. Only reset a drawer fade if
+      // the preference changed while the backdrop was already mounted.
+      if (canvasOpacityRef.current !== 1) {
+        canvasOpacityRef.current = 1;
+        renderCanvas();
+      }
+      return;
     }
 
     const fromFactor = Math.max(0, Math.min(1, canvasOpacityRef.current));
@@ -416,7 +429,7 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
         enterExitAnimRef.current = null;
       }
     };
-  }, [hasBackground, isVisible, renderCanvas]);
+  }, [hasBackground, isVisible, glassExpansion, renderCanvas]);
 
   // Settings change infrequently, so bake their new values into the small
   // backing bitmap once instead of leaving a live compositor filter attached.
@@ -638,7 +651,7 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
 
   return (
     <>
-      {blurUnderlyingView && (
+      {!glassExpansion && blurUnderlyingView && (
         <div
           data-focus-library-backdrop-blur
           className={`fixed inset-0 pointer-events-none backdrop-blur-sm${isLinux ? ' rounded-lg overflow-hidden' : ''}`}

@@ -27,10 +27,10 @@ export function useTranslationLanguage(plugin: MusicPluginInfo) {
   return { preference, provider, language, error, change };
 }
 
-export default function TranslationLanguageField({ plugin, theme }: { plugin: MusicPluginInfo; theme: SettingsTheme }) {
+export default function TranslationLanguageField({ plugin }: { plugin: MusicPluginInfo; theme: SettingsTheme }) {
   const { t } = useTranslation();
   const { preference, provider, language, error, change } = useTranslationLanguage(plugin);
-  return <div className="space-y-1 text-xs" style={{ color: theme.colors.textPrimary }}>
+  return <div className="space-y-1 text-xs text-[var(--theme-text-primary)]">
     <label className="flex items-center justify-between gap-3">
       <span className="min-w-0">{t('plugins.translationLanguage')}</span>
       <select aria-label={t('plugins.translationLanguage')} className="settings-field" disabled={!preference.loaded}

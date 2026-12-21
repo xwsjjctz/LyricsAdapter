@@ -91,7 +91,63 @@
 .focus-portrait-controls button:disabled { opacity: .3; }
 .focus-portrait-controls button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 8px; }
 
-@media (orientation: portrait) {
+/* Sample the library outside the clipped Focus stacking context. Only this
+   temporary surface changes size; the backdrop canvas stays full resolution. */
+.focus-expanding-glass {
+  position: fixed;
+  z-index: 119;
+  pointer-events: none;
+  backdrop-filter: blur(24px) saturate(145%);
+  background: linear-gradient(165deg, rgb(255 255 255 / .09), transparent 40%),
+    color-mix(in srgb, var(--theme-control-panel-bg-floating, #171822) 38%, transparent);
+  box-shadow: inset 0 1px 1px rgb(255 255 255 / .45),
+    inset 0 0 0 1px rgb(255 255 255 / .16), 0 14px 40px rgb(0 0 0 / .22);
+}
+
+.focus-mode-overlay[data-focus-transition="glass"][data-presented="false"] { visibility: hidden; }
+
+/* The classic drawer moves the entire viewport, including the controls. */
+.focus-mode-overlay[data-focus-transition="drawer"] {
+  transform: translateY(0);
+  transition: transform 600ms ease-in-out;
+}
+.focus-mode-overlay[data-focus-transition="drawer"] .focus-mode-content { transition: opacity 600ms ease-in-out; }
+.focus-mode-overlay[data-focus-transition="drawer"][data-presented="false"] { transform: translateY(100%); }
+.focus-mode-overlay[data-focus-transition="drawer"][data-presented="false"] .focus-mode-content { opacity: 0; }
+
+.focus-player-flight {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  color: white;
+}
+.focus-cover-flight {
+  position: absolute;
+  aspect-ratio: 1;
+  overflow: hidden;
+  transform-origin: top left;
+  box-shadow: 0 30px 80px rgb(0 0 0 / .5);
+}
+.focus-flight-compact {
+  position: absolute;
+  transform-origin: top left;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-shadow: 0 1px 5px rgb(0 0 0 / .5);
+}
+.focus-flight-compact > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.focus-flight-compact > div + div { opacity: .8; }
+
+/* Keep the moving cover in front of the reflowing text. */
+.focus-cover-slot { z-index: 1; }
+
+/* Keep geometry on the same commit as the controls and lyric anchor. The
+   orientation change handler can then read the outgoing cover before reflow. */
+:where([data-focus-layout="portrait"]) {
   .focus-mode-content {
     --focus-controls-height: 210px;
     --focus-controls-bottom: 24px;
@@ -116,7 +172,7 @@
     flex-shrink: 0;
     min-width: 0;
   }
-  .focus-cover-stage { width: 88px; height: 88px; border-radius: 12px; flex: none; }
+  .focus-cover-slot { width: 88px; height: 88px; border-radius: 12px; flex: none; }
   .focus-track-meta { margin: 0; text-align: left; min-width: 0; max-width: none; }
   .focus-track-meta h1 { font-size: 20px; line-height: 1.2; margin-bottom: 4px; }
   .focus-track-meta h1 + p { font-size: 14px; line-height: 1.4; }
@@ -173,25 +229,47 @@
   }
 }
 
-/* A short landscape window still needs two columns after relaxing the old
-   1080px minimum. Keep the original spacious desktop layout above that width. */
-@media (orientation: landscape) and (max-width: 1079px) {
-  .focus-main {
-    display: grid;
-    grid-template-columns: minmax(0, .88fr) minmax(0, 1.12fr);
-    align-items: center;
-    padding: 0 24px;
-    gap: clamp(20px, 4vw, 48px);
-    translate: none;
-    min-height: 0;
+/* Let the lyric renderer use the full height between the title and transport
+   areas. It already supplies its own horizontal padding and edge fades. */
+:where([data-focus-layout="landscape"]) .focus-main {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+@media (min-width: 1080px) {
+  :where([data-focus-layout="landscape"]) .focus-main {
+    margin-bottom: calc(96px * var(--focus-scale));
+    translate: calc(24px * var(--focus-scale)) 0;
+    padding-right: calc(32px * var(--focus-scale));
   }
-  .focus-artwork-column { padding: 0; min-width: 0; }
-  .focus-cover-stage { width: clamp(140px, 27vw, 280px); }
-  .focus-track-meta { max-width: 100%; }
-  .focus-track-meta h1 { font-size: 24px; }
-  .focus-lyrics-viewport { padding: 0; max-height: 60vh; }
-  .focus-empty-lyrics { padding: 0; }
-  .focus-main[data-focus-has-lyrics="false"] { grid-template-columns: minmax(0, 1fr); }
+  :where([data-focus-layout="landscape"]) .focus-main[data-focus-has-lyrics="true"] {
+    display: grid;
+    grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr);
+    max-width: calc(1280px * var(--focus-scale));
+    gap: calc(64px * var(--focus-scale));
+    padding-right: calc(48px * var(--focus-scale));
+  }
+}
+
+/* Keep a smaller cover in narrow landscape windows. */
+@media (max-width: 1079px) {
+  :where([data-focus-layout="landscape"]) {
+    .focus-main {
+      display: grid;
+      grid-template-columns: minmax(0, .88fr) minmax(0, 1.12fr);
+      align-items: center;
+      padding: 0 24px;
+      gap: clamp(20px, 4vw, 48px);
+      translate: none;
+      min-height: 0;
+    }
+    .focus-artwork-column { padding: 0; min-width: 0; }
+    /* Meet the desktop cover at 340px instead of jumping from 280px at 1080. */
+    .focus-cover-slot { width: clamp(140px, max(27vw, 75vw - 470px), 340px); }
+    .focus-track-meta { max-width: 100%; }
+    .focus-track-meta h1 { font-size: 24px; }
+    .focus-empty-lyrics { padding: 0; }
+    .focus-main[data-focus-has-lyrics="false"] { grid-template-columns: minmax(0, 1fr); }
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

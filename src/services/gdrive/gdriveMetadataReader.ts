@@ -1,7 +1,7 @@
 import { logger } from '../logger';
 import { getDesktopAPIAsync } from '../desktopAdapter';
 import { gdriveCoverId, type GDriveAudioFile } from '../../shared/gdrive';
-import { parseCoverFromRange, parseMetadataFromBuffer, parseVorbisComment } from '../metadata/metadataService';
+import { completeCloudLyricTags, parseCoverFromRange, parseMetadataFromBuffer } from '../metadata/metadataService';
 import { parseLRCLyrics } from '../../shared/lrcParser';
 import { blobUrlToDataUrl } from '../webdav/coverStore';
 import type { SyncedLyricLine } from '../../types';
@@ -147,7 +147,7 @@ export async function readGDriveMetadata(file: GDriveAudioFile): Promise<GDriveC
   // If the initial 256 KB did not contain complete metadata (e.g. large embedded cover
   // pushing tags/MPEG frames past 256 KB), fetch only the incremental slice [loaded, targetEnd)
   // and concatenate without re-downloading the initial bytes.
-  if ((!parsed.duration || !parsed.title) && file.size > buffer.byteLength) {
+  if ((!parsed.duration || !parsed.title || parsed.id3TagEnd) && file.size > buffer.byteLength) {
     let targetEnd = Math.min(file.size, FALLBACK_HEADER_BYTES);
     if (lowerName.endsWith('.mp3')) {
       const id3TagSize = readId3v2TagSize(buffer);
@@ -163,6 +163,7 @@ export async function readGDriveMetadata(file: GDriveAudioFile): Promise<GDriveC
     if (targetEnd > buffer.byteLength) {
       const extraBuffer = await readRange(file.id, buffer.byteLength, targetEnd - 1);
       if (extraBuffer && extraBuffer.byteLength > 0) {
+        if (parsed.coverUrl) URL.revokeObjectURL(parsed.coverUrl);
         buffer = concatArrayBuffers(buffer, extraBuffer);
         parsed = parseMetadataFromBuffer(buffer, file.name, file.size);
       }
@@ -174,24 +175,14 @@ export async function readGDriveMetadata(file: GDriveAudioFile): Promise<GDriveC
   // non-faststart `moov` atom could never yield a single field. Skipping it avoids
   // a wasted Range request per such file; revisit once MP4 atoms are parsed.
 
-  // A truncated VORBIS_COMMENT block (long tag set) needs a second read.
-  if (parsed.vorbisCommentNeededRange) {
-    const { offset, length } = parsed.vorbisCommentNeededRange;
-    const commentBuffer = await readRange(file.id, offset, offset + length);
-    if (commentBuffer) {
-      const comment = parseVorbisComment(commentBuffer);
-      if (comment.title) parsed.title = comment.title;
-      if (comment.artist) parsed.artist = comment.artist;
-      if (comment.album) parsed.album = comment.album;
-      if (comment.lyrics) parsed.lyrics = comment.lyrics;
-      if (comment.syncedLyrics) parsed.syncedLyrics = comment.syncedLyrics;
-    }
-  }
+  parsed = await completeCloudLyricTags(parsed, buffer, file.name, file.size,
+    (start, end) => readRange(file.id, start, end));
 
   const coverUrl = await readCoverFromHeader(file, parsed);
 
   return {
     ...base,
+    embeddedWordLyricsScanned: true,
     title: parsed.title || '',
     artist: parsed.artist || '',
     album: parsed.album || '',

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import LibraryCollectionHeader from '@/components/library/LibraryCollectionHeader';
 import i18n from '@/services/i18n';
@@ -11,6 +11,37 @@ const tracks = (count: number, duration = 200): Track[] => Array.from({ length: 
 }));
 
 describe('library collection header', () => {
+  it('marks the browsing source and only runs a different choice on confirmation', () => {
+    const local = vi.fn();
+    const playlist = vi.fn();
+    const onDoubleClick = vi.fn();
+    const switcher = { activeId: 'source:local', items: [
+      { id: 'source:local', name: 'Local', detail: '6', icon: 'hard_drive', run: local },
+      { id: 'playlist:one:123', name: 'Road trip', detail: '4', icon: 'queue_music', run: playlist },
+    ] };
+    render(<LibraryCollectionHeader collection={{ title: 'Local', coverUrl: null, trackCount: 6 }}
+      switcher={switcher} tracks={tracks(6)} onDoubleClick={onDoubleClick} />);
+    const trigger = screen.getByRole('button', { name: /Local/ });
+    fireEvent.doubleClick(trigger);
+    expect(onDoubleClick).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    const current = screen.getByRole('menuitemradio', { checked: true });
+    expect(current).toHaveFocus();
+    fireEvent.keyDown(current, { key: 'ArrowDown' });
+    const next = screen.getByRole('menuitemradio', { name: /Road trip/ });
+    expect(next).toHaveFocus();
+    fireEvent.keyDown(next, { key: 'Escape' });
+    expect(trigger).toHaveFocus();
+    expect(playlist).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('menuitemradio', { checked: true }));
+    expect(local).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Road trip/ }));
+    expect(playlist).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
   it('shows a source as a mosaic of its first four covers with its count and length', () => {
     render(<LibraryCollectionHeader collection={{ title: 'Local', coverUrl: null, trackCount: 6 }} tracks={tracks(6, 600)} />);
     expect(screen.getByRole('heading', { name: 'Local' })).toBeInTheDocument();

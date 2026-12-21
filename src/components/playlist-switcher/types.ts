@@ -7,3 +7,8 @@ export interface PlaylistSwitchItem {
   coverUrl?: string | undefined;
   run: () => void;
 }
+
+export interface PlaylistSwitcherProps {
+  items: readonly PlaylistSwitchItem[];
+  activeId: string;
+}

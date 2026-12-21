@@ -1,8 +1,10 @@
-import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode, useState } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ConfirmDialog from '@/components/ConfirmDialog';
 
+const bridge = vi.hoisted(() => ({ confirm: undefined as ReturnType<typeof vi.fn> | undefined }));
+vi.mock('@/services/desktopAdapter', () => ({ getDesktopAPI: () => ({ ipc: bridge }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 function Harness({ onConfirm = vi.fn(), busy = false }: { onConfirm?: () => void; busy?: boolean }) {
@@ -18,7 +20,56 @@ function Harness({ onConfirm = vi.fn(), busy = false }: { onConfirm?: () => void
 
 describe('ConfirmDialog', () => {
   beforeEach(() => {
+    bridge.confirm = undefined;
     window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia;
+  });
+
+  it('opens one native sheet in StrictMode and ignores a decision after close', async () => {
+    let respond!: (result: unknown) => void;
+    bridge.confirm = vi.fn(() => new Promise(resolve => { respond = resolve; }));
+    const onConfirm = vi.fn();
+    const view = (isOpen: boolean) => (
+      <StrictMode>
+        <ConfirmDialog isOpen={isOpen} title="Remove?" message="Keep files" confirmLabel="Remove"
+          onConfirm={onConfirm} onCancel={vi.fn()} />
+      </StrictMode>
+    );
+    const { rerender } = render(view(true));
+    await waitFor(() => expect(bridge.confirm).toHaveBeenCalledTimes(1));
+    rerender(view(true));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bridge.confirm).toHaveBeenCalledWith({
+      title: 'Remove?', message: 'Keep files', confirmTitle: 'Remove', cancelTitle: 'common.cancel', destructive: true,
+    });
+    rerender(view(false));
+    await act(async () => { respond({ ok: true, data: true }); });
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(bridge.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for the action and offers a native retry with the error; cancel never confirms', async () => {
+    bridge.confirm = vi.fn().mockResolvedValueOnce({ ok: true, data: true }).mockResolvedValueOnce({ ok: true, data: false });
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const props = { isOpen: true, title: 'Remove?', message: 'Keep files', confirmLabel: 'Remove', onConfirm, onCancel };
+    const { rerender } = render(<ConfirmDialog {...props} />);
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    rerender(<ConfirmDialog {...props} busy />);
+    expect(bridge.confirm).toHaveBeenCalledTimes(1);
+    rerender(<ConfirmDialog {...props} error="Save failed" />);
+    await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+    expect(bridge.confirm).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'Keep files\n\nSave failed' }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps the web confirmation usable if native IPC fails', async () => {
+    bridge.confirm = vi.fn().mockRejectedValue(new Error('unavailable'));
+    const onConfirm = vi.fn();
+    render(<Harness onConfirm={onConfirm} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
   it('is a labelled modal dialog that takes focus', () => {

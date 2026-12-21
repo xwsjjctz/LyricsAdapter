@@ -13,6 +13,8 @@ import FocusTrackMeta from './FocusTrackMeta';
 import { BACKDROP_ALPHA_EXIT_DURATION_MS } from './focusBackdropAlpha';
 import { useFocusModeScale } from './focusModeScale';
 import { useFocusPortraitLayout } from './useFocusPortraitLayout';
+import { FOCUS_EXPANSION_MS, useFocusCoverTransition } from './useFocusCoverTransition';
+import { useSettingValue } from '../../hooks/useSettingValue';
 import { useFocusControlsIdle } from './useFocusControlsIdle';
 import { FOCUS_CONTROLS_IDLE_MS } from './focusControlsIdle';
 import { hasTrackLyrics } from './focusLyricsTrack';
@@ -53,8 +55,8 @@ interface FocusModeProps {
   getCurrentPlaybackTime: () => number;
 }
 
-const FocusModeContent: React.FC<FocusModeProps> = memo(({
-  track, isVisible, currentTime,
+const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean }> = memo(({
+  track, isVisible, currentTime, glassExpansion,
   isPlaying, onTogglePlay, onSkipNext, onSkipPrev, onSeek, volume, onVolumeChange, onToggleMute, playbackMode, onTogglePlaybackMode, onToggleFocus: _onToggleFocus, getCurrentPlaybackTime
 }) => {
   const isLinux = getDesktopAPI()?.platform === 'linux';
@@ -70,7 +72,9 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
 
   const playerRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
-  const portrait = useFocusPortraitLayout();
+  const windowVisible = useWindowVisible();
+  const portrait = useFocusPortraitLayout(overlayRef, isVisible && windowVisible);
+  useFocusCoverTransition(overlayRef, track?.id, isVisible, glassExpansion);
   const portraitIdle = useFocusControlsIdle(portrait, isVisible, overlayRef);
   const [isPlayerVisible, setIsPlayerVisible] = useState(true);
   const playerHideTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -87,8 +91,7 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
   );
   const viewportScale = useFocusModeScale();
   const focusScale = portrait ? 1 : viewportScale;
-  // Keep lyric density stable as the window grows. The vh-based lyric viewport
-  // gets taller instead, revealing more surrounding lines.
+  // Scale artwork and chrome, leaving lyric font size and spacing user-controlled.
   const hasScaledLayout = focusScale > 1;
 
   // Sync with settingsManager when changed externally (e.g. from SettingsView slider)
@@ -113,7 +116,6 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
 
   // A minimized or hidden window keeps playing but stops every continuous
   // animation (clock, backdrop, lyrics). Controls still show the real state.
-  const windowVisible = useWindowVisible();
   const isAnimating = isPlaying && windowVisible;
 
   const { activeCurrentTime, realtimeCurrentTimeRef } = useFocusPlaybackClock({
@@ -221,9 +223,12 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
       onPointerMoveCapture={portrait ? portraitIdle.pointerMove : undefined}
       onPointerLeave={portrait ? portraitIdle.pointerLeave : undefined}
       onKeyDownCapture={portrait ? portraitIdle.keyboardActivity : undefined}
-      className={`focus-mode-overlay fixed inset-0 z-[120] transition-transform duration-600 ease-in-out motion-reduce:transition-none overflow-hidden ${isVisible ? 'translate-y-0' : 'translate-y-full pointer-events-none'}${isLinux ? ' rounded-lg' : ''}`}>
+      data-presented={isVisible}
+      data-focus-transition={glassExpansion ? 'glass' : 'drawer'}
+      className={`focus-mode-overlay fixed inset-0 z-[120] overflow-hidden ${isVisible ? '' : 'pointer-events-none'}${isLinux ? ' rounded-lg' : ''}`}>
       <FocusBackdrop
         amllBackground={amllBackground}
+        glassExpansion={glassExpansion}
         trackId={track?.id}
         coverUrl={coverUrl}
         isVisible={isVisible}
@@ -234,22 +239,15 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
       />
 
       <div data-focus-controls-visible={portrait ? portraitIdle.shown : isPlayerVisible}
-        className={`focus-mode-content relative h-full flex flex-col z-10 overflow-hidden transition-opacity duration-600 ease-in-out motion-reduce:transition-none ${isVisible ? 'opacity-100' : 'opacity-0'}`}>
+        className="focus-mode-content relative h-full flex flex-col z-10 overflow-hidden">
         {/* Spacer to avoid content behind titlebar */}
         <div className="focus-top-spacer shrink-0 pt-12" style={hasScaledLayout ? { paddingTop: `${48 * focusScale}px` } : undefined} />
 
         {/* Content Section */}
         <main
-          className="focus-main flex-1 flex items-center justify-center overflow-visible mb-24 mx-auto w-full flex-row pl-0 pr-4 lg:pl-0 lg:pr-8 gap-20 lg:gap-32 max-w-5xl translate-x-6 lg:translate-x-6"
+          className="focus-main flex-1 flex items-center justify-center overflow-visible mb-24 mx-auto w-full min-h-0"
           data-focus-has-lyrics={!track || hasTrackLyrics(track)}
-          style={hasScaledLayout ? {
-            marginBottom: `${96 * focusScale}px`,
-            maxWidth: `${1024 * focusScale}px`,
-            paddingRight: `${32 * focusScale}px`,
-            gap: `${128 * focusScale}px`,
-            // Override Tailwind's translate property; transform would add a second offset.
-            translate: `${24 * focusScale}px 0`,
-          } : undefined}
+          style={{ '--focus-scale': focusScale } as React.CSSProperties}
         >
 
           {/* Cover & Title */}
@@ -296,7 +294,7 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
   // FocusMode is expensive to render, so we want to minimize re-renders
 
   // Always re-render when visibility changes
-  if (prevProps.isVisible !== nextProps.isVisible) return false;
+  if (prevProps.isVisible !== nextProps.isVisible || prevProps.glassExpansion !== nextProps.glassExpansion) return false;
 
   // Re-render when track changes
   if (prevProps.track !== nextProps.track) return false;
@@ -330,10 +328,7 @@ const FocusModeContent: React.FC<FocusModeProps> = memo(({
 
 FocusModeContent.displayName = 'FocusModeContent';
 
-// The page slide and the classic backdrop's exit alpha both finish around 600ms.
-// Keep a small buffer before unmounting the backdrop so the final frame is
-// painted and the exit remains interruptible.
-const FOCUS_MODE_EXIT_DURATION_MS = BACKDROP_ALPHA_EXIT_DURATION_MS + 100;
+const readGlassExpansion = () => settingsManager.getFocusGlassExpansion();
 
 /**
  * Keep the content mounted just long enough for its exit transition, then
@@ -341,6 +336,8 @@ const FOCUS_MODE_EXIT_DURATION_MS = BACKDROP_ALPHA_EXIT_DURATION_MS + 100;
  * component, so releasing FocusMode has no effect on background audio.
  */
 const FocusMode: React.FC<FocusModeProps> = (props) => {
+  const glassExpansion = useSettingValue(readGlassExpansion);
+  const exitDuration = glassExpansion ? FOCUS_EXPANSION_MS : BACKDROP_ALPHA_EXIT_DURATION_MS;
   const [shouldMountContent, setShouldMountContent] = useState(props.isVisible);
   const [isPresented, setIsPresented] = useState(false);
   const isExitTransitionRef = useRef(false);
@@ -351,7 +348,7 @@ const FocusMode: React.FC<FocusModeProps> = (props) => {
       isExitTransitionRef.current = false;
       setShouldMountContent(true);
       if (isReversingExit) {
-        // The existing DOM and CSS transitions are still alive. Reverse them
+        // The existing DOM and animations are still alive. Reverse them
         // immediately from their computed state instead of staging a new entry.
         setIsPresented(true);
         return;
@@ -379,12 +376,12 @@ const FocusMode: React.FC<FocusModeProps> = (props) => {
     const timer = window.setTimeout(() => {
       isExitTransitionRef.current = false;
       setShouldMountContent(false);
-    }, FOCUS_MODE_EXIT_DURATION_MS);
+    }, exitDuration + 100); // Leave a frame budget for the final paint.
     return () => window.clearTimeout(timer);
-  }, [props.isVisible, shouldMountContent]);
+  }, [props.isVisible, shouldMountContent, exitDuration]);
 
   return shouldMountContent
-    ? <FocusModeContent {...props} isVisible={isPresented} />
+    ? <FocusModeContent {...props} isVisible={isPresented} glassExpansion={glassExpansion} />
     : null;
 };
 

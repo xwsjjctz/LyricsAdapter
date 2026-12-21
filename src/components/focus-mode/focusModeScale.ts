@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 export const FOCUS_MODE_BASE_WIDTH = 1200;
 export const FOCUS_MODE_BASE_HEIGHT = 800;
 export const FOCUS_MODE_MAX_SCALE = 1.35;
+// Centre the singing line just above the middle of the landscape lyric pane.
+export const LANDSCAPE_LYRIC_ANCHOR = 0.46;
 
 export function calculateFocusModeScale(width: number, height: number): number {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 1;

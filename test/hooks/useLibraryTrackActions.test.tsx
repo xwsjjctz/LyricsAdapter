@@ -3,6 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 const translation = vi.hoisted(() => ({ contextFor: vi.fn(() => ({ canTranslate: true })), run: vi.fn(async () => {}) }));
 vi.mock('@/hooks/useTrackTranslationActions', () => ({ useTrackTranslationActions: () => translation }));
 
+import { buildRemovalIcon } from '@/services/covers/removalIcon';
+vi.mock('@/services/covers/removalIcon', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/covers/removalIcon')>(),
+  buildRemovalIcon: vi.fn(async () => 'icon'),
+}));
+
 import { useLibraryTrackActions } from '@/hooks/useLibraryTrackActions';
 import type { Track } from '@/types';
 
@@ -22,6 +28,28 @@ function setup(overrides: Partial<Parameters<typeof useLibraryTrackActions>[0]> 
 }
 
 describe('useLibraryTrackActions', () => {
+  it('uses the requested song, then up to three distinct selected covers for the native icon', async () => {
+    const songs = ['outside', 'a', 'a', 'b', 'c', 'd'].map((cover, i) => ({
+      ...makeTrack(String(i)), coverUrl: `cover://${cover}.jpg`,
+    }));
+    const { result } = setup({ tracks: songs, listedTracks: songs });
+    act(() => result.current.handleTrackMenuAction(songs[3]!, 'remove'));
+    await result.current.getRemovalIcon();
+    expect(buildRemovalIcon).toHaveBeenLastCalledWith(['cover://b.jpg']);
+    act(() => result.current.cancelDelete());
+
+    act(() => result.current.handleTrackMenuAction(songs[1]!, 'select'));
+    act(() => result.current.toggleSelectOne('2'));
+    act(() => result.current.requestBatchDelete());
+    await result.current.getRemovalIcon();
+    expect(buildRemovalIcon).toHaveBeenLastCalledWith(['cover://a.jpg', 'cover://a.jpg']);
+    act(() => result.current.cancelDelete());
+    act(() => { for (const id of ['3', '4', '5']) result.current.toggleSelectOne(id); });
+    act(() => result.current.requestBatchDelete());
+    await result.current.getRemovalIcon();
+    expect(buildRemovalIcon).toHaveBeenLastCalledWith(['cover://a.jpg', 'cover://b.jpg', 'cover://c.jpg']);
+  });
+
   it('starts selection from the menu and batch-removes the selected tracks', async () => {
     const { result, onRemoveMultipleTracks } = setup();
     act(() => result.current.handleTrackMenuAction(tracks[0]!, 'select'));

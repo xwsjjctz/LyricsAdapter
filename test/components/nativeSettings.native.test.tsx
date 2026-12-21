@@ -11,7 +11,7 @@ import type { NativeSettingsAction, NativeSettingsControl, NativeSettingsState }
 const mocks = vi.hoisted(() => {
   const api = { start: vi.fn(), update: vi.fn(), stop: vi.fn(), onAction: vi.fn() };
   // One stable bridge object, like the real desktop adapter.
-  const desktop = { platform: 'darwin', osRelease: '25.1.0', ipc: { nativeSettings: api }, coverCacheInfo: vi.fn(), clearCoverCache: vi.fn() };
+  const desktop = { platform: 'darwin', osRelease: '25.1.0', ipc: { nativeSettings: api, confirm: undefined as ReturnType<typeof vi.fn> | undefined }, coverCacheInfo: vi.fn(), clearCoverCache: vi.fn() };
   return { api, desktop, unsubscribe: vi.fn() };
 });
 vi.mock('@/services/desktopAdapter', async importOriginal => ({
@@ -34,6 +34,7 @@ async function open(onClose = vi.fn()) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.desktop.ipc.confirm = undefined;
   mocks.desktop.platform = 'darwin';
   mocks.desktop.osRelease = '25.1.0';
   mocks.api.start.mockResolvedValue({ ok: true, data: true });
@@ -118,8 +119,8 @@ describe('settings on macOS 26 native glass', () => {
   it('applies Focus Mode sliders as they move', async () => {
     const setFontSize = vi.spyOn(settingsManager, 'setFocusLyricsFontSize').mockResolvedValue(undefined as never);
     await open();
-    emit({ type: 'slider', id: 'focus:font-size', value: 36 });
-    expect(setFontSize).toHaveBeenCalledWith(36);
+    emit({ type: 'slider', id: 'focus:font-size', value: 32 });
+    expect(setFontSize).toHaveBeenCalledWith(32);
   });
 
   it('records a shortcut from keys AppKit forwards', async () => {
@@ -158,6 +159,19 @@ describe('settings on macOS 26 native glass', () => {
     await waitFor(() => expect(coverRow().detailTone).toBe('error'));
     expect(coverRow().detail).not.toBe(description);
     expect(findControl(lastState(), 'general:clear-cover-cache')).toMatchObject({ enabled: true });
+  });
+
+  it('uses the system confirmation instead of stacking an AppKit card on top', async () => {
+    const confirm = vi.fn().mockResolvedValue({ ok: true, data: true });
+    const reset = vi.spyOn(shortcutManager, 'resetAllToDefaults');
+    mocks.desktop.ipc.confirm = confirm;
+    await open();
+    emit({ type: 'button', id: 'shortcuts:reset-all' });
+    await waitFor(() => expect(reset).toHaveBeenCalledTimes(1));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      title: i18n.t('settings.shortcuts.resetAllConfirm'), destructive: false,
+    }));
+    expect(mocks.api.update.mock.calls.every(([state]) => state.dialog === null)).toBe(true);
   });
 
   it('asks before resetting every shortcut', async () => {

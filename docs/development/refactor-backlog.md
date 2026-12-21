@@ -17,7 +17,7 @@
 
 ### 曲库写入收进 controller
 
-导入、云同步、在线上传和文件重载直接持有 `useLibrarySlots` 的写入函数（`useImport`、`useLibraryCloudSync`、`useOnlineMusicIntegration`、`useLibraryActions`），没有经过 `useLibraryController`。现状和例外清单见[架构概览](../architecture/overview.md#曲库状态的写入方)与 AGENTS.md。
+导入、云同步、在线上传和文件重载直接持有 `useLibrarySlots` 的写入函数（`useImport`、`useLibraryCloudSync`、`useOnlineMusicIntegration`、`useLibraryActions`），没有经过 `useLibraryController`。现有写入方见[架构概览](../architecture/overview.md#曲库状态的写入方)，新增写入的约束见 [AGENTS.md](../../AGENTS.md#ownership)。
 
 暂不处理的原因：涉及导入、WebDAV 和在线下载三条流程，需要逐条迁移并补测试。新增曲库变更应直接放进 controller。
 

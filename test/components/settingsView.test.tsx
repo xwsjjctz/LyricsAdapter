@@ -28,6 +28,9 @@ describe('SettingsView sheet', () => {
     for (const key of ['settings.nav.general', 'settings.nav.plugins', 'settings.nav.cloud', 'settings.nav.experimental', 'settings.shortcuts.title']) {
       expect(screen.getByRole('region', { name: i18n.t(key) })).toBeInTheDocument();
     }
+    const experimental = screen.getByRole('region', { name: i18n.t('settings.nav.experimental') });
+    expect(within(experimental).getByRole('switch', { name: i18n.t('settings.focusGlassExpansion') }))
+      .toHaveAccessibleDescription(i18n.t('settings.focusGlassExpansionDesc'));
     expect(screen.getByRole('slider', { name: i18n.t('settings.focusLyricsFontSize') })).toBeInTheDocument();
     expect(screen.getByTestId('music-plugin-manager')).toBeInTheDocument();
   });

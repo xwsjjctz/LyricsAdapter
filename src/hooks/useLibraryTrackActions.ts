@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { SlotId, Track } from '../types';
+import { buildRemovalIcon, selectRemovalCovers } from '../services/covers/removalIcon';
 import { logger } from '../services/logger';
 import { trackToOnlineSong } from '../domain/trackFactory';
 import { useTrackTranslationActions } from './useTrackTranslationActions';
@@ -42,6 +43,7 @@ export interface LibraryTrackActions {
   handleTrackMenuAction: (track: Track, id: TrackMenuActionId) => void;
   /** 'single' confirms the menu's track, 'batch' confirms the selection. */
   deleteConfirm: 'single' | 'batch' | null;
+  getRemovalIcon: () => Promise<string | undefined>;
   requestBatchDelete: () => void;
   cancelDelete: () => void;
   confirmDelete: () => Promise<void>;
@@ -153,6 +155,8 @@ export function useLibraryTrackActions({
       setSelectedIds(new Set([track.id]));
       setIsSelecting(true);
     } else if (id === 'remove') {
+      // Keep the target fixed while the sheet prepares its artwork or saves.
+      if (deleteConfirm || isRemoving) return;
       setTrackToDelete(track.id);
       setRemovalError(false);
       setDeleteConfirm('single');
@@ -160,12 +164,20 @@ export function useLibraryTrackActions({
       const quality = downloadQualityOf(id);
       if (quality) onDownloadTrack?.(track, quality);
     }
-  }, [onDownloadTrack, translation.run]);
+  }, [deleteConfirm, isRemoving, onDownloadTrack, translation.run]);
 
   const requestBatchDelete = useCallback(() => {
+    if (deleteConfirm || isRemoving) return;
     setRemovalError(false);
     setDeleteConfirm('batch');
-  }, []);
+  }, [deleteConfirm, isRemoving]);
+
+  const getRemovalIcon = async () => {
+    const covers = deleteConfirm === 'single'
+      ? [tracks.find(track => track.id === trackToDelete)?.coverUrl]
+      : selectRemovalCovers(listedTracks, selectedIds);
+    return buildRemovalIcon(covers);
+  };
 
   const cancelDelete = useCallback(() => {
     if (isRemoving) return;
@@ -213,6 +225,7 @@ export function useLibraryTrackActions({
     closeTrackMenu,
     handleTrackMenuAction,
     deleteConfirm,
+    getRemovalIcon,
     requestBatchDelete,
     cancelDelete,
     confirmDelete,

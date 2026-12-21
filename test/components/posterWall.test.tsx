@@ -18,7 +18,10 @@ const gsapMock = vi.hoisted(() => {
 
 vi.mock('gsap', () => ({ gsap: gsapMock.gsap }));
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string, values?: Record<string, string>) => (values ? `${values['title']} / ${values['artist']}` : key) }),
+  useTranslation: () => ({
+    t: (key: string, values?: Record<string, string>) =>
+      values && 'title' in values && 'artist' in values ? `${values['title']} / ${values['artist']}` : key,
+  }),
 }));
 
 import PosterWall from '@/components/wall/PosterWall';
@@ -71,7 +74,11 @@ describe('PosterWall', () => {
     const neteaseTile = screen.getByRole('button', { name: `Song ${netease.id} / Artist` });
     expect(within(qqTile).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '37');
     expect(within(neteaseTile).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '82');
-    fireEvent.click(within(qqTile).getByText('37%'));
+    const ring = within(qqTile).getByRole('progressbar');
+    expect(ring.querySelector('.track-download__fill')).toHaveAttribute('stroke-dashoffset', '63');
+    expect(ring.textContent).toBe('');
+    expect(screen.queryByRole('status')).toBeNull();
+    fireEvent.click(qqTile);
     expect(onTrackSelect).toHaveBeenCalledWith(0);
 
     rerenderWall({ downloadProgress: {
@@ -79,10 +86,12 @@ describe('PosterWall', () => {
       [netease.id]: { type: 'download', percent: 0, status: 'error' },
     } });
     expect(within(qqTile).getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
-    expect(within(qqTile).getByText('wall.download.saving')).toBeVisible();
-    expect(within(neteaseTile).getByRole('status')).toHaveTextContent('notifications.downloadFailed');
+    expect(within(qqTile).getByRole('progressbar')).toHaveAccessibleName(/wall.download.saving/);
+    expect(within(neteaseTile).queryByRole('progressbar')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('notifications.downloadFailed');
     rerenderWall({ downloadProgress: { [qq.id]: { type: 'download', percent: 100, status: 'completed' } } });
-    expect(within(qqTile).getByRole('status')).toHaveTextContent('notifications.downloadComplete');
+    expect(within(qqTile).queryByRole('progressbar')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('notifications.downloadComplete');
     expect(within(neteaseTile).queryByRole('status')).toBeNull();
     rerenderWall({ downloadProgress: { [qq.id]: { type: 'upload', percent: 25 } } });
     expect(screen.queryByRole('progressbar')).toBeNull();

@@ -1,7 +1,8 @@
 import { isOnlineTrackSource } from '../shared/onlineMusic';
 import { gdriveFileIdFromTrackId, gdriveStreamUrl } from '../shared/gdrive';
 import { fetchGDriveLyrics } from '../services/gdrive/gdriveMetadataReader';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { cloudSources } from '../services/cloud/cloudSources';
 import { Track } from '../types';
 import { metadataCacheService } from '../services/storage/metadataCacheService';
 import { logger } from '../services/logger';
@@ -12,6 +13,8 @@ import { addPlaybackShutdownListener, pauseAudioBeforeShutdown } from '../servic
 import { attachAudioPulse, isAnalysableAudioUrl } from '../services/playback/audioPulse';
 
 const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+const subscribeCloudSources = (notify: () => void) => cloudSources.subscribe(notify);
+const isDriveAuthorized = () => cloudSources.getState().driveAuthorized;
 
 interface UsePlaybackOptions {
   tracks: Track[];
@@ -73,6 +76,8 @@ export function usePlayback({
   }, [tracks, currentTrackIndex]);
 
   const currentTrackId = currentTrack?.id;
+  const driveAuthorized = useSyncExternalStore(subscribeCloudSources, isDriveAuthorized);
+  const driveBlocked = currentTrack?.source === 'gdrive' && !driveAuthorized;
 
   useEffect(() => {
     const currentId = currentTrack?.id;
@@ -233,7 +238,7 @@ export function usePlayback({
   }, []);
 
   const togglePlay = useCallback(() => {
-    if (shutdownRequestedRef.current || !audioRef.current || !currentTrack) return;
+    if (shutdownRequestedRef.current || !audioRef.current || !currentTrack || driveBlocked) return;
 
     setIsPlaying(prevIsPlaying => {
       if (prevIsPlaying) {
@@ -245,7 +250,7 @@ export function usePlayback({
       }
       return !prevIsPlaying;
     });
-  }, [currentTrack]);
+  }, [currentTrack, driveBlocked]);
 
   const commitCurrentTime = useCallback((nextTime: number) => {
     if (
@@ -508,6 +513,24 @@ export function usePlayback({
   useEffect(() => {
     if (shutdownRequestedRef.current || !audioRef.current || !currentTrack) return;
 
+    // Chromium requests even a paused src. Keep restored Drive rows detached
+    // until authorization is known, and discard play intent on sign-out.
+    if (driveBlocked) {
+      pausePlayback();
+      waitingForCanPlayRef.current = false;
+      if (audioRef.current.getAttribute('src') || audioRef.current.srcObject) {
+        releaseAudioElement(audioRef.current);
+      }
+      loadedTrackIdRef.current = undefined;
+      timeOwnerTrackIdRef.current = undefined;
+      clockReadyTrackIdRef.current = undefined;
+      audioUrlReadyRef.current = false;
+      restoredTimeRef.current = persistedTimeRef.current;
+      hasRestoredRef.current = false;
+      setCurrentTime(restoredTimeRef.current);
+      return;
+    }
+
     // 跳过同曲目（id 相同）的重复加载，避免元数据刷新等操作中断正在播放的音频
     if (currentTrack.id === loadedTrackIdRef.current) {
       return;
@@ -705,7 +728,7 @@ export function usePlayback({
         });
       }
     }
-  }, [currentTrackIndex, currentTrack, loadAudioFileForTrack, playOrPause, releaseAudioElement, replaceAudioSource, setTracks, reloadToken]);
+  }, [currentTrackIndex, currentTrack, loadAudioFileForTrack, playOrPause, releaseAudioElement, replaceAudioSource, setTracks, reloadToken, driveBlocked, pausePlayback]);
 
   useEffect(() => {
     if (!currentTrack) return;
@@ -713,6 +736,7 @@ export function usePlayback({
     const hasLyrics = (currentTrack.lyrics?.length ?? 0) > 0;
     const hasSyncedLyrics = (currentTrack.syncedLyrics?.length ?? 0) > 0;
     const hasDriveSidecar = currentTrack.source === 'gdrive'
+      && !driveBlocked
       && Boolean(currentTrack.gdriveLrcFileId)
       && !gdriveLyricsAttemptedRef.current.has(currentTrack.id);
 
@@ -763,7 +787,7 @@ export function usePlayback({
         // A Drive folder may ship `Song.lrc` beside `Song.flac`; pull the
         // sidecar on demand and keep the parsed lyrics on the row (which the
         // library index then persists).
-        const lrcFileId = currentTrack.source === 'gdrive' ? currentTrack.gdriveLrcFileId : undefined;
+        const lrcFileId = hasDriveSidecar && isDriveAuthorized() ? currentTrack.gdriveLrcFileId : undefined;
         if (lrcFileId && !gdriveLyricsAttemptedRef.current.has(currentTrack.id)) {
           gdriveLyricsAttemptedRef.current.add(currentTrack.id);
           const sidecar = await fetchGDriveLyrics(lrcFileId);
@@ -794,7 +818,7 @@ export function usePlayback({
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id]);
+  }, [currentTrack?.id, driveBlocked]);
 
   useEffect(() => {
     if (!currentTrack) return;
@@ -922,6 +946,7 @@ export function usePlayback({
 
   const selectTrack = useCallback((idx: number) => {
     if (shutdownRequestedRef.current) return;
+    if (tracks[idx]?.source === 'gdrive' && !driveAuthorized) return;
 
     shouldAutoPlayRef.current = true;
     if (idx === currentTrackIndex) {
@@ -932,10 +957,11 @@ export function usePlayback({
     }
     switchToTrackIndex(idx);
     setIsPlaying(true);
-  }, [switchToTrackIndex, currentTrackIndex]);
+  }, [switchToTrackIndex, currentTrackIndex, tracks, driveAuthorized]);
 
   const getCurrentPlaybackTime = useCallback((): number => {
     if (!currentTrackId) return 0;
+    if (driveBlocked && lastTrackIdRef.current === currentTrackId) return persistedTimeRef.current;
 
     // A committed track switch can be observed before its effects replace the
     // media source. Never attribute a clock owned by the previous track to the
@@ -955,7 +981,7 @@ export function usePlayback({
       if (Number.isFinite(audioTime) && audioTime >= 0) return audioTime;
     }
     return persistedTimeRef.current;
-  }, [currentTrackId, currentTrackIndex, initialCurrentTime]);
+  }, [currentTrackId, currentTrackIndex, initialCurrentTime, driveBlocked]);
 
   // Chromium throttles both `timeupdate` and requestAnimationFrame while an
   // Electron window is minimized. Resample the media clock as soon as the

@@ -43,7 +43,14 @@ napi_value Probe(napi_env env,napi_callback_info info) {
  if(argc>2 && [view isKindOfClass:NSPopUpButton.class]) {double value=0;napi_get_value_double(env,args[2],&value);[(NSPopUpButton*)view selectItemAtIndex:(NSInteger)value];}
  // A value picks that segment of a segmented control, as a click on it would.
  if(argc>2 && [view isKindOfClass:NSSegmentedControl.class]) {double value=0;napi_get_value_double(env,args[2],&value);((NSSegmentedControl*)view).selectedSegment=(NSInteger)value;}
- if(click&&view) {
+ // Icon-bearing settings popups use a button with its own NSMenu. Activate
+ // the requested item instead of opening a blocking popup without a selection.
+ if(argc>2 && [view respondsToSelector:@selector(popupMenu)]) {
+   NSMenu* menu=[view valueForKey:@"popupMenu"];
+   int32_t index=0; napi_get_value_int32(env,args[2],&index);
+   if(index>=0 && index<menu.numberOfItems) [menu performActionForItemAtIndex:index];
+ }
+ else if(click&&view) {
    NSPoint point=[view convertPoint:NSMakePoint(NSMidX(view.bounds),NSMidY(view.bounds)) toView:nil];
    PostMouse(content.window,NSEventTypeLeftMouseDown,point); PostMouse(content.window,NSEventTypeLeftMouseUp,point);
  }

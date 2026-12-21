@@ -16,10 +16,14 @@
   z-index: 40;
 }
 
-/* FocusMode remains mounted until its exit animation finishes. Keep the
-   external player above that page for the complete enter and exit sequence. */
-body:has(.focus-mode-overlay) :is(.macos-floating-player, .floating-player) {
-  z-index: 140;
+/* Glass fades the bar in place; the classic drawer slides it away. AppKit
+   follows the same DOM anchor for both position and visibility. */
+.app-background:has(> .focus-mode-overlay) .main-controlbar { z-index: 140; }
+.app-background:has(> [data-focus-transition="glass"][data-presented="true"]) .main-controlbar { visibility: hidden; }
+.app-background:has(> [data-focus-transition="drawer"]) .main-controlbar { transition: translate 500ms ease; }
+.app-background:has(> [data-focus-transition="drawer"][data-presented="true"]) .main-controlbar { translate: 0 8rem; }
+@media (prefers-reduced-motion: reduce) {
+  .app-background:has(> [data-focus-transition="drawer"]) .main-controlbar { transition: none; }
 }
 
 /* Reserve metadata and transport widths; let the progress track absorb resize.

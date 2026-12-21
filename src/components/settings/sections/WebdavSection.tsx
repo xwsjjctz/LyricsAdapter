@@ -41,10 +41,10 @@ const WebdavSection: React.FC<WebdavSectionProps> = ({
   onSave,
 }) => {
   const { t } = useTranslation();
-  const { colors, inputStyle, inputFocus, inputBlur } = theme;
+  const { inputStyle, inputFocus, inputBlur } = theme;
 
   return (
-    <section className="r-card p-4 border" style={{ backgroundColor: colors.backgroundCard, borderColor: colors.borderLight }}>
+    <section className="r-card p-4 border bg-[var(--theme-background-card)] border-[var(--theme-border-light)]">
       <div className="space-y-3">
         <input
           type="text"
@@ -82,7 +82,7 @@ const WebdavSection: React.FC<WebdavSectionProps> = ({
       </div>
 
       <div className="mt-3 flex items-center justify-end gap-3">
-        {isDirty && <span className="text-xs" role="status" style={{ color: colors.textMuted }}>{t('settingsDialog.unsaved')}</span>}
+        {isDirty && <span className="text-xs text-[var(--theme-text-muted)]" role="status">{t('settingsDialog.unsaved')}</span>}
         <Button variant="primary" size="sm" onClick={onSave} disabled={isTesting || isSaving}>
           {isTesting || isSaving ? (
             <>

@@ -16,6 +16,39 @@ const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach(root => fs.rmSync(root, { recursive: true, force: true })));
 
 describe('macOS release prerequisites', () => {
+  it('uses the local signing identity and passes the default profile to electron-builder', () => {
+    const context = { electronPlatformName: 'darwin', targets: [{ name: 'dmg' }], packager: {
+      platformSpecificBuildOptions: { forceCodeSigning: true, hardenedRuntime: true, notarize: true },
+    } };
+    try {
+      for (const name of [...Object.keys(credentials), 'GITHUB_ACTIONS', 'CSC_IDENTITY_AUTO_DISCOVERY',
+        'APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER', 'APPLE_KEYCHAIN_PROFILE']) {
+        vi.stubEnv(name, undefined);
+      }
+      expect(beforePack.checkMacReleaseCredentials()).toEqual({ useKeychainSigning: true, profile: 'LyricsAdapter' });
+      beforePack(context);
+      expect(process.env['APPLE_KEYCHAIN_PROFILE']).toBe('LyricsAdapter');
+      vi.stubEnv('APPLE_KEYCHAIN_PROFILE', 'custom-profile');
+      beforePack(context);
+      expect(process.env['APPLE_KEYCHAIN_PROFILE']).toBe('custom-profile');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('never substitutes a keychain for incomplete GitHub secrets or partial local credentials', () => {
+    const github = { GITHUB_ACTIONS: 'true', APPLE_KEYCHAIN_PROFILE: 'local' };
+    expect(() => beforePack.checkMacReleaseCredentials(github)).toThrow('CSC_LINK');
+    expect(() => beforePack.checkMacReleaseCredentials({ ...github, ...credentials, APPLE_ID: '' })).toThrow('APPLE_ID');
+    expect(beforePack.checkMacReleaseCredentials({ ...github, ...credentials }))
+      .toEqual({ useKeychainSigning: false, profile: undefined });
+    expect(() => beforePack.checkMacReleaseCredentials({ CSC_LINK: 'certificate' })).toThrow('CSC_KEY_PASSWORD');
+    expect(() => beforePack.checkMacReleaseCredentials({ APPLE_ID: 'a' })).toThrow('APPLE_APP_SPECIFIC_PASSWORD');
+    expect(() => beforePack.checkMacReleaseCredentials({ APPLE_API_KEY: 'key' })).toThrow('APPLE_API_KEY_ID');
+    expect(() => beforePack.checkMacReleaseCredentials({ CSC_IDENTITY_AUTO_DISCOVERY: 'false' }))
+      .toThrow('CSC_IDENTITY_AUTO_DISCOVERY');
+  });
+
   it('rejects missing notarization credentials without exposing configured secrets', () => {
     expect(() => beforePack.checkMacReleaseCredentials({ ...credentials, APPLE_TEAM_ID: '' }))
       .toThrow('APPLE_TEAM_ID');

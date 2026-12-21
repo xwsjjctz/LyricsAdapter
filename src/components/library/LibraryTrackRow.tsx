@@ -3,6 +3,9 @@ import { Track } from '../../types';
 import { useTranslation } from 'react-i18next';
 import { ThemeColors } from '../../types/theme';
 import TrackCover from '../TrackCover';
+import TrackDownloadProgress from '../TrackDownloadProgress';
+import type { OnlineProgressEntry } from '../../types/onlineProgress';
+import TrackSelectionMark from '../TrackSelectionMark';
 import NowPlayingBars from '../NowPlayingBars';
 import { formatDuration } from '../../shared/formatDuration';
 import { isPlainEnter } from '../../shared/keyboard';
@@ -31,8 +34,7 @@ interface LibraryTrackRowProps {
   onDragOver?: ((e: React.DragEvent, index: number) => void) | undefined;
   onDrop?: ((e: React.DragEvent, index: number) => void) | undefined;
   onDragEnd?: (() => void) | undefined;
-  /** Download progress 0–100; replaces the duration while set. */
-  progress?: number | undefined;
+  download?: OnlineProgressEntry | undefined;
 }
 
 /** Shared by the default list and artist/album lists. Selection never plays audio. */
@@ -40,7 +42,7 @@ const LibraryTrackRow: React.FC<LibraryTrackRowProps> = memo(({
   track, filteredIndex, realTrackIndex, isCurrentTrack, isSelecting, isSelected,
   isDragged, hasMenu, canReorder, shouldShowAnimation, colors,
   playingIndicator = 'floating', nowPlayingAnimated = false, measureRef, onTrackSelect, onToggleSelect,
-  onOpenMenu, onDragStart, onDragOver, onDrop, onDragEnd, progress,
+  onOpenMenu, onDragStart, onDragOver, onDrop, onDragEnd, download,
 }) => {
   const { t } = useTranslation();
   const isUnavailable = track.available === false;
@@ -80,46 +82,51 @@ const LibraryTrackRow: React.FC<LibraryTrackRowProps> = memo(({
       style={{
         animation: shouldShowAnimation ? `fadeInUp 0.3s ease-out ${Math.min(filteredIndex, 15) * 0.03}s both` : undefined,
         // The floating band marks the current track in the default themes; inline themes fill the row.
-        backgroundColor: isSelected ? 'var(--library-selected)' : inlineCurrent ? colors.primary : undefined,
-        border: `var(--theme-control-border-width) solid ${isSelected ? 'var(--library-accent)' : 'var(--theme-list-item-border)'}`,
+        backgroundColor: inlineCurrent ? colors.primary : undefined,
+        border: 'var(--theme-control-border-width) solid var(--theme-list-item-border)',
         borderBottom: 'none', borderRadius: 'var(--library-row-radius)',
         paddingTop: 'var(--theme-list-item-padding-y)', paddingBottom: 'var(--theme-list-item-padding-y)',
         boxShadow: inlineCurrent ? 'var(--theme-elevated-shadow)' : undefined,
         zIndex: inlineCurrent ? 20 : undefined,
       }}
       data-current={isCurrentTrack && !isSelecting ? 'true' : undefined}
+      data-selecting={isSelecting || undefined}
+      data-selected={isSelecting && isSelected ? 'true' : undefined}
       className={`library-track-grid library-track-row grid gap-4 px-4 transition-colors items-center relative z-10 ${isDragged ? 'opacity-40 cursor-grabbing' : 'cursor-default'}`}
     >
       <div className="flex items-center gap-3 min-w-0">
-        {isSelecting ? (
-          <div className="library-track-row__cover size-10 shrink-0 flex items-center justify-center">
-            <input type="checkbox" checked={isSelected}
-              aria-label={t('library.selectTrack', { title: track.title })}
-              onChange={() => onToggleSelect(track.id)} onClick={e => e.stopPropagation()}
-              className="w-5 h-5 cursor-pointer" style={{ accentColor: 'var(--library-accent)' }} />
-          </div>
-        ) : (
-          <span className="library-track-row__art">
-            <TrackCover trackId={track.id} filePath={track.filePath} fallbackUrl={track.coverUrl}
-              className="library-track-row__cover size-10 shrink-0 object-cover" style={{ borderRadius: 'var(--library-cover-radius)' }} />
-            {isCurrentTrack && <NowPlayingBars animated={nowPlayingAnimated} />}
-          </span>
-        )}
-        <div className="min-w-0 flex-1">
+        <span className="library-track-row__art">
+          <TrackCover trackId={track.id} filePath={track.filePath} fallbackUrl={track.coverUrl}
+            className="library-track-row__cover size-10 shrink-0 object-cover" style={{ borderRadius: 'var(--library-cover-radius)' }} />
+          {isCurrentTrack && !isSelecting && <NowPlayingBars animated={nowPlayingAnimated} />}
+        </span>
+        <div className="library-track-fields min-w-0 flex-1">
           <p className="library-track-row__title text-sm truncate" style={inlineCurrent ? { color: 'var(--theme-control-current-track-fg)' } : undefined}>
             {track.title}
             {isUnavailable && <span className="text-xs ml-2" style={{ color: '#facc15' }}>{t('library.needReimport')}</span>}
           </p>
-          {/* Like Apple Music: the album rides on the artist line instead of taking a column. */}
-          <p className="library-track-row__subtitle text-xs truncate" style={inlineCurrent ? { color: 'var(--theme-control-current-track-fg)' } : undefined}>
-            {[track.artist, track.album].filter(Boolean).join(' — ')}
-          </p>
+          <div className="library-track-row__subtitle text-xs truncate" style={inlineCurrent ? { color: 'var(--theme-control-current-track-fg)' } : undefined}>
+            <span className="library-track-artist">{track.artist}</span>
+            {track.artist && track.album && <span className="library-track-separator"> — </span>}
+            <span className="library-track-album">{track.album}</span>
+          </div>
         </div>
       </div>
-      <div className="library-track-row__time text-sm text-right tabular-nums"
-        style={progress != null ? { color: colors.primary } : inlineCurrent ? { color: 'var(--theme-control-current-track-fg)' } : undefined}>
-        {progress != null ? `${Math.round(progress)}%` : formatDuration(track.duration)}
-      </div>
+      {isSelecting ? (
+        <label className="library-track-row__check" onClick={e => e.stopPropagation()}>
+          <input className="sr-only" type="checkbox" checked={isSelected}
+            aria-label={t('library.selectTrack', { title: track.title })}
+            onChange={() => onToggleSelect(track.id)} />
+          <TrackSelectionMark selected={isSelected} />
+        </label>
+      ) : (
+        <div className="library-track-row__time text-sm text-right tabular-nums"
+          style={inlineCurrent ? { color: 'var(--theme-control-current-track-fg)' } : undefined}>
+          {download?.type === 'download' && !download.status
+            ? <TrackDownloadProgress entry={download} title={track.title} />
+            : formatDuration(track.duration)}
+        </div>
+      )}
     </div>
   );
 });

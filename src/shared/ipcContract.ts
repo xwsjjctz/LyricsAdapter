@@ -20,6 +20,7 @@ import type {
   PersistenceCloseCommitResult,
   UserDataSnapshot,
 } from '../types/typedIpc';
+import type { ConfirmationRequest } from '../types/confirmation';
 import type { NativeContextMenuRequest } from '../types/nativeContextMenu';
 import type { PlayerControlbarAction, PlayerControlbarState } from '../types/playerControlbar';
 import type { NativePaletteAction, NativePaletteState } from '../types/nativePalette';
@@ -131,10 +132,12 @@ interface OperationResult { success: boolean; error?: string }
 
 export interface IpcInvokeContract {
   // ---- Typed envelope channels (payload validated with zod in main) ----
+  'ipc:dialog:confirm': [[request: ConfirmationRequest], IpcResult<boolean>];
   'ipc:nativeSettings:start': [[], IpcResult<boolean>];
   'ipc:nativeSettings:update': [[state: NativeSettingsState], IpcResult<void>];
   'ipc:nativeSettings:stop': [[], IpcResult<void>];
   'ipc:contextMenu:popup': [[request: NativeContextMenuRequest], IpcResult<string | null>];
+  'ipc:contextMenu:prepareCovers': [[urls: string[]], IpcResult<void>];
   'ipc:playerControlbar:start': [[], IpcResult<boolean>];
   'ipc:playerControlbar:update': [[state: PlayerControlbarState], IpcResult<void>];
   'ipc:playerControlbar:artwork': [[url: string | null], IpcResult<void>];

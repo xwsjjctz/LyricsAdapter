@@ -15,8 +15,9 @@ vi.mock('@/services/logger', () => ({
   logger: { debug: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
 vi.mock('@/services/storage/metadataCacheService', () => ({
-  metadataCacheService: { get: vi.fn(), set: vi.fn() },
+  metadataCacheService: { initialize: vi.fn(), get: vi.fn(), set: vi.fn() },
 }));
+vi.mock('@/services/gdrive/gdriveMetadataReader', () => ({ fetchGDriveLyrics: vi.fn(async () => null) }));
 vi.mock('@/services/online/onlineMusicProvider', () => ({
   getOnlineProvider: () => ({ id: 'qq', getLyrics: vi.fn() }),
   OnlineSource: {},
@@ -39,6 +40,8 @@ vi.mock('@/services/online/cookieManager', () => ({
 }));
 
 import { usePlayback } from '@/hooks/usePlayback';
+import { cloudSources } from '@/services/cloud/cloudSources';
+import { fetchGDriveLyrics } from '@/services/gdrive/gdriveMetadataReader';
 import { requestPlaybackShutdown } from '@/services/playback/playbackShutdown';
 
 function makeTrack(overrides: Partial<Track> & { id: string }): Track {
@@ -94,6 +97,58 @@ describe('usePlayback', () => {
   beforeEach(() => {
     webdavMocks.getCdnUrl.mockReset();
     webdavMocks.clearCdnCache.mockReset();
+  });
+
+  it('defers restored Drive audio and sidecars until sign-in without queuing autoplay', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestIdleCallback', undefined);
+    const audio = makeAudioElement();
+    const tracks = [makeTrack({ id: 'gdrive-song', source: 'gdrive', gdriveFileId: 'song', gdriveLrcFileId: 'sidecar' })];
+    const { result, rerender, unmount } = renderHook(
+      ({ index, time }) => usePlayback({
+        tracks, setTracks: vi.fn(), currentTrackIndex: index, setCurrentTrackIndex: vi.fn(),
+        revokeBlobUrl: vi.fn(), initialCurrentTime: time,
+      }),
+      { initialProps: { index: -1, time: 0 } },
+    );
+    try {
+      act(() => result.current.setAudioRef(audio));
+      rerender({ index: 0, time: 4 });
+      rerender({ index: 0, time: 0 }); // The player clears its one-shot restore input.
+      act(() => cloudSources.publishDriveStatus(null));
+      act(() => result.current.togglePlay());
+      act(() => result.current.selectTrack(0));
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      expect(audio.getAttribute('src')).toBeNull();
+      expect(fetchGDriveLyrics).not.toHaveBeenCalled();
+      expect(result.current.shouldAutoPlayRef.current).toBe(false);
+      expect(result.current.isPlaying).toBe(false);
+      expect(result.current.getCurrentPlaybackTime()).toBe(4);
+
+      // A saved file can play before the user picks a new sync folder.
+      act(() => cloudSources.publishDriveStatus({
+        authorized: true, configured: true, clientId: 'client', hasClientSecret: true,
+        accountEmail: null, folderId: null, folderName: null,
+      }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      expect(audio.getAttribute('src')).toBe('gdrive://file/song');
+      expect(fetchGDriveLyrics).toHaveBeenCalledWith('sidecar');
+      expect(audio.play).not.toHaveBeenCalled();
+      act(() => result.current.handleLoadedMetadata());
+      expect(audio.currentTime).toBe(4);
+      act(() => result.current.selectTrack(0));
+      expect(audio.play).toHaveBeenCalledTimes(1);
+
+      act(() => cloudSources.publishDriveStatus(null));
+      expect(audio.getAttribute('src')).toBeNull();
+      expect(result.current.shouldAutoPlayRef.current).toBe(false);
+      expect(result.current.isPlaying).toBe(false);
+    } finally {
+      unmount();
+      cloudSources.publishDriveStatus(null);
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it('keeps an exact ref-backed playback clock for persistence and seeking', () => {

@@ -2,12 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const electronMocks = vi.hoisted(() => ({
+  createFromBuffer: vi.fn(),
+  showMessageBox: vi.fn(),
   handle: vi.fn(),
   on: vi.fn(),
   removeListener: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
+  nativeImage: { createFromBuffer: electronMocks.createFromBuffer },
+  dialog: { showMessageBox: electronMocks.showMessageBox },
   ipcMain: {
     handle: electronMocks.handle,
     on: electronMocks.on,
@@ -30,6 +34,62 @@ function registeredHandler(channel: string): Handler {
   if (!match) throw new Error(`Missing handler for ${channel}`);
   return match[1] as Handler;
 }
+
+describe('native confirmations', () => {
+  const win = { webContents: { mainFrame: {} }, isDestroyed: () => false, on: vi.fn() };
+  const event = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+  const request = {
+    title: '从曲库移除？', message: '保留原始音频文件。', cancelTitle: '取消', confirmTitle: '移除', destructive: true,
+  };
+  beforeEach(() => {
+    vi.stubEnv('LYRICS_ADAPTER_DISABLE_NATIVE_GLASS', '0');
+    electronMocks.handle.mockReset();
+    electronMocks.showMessageBox.mockReset();
+    electronMocks.createFromBuffer.mockReset();
+    registerWindowControls(win as never);
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('parents the sheet, defaults to cancellation and accepts only the explicit action', async () => {
+    const confirm = registeredHandler('ipc:dialog:confirm');
+    electronMocks.showMessageBox.mockResolvedValueOnce({ response: 0 }).mockResolvedValueOnce({ response: 1 });
+    await expect(confirm(event, request)).resolves.toEqual({ ok: true, data: false });
+    expect(electronMocks.showMessageBox).toHaveBeenCalledWith(win, expect.objectContaining({
+      message: request.title, detail: request.message, buttons: ['取消', '移除'],
+      type: 'warning', defaultId: 0, cancelId: 0,
+    }));
+    await expect(confirm(event, { ...request, destructive: false })).resolves.toEqual({ ok: true, data: true });
+    expect(electronMocks.showMessageBox).toHaveBeenLastCalledWith(win, expect.objectContaining({ type: 'question' }));
+  });
+
+  it('uses the composited 2x cover instead of a second system warning icon', async () => {
+    const icon = { isEmpty: () => false };
+    const header = Buffer.from('89504e470d0a1a0a0000000d494844520000008000000080', 'hex');
+    const iconPng = 'data:image/png;base64,' + header.toString('base64');
+    electronMocks.createFromBuffer.mockReturnValue(icon);
+    electronMocks.showMessageBox.mockResolvedValue({ response: 0 });
+    const confirm = registeredHandler('ipc:dialog:confirm');
+    await confirm(event, { ...request, iconPng });
+    expect(electronMocks.createFromBuffer).toHaveBeenCalledWith(header, { scaleFactor: 2 });
+    expect(electronMocks.showMessageBox).toHaveBeenCalledWith(win, expect.objectContaining({ icon, type: 'none' }));
+    await expect(confirm(event, { ...request, iconPng: '/tmp/photo.png' })).resolves.toMatchObject({ ok: false });
+    expect(electronMocks.showMessageBox).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects invalid senders and payloads, and honors the native UI opt-out', async () => {
+    const confirm = registeredHandler('ipc:dialog:confirm');
+    await expect(confirm({ ...event, senderFrame: {} }, request)).resolves.toMatchObject({ ok: false });
+    await expect(confirm(event, { ...request, confirmTitle: '' })).resolves.toMatchObject({ ok: false });
+    vi.stubEnv('LYRICS_ADAPTER_DISABLE_NATIVE_GLASS', '1');
+    await expect(confirm(event, request)).resolves.toMatchObject({ ok: false });
+    expect(electronMocks.showMessageBox).not.toHaveBeenCalled();
+  });
+
+  it('reports a platform failure separately from cancellation', async () => {
+    electronMocks.showMessageBox.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(registeredHandler('ipc:dialog:confirm')(event, request)).resolves.toMatchObject({ ok: false });
+  });
+});
 
 describe('window close persistence handshake', () => {
   beforeEach(() => {

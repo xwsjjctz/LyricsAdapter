@@ -22,6 +22,8 @@ for (const renderer of ['amll', 'legacy'] as const) {
     await writeFile(path.join(isolatedHome, '.la/settings.json'), JSON.stringify({
       'app-language': 'en', la_focus_amll_lyrics_enabled: String(renderer === 'amll'),
       la_focus_lyrics_font_size: '32',
+      // Exercise both presentation paths across the two renderer fixtures.
+      la_focus_glass_expansion: String(renderer === 'amll'),
     }));
     const pcmBytes = 8000 * 2 * 120;
     const audio = Buffer.alloc(44 + pcmBytes);
@@ -62,6 +64,7 @@ for (const renderer of ['amll', 'legacy'] as const) {
         ...(process.platform === 'linux' ? ['--no-sandbox'] : []), `--user-data-dir=${userData}`, repo,
       ], env });
       const page = await app.firstWindow();
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       const audioState = () => page.locator('audio').evaluate((node: HTMLAudioElement) => ({
@@ -71,12 +74,20 @@ for (const renderer of ['amll', 'legacy'] as const) {
       await expect.poll(() => page.locator('audio').evaluate((node: HTMLAudioElement) => node.readyState)).toBeGreaterThanOrEqual(2);
       await page.keyboard.press('ControlOrMeta+Enter');
       const focus = page.locator('.focus-mode-overlay');
-      await expect(focus).toHaveClass(/translate-y-0/);
+      await expect(focus).toHaveAttribute('data-presented', 'true');
+      await expect(focus).toHaveAttribute('data-focus-transition', renderer === 'amll' ? 'glass' : 'drawer');
+      if (renderer === 'legacy') {
+        await expect(focus).toHaveCSS('transition-property', 'transform');
+        await expect(page.locator('.focus-player-flight')).toHaveCount(0);
+      }
+      await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
       await expect.poll(async () => Math.abs((await focus.boundingBox())!.y)).toBeLessThan(.5);
       // Hidden controls remain inert, so hover their geometric bounds rather
       // than relying on the control element being a pointer-event target.
       const hoverPortraitControls = async () => {
-        // Re-entry sets the layout attribute before the page slide finishes.
+        // The glass starts at y=0 too, but its clip still excludes the pointer.
+        await expect(focus).toHaveAttribute('data-presented', 'true');
+        await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
         await expect.poll(async () => Math.abs((await focus.boundingBox())!.y)).toBeLessThan(.5);
         const rect = (await page.getByTestId('focus-portrait-controls').boundingBox())!;
         await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -94,23 +105,30 @@ for (const renderer of ['amll', 'legacy'] as const) {
         const row = active.closest('[class*="_lyricLineWrapper"]') ?? active;
         const bounds = row.getBoundingClientRect();
         const viewport = node.getBoundingClientRect();
-        const list = node.querySelector('.will-change-transform');
         return { top: bounds.top - viewport.top, height: bounds.height, viewportHeight: viewport.height,
-          listPadding: list ? Number.parseFloat(getComputedStyle(list).paddingTop) : 0,
           text: row.textContent };
       });
       const expectLyricAnchor = async (portrait: boolean) => {
         await expect.poll(async () => {
           const position = await lyricPosition();
           const anchor = portrait ? position.top : position.top + position.height / 2;
-          const expected = position.viewportHeight * (portrait || renderer === 'legacy' ? .1 : .35)
-            + (!portrait && renderer === 'legacy' ? position.listPadding : 0);
+          const expected = position.viewportHeight * (portrait ? .1 : .46);
           return Math.abs(anchor - expected);
         }).toBeLessThan(4);
       };
       for (const [width, height] of [[393, 851], [480, 720], [600, 800], [800, 800], [900, 720], [1200, 800], [600, 800]] as const) {
-        await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows().find(w => !w.getParentWindow())!.setSize(size.width, size.height), { width, height });
         const portrait = width <= height;
+        const changing = await focus.getAttribute('data-focus-layout') !== (portrait ? 'portrait' : 'landscape');
+        await Promise.all([
+          changing ? page.waitForFunction(() => {
+            const stage = document.querySelector('.focus-cover-stage');
+            return stage?.getAnimations().some(animation => {
+              const progress = animation.effect?.getComputedTiming().progress;
+              return progress != null && progress > 0 && progress < 1;
+            });
+          }) : Promise.resolve(),
+          app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows().find(w => !w.getParentWindow())!.setSize(size.width, size.height), { width, height }),
+        ]);
         await expect(focus).toHaveAttribute('data-focus-layout', portrait ? 'portrait' : 'landscape');
         await expect(lyricsRoot).toHaveAttribute('data-test-original-renderer', 'true');
         await page.mouse.move(20, 180);
@@ -119,8 +137,8 @@ for (const renderer of ['amll', 'legacy'] as const) {
           await expect(page.getByTestId('focus-portrait-controls')).toHaveCSS('opacity', '1');
         }
         // Measure the layout after the lyric footer finishes fading.
-        await expect.poll(() => focus.locator('.focus-lyrics-viewport').evaluate(node =>
-          node.getAnimations().filter(animation => animation.playState === 'running').length,
+        await expect.poll(() => focus.locator('.focus-lyrics-viewport, .focus-cover-stage').evaluateAll(nodes =>
+          nodes.flatMap(node => node.getAnimations()).filter(animation => animation.playState === 'running').length,
         )).toBe(0);
         const bounds = await focus.evaluate(node => {
           const rect = (selector: string) => {
@@ -162,6 +180,8 @@ for (const renderer of ['amll', 'legacy'] as const) {
         } else {
           expect(bounds.meta.y).toBeGreaterThanOrEqual(bounds.cover.bottom);
           expect(bounds.lyrics.x).toBeGreaterThan(bounds.cover.right);
+          expect(bounds.lyrics.width).toBeGreaterThan(width * .45);
+          expect(bounds.lyrics.height).toBeGreaterThan(height * .78);
           expect(bounds.controls).toBeNull();
         }
         // A wrapped current lyric starts near the top in portrait, while both

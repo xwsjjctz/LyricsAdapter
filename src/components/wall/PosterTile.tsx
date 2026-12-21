@@ -2,10 +2,11 @@ import React, { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Track } from '../../types';
 import TrackCover from '../TrackCover';
+import TrackSelectionMark from '../TrackSelectionMark';
 import type { WallTile } from './wallLayout';
 import { isPlainEnter } from '../../shared/keyboard';
 import type { OnlineProgressEntry } from '../../types/onlineProgress';
-import PosterDownloadProgress from './PosterDownloadProgress';
+import TrackDownloadProgress from '../TrackDownloadProgress';
 import NowPlayingGlow from './NowPlayingGlow';
 
 interface PosterTileProps {
@@ -121,10 +122,10 @@ const PosterTile: React.FC<PosterTileProps> = memo(({
           thumbSize={thumbSizeFor(tile.width)}
         />
         <div className="wall-tile__scrim" aria-hidden="true" />
-        {download && <PosterDownloadProgress entry={download} title={track.title} compact={tile.height < 160} />}
+        {download && !download.status && <TrackDownloadProgress entry={download} title={track.title} />}
         {selecting && (
           <span className="wall-tile__check" aria-hidden="true">
-            <span className="material-symbols-rounded">{selected ? 'check_circle' : 'radio_button_unchecked'}</span>
+            <TrackSelectionMark selected={selected} />
           </span>
         )}
         <div className="wall-tile__text">

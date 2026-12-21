@@ -122,7 +122,7 @@ const Controls: React.FC<ControlsProps> = memo(({
         data-compact-controlbar={compact}
         data-controlbar-layout={layout}
         aria-hidden="true"
-        className={`macos-floating-player transition-transform duration-500 ${isFocusMode ? 'translate-y-32' : 'translate-y-0'}`}
+        className="main-controlbar macos-floating-player"
         style={{ height: FLOATING_PLAYER_HEIGHT, bottom: FLOATING_PLAYER_BOTTOM, background: 'transparent' }}
       />
     );
@@ -152,10 +152,10 @@ const Controls: React.FC<ControlsProps> = memo(({
       data-glass-material={isWindows ? 'regular' : undefined}
       data-compact-controlbar={compact}
       data-controlbar-layout={layout}
-      className={'player-controls ' + (floatingPlayer ? `${isWindows ? 'floating-player windows-glass-player liquid-glass liquid-glass--layered' : 'macos-floating-player'} transition-transform duration-500 ${isFocusMode ? 'translate-y-32' : 'translate-y-0'}` : floating
-        ? `mx-2 mb-2 h-20 flex items-center justify-between px-4 z-40 transition-transform duration-500 ${isFocusMode ? 'translate-y-32' : 'translate-y-0'}`
-        : `h-24 border-t px-6 flex items-center justify-between z-40 transition-transform duration-500 ${isFocusMode ? 'translate-y-32' : 'translate-y-0'}`
-      )}
+      className={'main-controlbar player-controls ' + (floatingPlayer
+        ? isWindows ? 'floating-player windows-glass-player liquid-glass liquid-glass--layered' : 'macos-floating-player'
+        : floating ? 'mx-2 mb-2 h-20 flex items-center justify-between px-4 z-40'
+          : 'h-24 border-t px-6 flex items-center justify-between z-40')}
       style={isWindows ? { height: FLOATING_PLAYER_HEIGHT, bottom: FLOATING_PLAYER_BOTTOM, ...glass.style } : isMac ? {
         height: FLOATING_PLAYER_HEIGHT, bottom: FLOATING_PLAYER_BOTTOM,
         backgroundColor: 'color-mix(in srgb, var(--theme-control-panel-bg-floating) 30%, transparent)',

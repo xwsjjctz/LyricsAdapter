@@ -12,7 +12,7 @@ interface WallSelectionBarProps {
   onDone: () => void;
 }
 
-/** Floating glass toolbar for the wall's multi-select mode. */
+/** Shared floating multi-select toolbar for the poster wall and song list. */
 export default function WallSelectionBar({ count, total, bottom, onToggleAll, onRemove, onDone }: WallSelectionBarProps) {
   const { t } = useTranslation();
   const done = useRef<HTMLButtonElement>(null);
