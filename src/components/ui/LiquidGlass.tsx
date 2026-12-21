@@ -1,98 +1,127 @@
 import { useEffect, useId, useState, type CSSProperties, type RefObject } from 'react';
+import { getDesktopAPI } from '../../services/desktopAdapter';
+import lensUrl from '../../../assets/glass-lens.png';
 import '../../styles/liquidGlass.css';
 
-type Material = 'regular' | 'clear';
+type Material = keyof typeof OPTICS;
 interface Geometry { width: number; height: number; padding: number; map: string }
 
 /**
- * frost/rim: backdrop blur inside the glass and at its edge; bezel/depth: width
- * of the refracting edge and how far it pulls the backdrop inward. Liquid Glass
+ * frost/rim: backdrop blur inside the glass and at its edge; depth: how
+ * far the refracting edge pulls the backdrop inward. Liquid Glass
  * frosts its interior, while the rim stays clear enough to show the bend.
  */
 const OPTICS = {
-  regular: { frost: 12, rim: 2, bezel: 20, depth: 12, saturation: 1.4 },
-  clear: { frost: 3, rim: .75, bezel: 22, depth: 18, saturation: 1.25 },
+  sheet: { frost: 20, rim: 2, depth: 7, saturation: 1.4 },
+  switcher: { frost: 6, rim: 1, depth: 7, saturation: 1.25 },
+  regular: { frost: 12, rim: 2, depth: 12, saturation: 1.4 },
+  clear: { frost: 3, rim: .75, depth: 18, saturation: 1.25 },
 } as const;
 
-/**
- * A convex bezel around a rounded rectangle. R/G pull the backdrop toward the
- * interior, steepest at the silhouette; B is how much of the clear rim shows.
- * Chromium only supplies the element's own footprint (mirrored beyond it), so
- * the lens can only sample inward, as a real convex edge does.
- */
-function lensMap(width: number, height: number, radius: number, bezel: number, padding: number): string | null {
+// scripts/generateGlassLens.cpp bakes the optical profiles offline. Stretch
+// only the straight sections, never the corners or the two-pixel guard band.
+const tileY = { 8: 0, 22: 53, 24: 106 } as const;
+type Radius = keyof typeof tileY;
+let atlas: HTMLImageElement | undefined;
+async function lensMap(width: number, height: number, radius: Radius, padding: number) {
+  if (!atlas) {
+    atlas = new Image();
+    atlas.src = lensUrl;
+  }
+  await atlas.decode();
   const canvas = document.createElement('canvas');
   canvas.width = width + padding * 2;
   canvas.height = height + padding * 2;
   const context = canvas.getContext('2d');
-  if (!context) return null;
-  const pixels = context.createImageData(canvas.width, canvas.height);
-  for (let y = 0; y < canvas.height; y++) {
-    for (let x = 0; x < canvas.width; x++) {
-      const px = x - padding + .5 - width / 2;
-      const py = y - padding + .5 - height / 2;
-      const qx = Math.abs(px) - (width / 2 - radius);
-      const qy = Math.abs(py) - (height / 2 - radius);
-      const ox = Math.max(qx, 0), oy = Math.max(qy, 0);
-      const length = Math.hypot(ox, oy);
-      const inside = radius - length - Math.min(Math.max(qx, qy), 0);
-      // Keep the silhouette's antialiased pixels on the lens; padding stays neutral.
-      const edge = inside < -2 ? 0 : Math.min(1, Math.max(0, 1 - inside / bezel));
-      const shift = edge ** 4 * 127.5;
-      const nx = length > 0 ? ox / length : qx > qy ? 1 : 0;
-      const ny = length > 0 ? oy / length : qx > qy ? 0 : 1;
-      const offset = (y * canvas.width + x) * 4;
-      pixels.data[offset] = Math.round(127.5 - Math.sign(px) * nx * shift);
-      pixels.data[offset + 1] = Math.round(127.5 - Math.sign(py) * ny * shift);
-      pixels.data[offset + 2] = Math.round(edge ** 3 * 255);
-      pixels.data[offset + 3] = 255;
+  if (!context) throw new Error('Canvas unavailable');
+  context.fillStyle = 'rgb(128, 128, 0)';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.imageSmoothingEnabled = false;
+  const side = radius + 2;
+  const slices = (size: number) => [
+    [0, side, padding - 2, side],
+    [side, 1, padding + radius, size - 2 * radius],
+    [side + 1, side, padding + size - radius, side],
+  ] as const;
+  for (const [sx, sw, dx, dw] of slices(width)) {
+    for (const [sy, sh, dy, dh] of slices(height)) {
+      if (dw && dh) context.drawImage(atlas, sx, tileY[radius] + sy, sw, sh, dx, dy, dw, dh);
     }
   }
-  context.putImageData(pixels, 0, 0);
-  const map = canvas.toDataURL();
-  canvas.width = 0; canvas.height = 0;
-  return map;
+  // PNG encoding must not block opening a panel. Store only the encoded
+  // geometry, never a live canvas, screenshot or album artwork.
+  return new Promise<string>((resolve, reject) => {
+    canvas.toBlob(blob => {
+      if (!blob) return reject(new Error('Lens encoding failed'));
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  });
 }
 
-// Focus controls remount on every expansion. Reuse just the last lens PNG
-// (geometry only, no artwork or canvas) instead of re-encoding it on entry.
-let lastClearLens: (Geometry & { corner: number }) | undefined;
+// Bound the cache to one entry per surface, including pending work on remount.
+const lenses = new Map<Material | 'volume', { width: number; height: number; map: Promise<string> }>();
+
+/** AppKit owns these surfaces on macOS. Keep their existing DOM controls,
+ * keyboard focus and real-time Chromium backdrop together on Windows. */
+export function useWindowsPanelGlass(ref: RefObject<HTMLElement | null>, open: boolean, material: 'sheet' | 'switcher') {
+  const enabled = open && getDesktopAPI()?.platform === 'win32';
+  const glass = useLiquidGlass(ref, enabled, material, 8);
+  return { ...glass, className: enabled ? ' liquid-glass windows-panel-glass' : '' };
+}
 
 /** Chromium samples the live backdrop. This map is rebuilt only when geometry changes. */
-export function useLiquidGlass(ref: RefObject<HTMLElement>, enabled: boolean, material: Material, radius: number) {
+export function useLiquidGlass(ref: RefObject<HTMLElement | null>, enabled: boolean, material: Material, radius: Radius) {
   const id = `glass-${useId().replace(/:/g, '')}`;
   const [geometry, setGeometry] = useState<Geometry | null>(null);
   const optics = OPTICS[material];
   useEffect(() => {
     const element = ref.current;
-    if (!enabled || !element || typeof ResizeObserver === 'undefined') return;
+    if (!enabled || !element || typeof ResizeObserver === 'undefined') {
+      setGeometry(null);
+      return;
+    }
     // Unsupported engines keep the CSS blur. A parsed URL alone is not a support test;
     // this path is enabled only for the Electron/Chromium Windows renderer.
     if (!CSS.supports('backdrop-filter', `url("#${id}")`)) return;
-    let frame = 0, lastWidth = 0, lastHeight = 0;
-    const update = () => {
-      frame = 0;
-      const width = Math.round(element.offsetWidth), height = Math.round(element.offsetHeight);
-      if (!width || !height || (width === lastWidth && height === lastHeight)) return;
-      lastWidth = width; lastHeight = height;
-      // The frost needs mirrored backdrop beyond the silhouette to blur into.
+    let revision = 0, timer = 0, lastWidth = 0, lastHeight = 0;
+    const measure = () => {
+      const width = element.offsetWidth, height = element.offsetHeight;
+      if (width === lastWidth && height === lastHeight) return;
+      const initial = !lastWidth;
+      lastWidth = width;
+      lastHeight = height;
+      const current = ++revision;
+      window.clearTimeout(timer);
+      setGeometry(null);
+      if (width < radius * 2 || height < radius * 2) return;
       const padding = Math.ceil(optics.frost * 3);
-      const corner = Math.min(radius, width / 2, height / 2);
-      if (material === 'clear' && lastClearLens?.width === width && lastClearLens.height === height
-          && lastClearLens.corner === corner) {
-        setGeometry(lastClearLens);
-        return;
-      }
-      const map = lensMap(width, height, corner, Math.min(optics.bezel, corner), padding);
-      if (!map) return;
-      const geometry = { width, height, padding, map, corner };
-      if (material === 'clear') lastClearLens = geometry;
-      setGeometry(geometry);
+      const key = material === 'regular' && width < height ? 'volume' : material;
+      const apply = (map: Promise<string>) => {
+        void map.then(value => {
+          if (current === revision) setGeometry({ width, height, padding, map: value });
+        }).catch(() => {
+          // Decode/canvas failures retain the CSS blur and all controls.
+          if (lenses.get(key)?.map === map) lenses.delete(key);
+        });
+      };
+      const cached = lenses.get(key);
+      if (cached?.width === width && cached.height === height) return apply(cached.map);
+      const create = () => {
+        const map = lensMap(width, height, radius, padding);
+        lenses.set(key, { width, height, map });
+        apply(map);
+      };
+      // Use a single compositor blur during continuous resizing.
+      if (initial) create();
+      else timer = window.setTimeout(create, 120);
     };
-    const observer = new ResizeObserver(() => { if (!frame) frame = requestAnimationFrame(update); });
+    const observer = new ResizeObserver(measure);
     observer.observe(element, { box: 'border-box' });
-    update();
-    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+    measure();
+    return () => { ++revision; observer.disconnect(); window.clearTimeout(timer); };
   }, [ref, enabled, material, optics, radius, id]);
 
   const active = enabled && geometry;
