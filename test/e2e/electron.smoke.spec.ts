@@ -163,7 +163,9 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
     [secondFixtureTrackId]: `data:image/png;base64,${makeLargeCoverFixture(64, 64, secondCoverColor).toString('base64')}`,
   };
   await mkdir(coversDirectory, { recursive: true });
+  await mkdir(path.join(isolatedHome, '.la'), { recursive: true });
   await Promise.all([
+    writeFile(path.join(isolatedHome, '.la/settings.json'), JSON.stringify({ la_focus_glass_expansion: 'true' })),
     writeFile(
       path.join(coversDirectory, `${fixtureTrackId}.png`),
       makeLargeCoverFixture(640, 640, firstCoverColor),

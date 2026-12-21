@@ -138,7 +138,12 @@ test('Windows glass samples the live page, keeps native proportions and routes b
     await main.getByTestId('main-play-button').click();
     await expect.poll(async () => (await audioState()).paused).toBe(true);
 
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.keyboard.press('ControlOrMeta+Enter');
+    const overlay = page.locator('.focus-mode-overlay');
+    await expect(overlay).toHaveAttribute('data-focus-transition', 'drawer');
+    await expect(overlay).toHaveCSS('transition-duration', '0.6s');
+    await expect(overlay).toHaveCSS('transition-timing-function', 'cubic-bezier(0.4, 0, 0.2, 1)');
     const focus = page.getByTestId('focus-web-controls');
     await expect(focus).toHaveAttribute('data-glass-material', 'clear');
     await focus.hover(); await expect(focus).toHaveCSS('opacity', '1');

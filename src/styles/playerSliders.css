@@ -20,7 +20,7 @@
    follows the same DOM anchor for both position and visibility. */
 .app-background:has(> [data-focus-transition="glass"]) .main-controlbar { z-index: 119; }
 .app-background:has(> [data-focus-transition="glass"][data-presented="true"]) .main-controlbar { visibility: hidden; }
-.app-background:has(> [data-focus-transition="drawer"]) .main-controlbar { z-index: 140; transition: translate 500ms ease; }
+.app-background:has(> [data-focus-transition="drawer"]) .main-controlbar { z-index: 140; transition: translate 500ms cubic-bezier(.4, 0, .2, 1); }
 .app-background:has(> [data-focus-transition="drawer"][data-presented="true"]) .main-controlbar { translate: 0 8rem; }
 @media (prefers-reduced-motion: reduce) {
   .app-background:has(> [data-focus-transition="drawer"]) .main-controlbar { transition: none; }

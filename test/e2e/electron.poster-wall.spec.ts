@@ -12,7 +12,9 @@ test('poster wall is the home page, plays in place and switches sources from the
   const userData = path.join(root, 'user-data');
   await mkdir(path.join(isolatedHome, '.la'), { recursive: true });
   await mkdir(userData, { recursive: true });
-  await writeFile(path.join(isolatedHome, '.la/settings.json'), JSON.stringify({ 'app-language': 'en' }));
+  await writeFile(path.join(isolatedHome, '.la/settings.json'), JSON.stringify({
+    'app-language': 'en', la_focus_glass_expansion: 'true',
+  }));
   // 10 s of silence: long enough to pause before the track ends and auto-advances.
   const pcmBytes = 16000 * 10;
   const audio = Buffer.alloc(44 + pcmBytes);

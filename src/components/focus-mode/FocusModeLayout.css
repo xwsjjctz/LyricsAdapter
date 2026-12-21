@@ -106,10 +106,12 @@
 
 /* The classic drawer moves the entire viewport, including the controls. */
 .focus-mode-overlay[data-focus-transition="drawer"] {
+  /* Match the original Tailwind ease-in-out, not the slower CSS keyword. */
+  --focus-drawer-ease: cubic-bezier(.4, 0, .2, 1);
   transform: translateY(0);
-  transition: transform 600ms ease-in-out;
+  transition: transform 600ms var(--focus-drawer-ease);
 }
-.focus-mode-overlay[data-focus-transition="drawer"] .focus-mode-content { transition: opacity 600ms ease-in-out; }
+.focus-mode-overlay[data-focus-transition="drawer"] .focus-mode-content { transition: opacity 600ms var(--focus-drawer-ease); }
 .focus-mode-overlay[data-focus-transition="drawer"][data-presented="false"] { transform: translateY(100%); }
 .focus-mode-overlay[data-focus-transition="drawer"][data-presented="false"] .focus-mode-content { opacity: 0; }
 

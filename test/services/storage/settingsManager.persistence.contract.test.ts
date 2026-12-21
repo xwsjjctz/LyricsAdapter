@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const storageMocks = vi.hoisted(() => ({
+  getDesktopAPI: vi.fn<() => { platform: string } | null>(() => null),
   getItem: vi.fn<(key: string) => string | null>(() => null),
   setItem: vi.fn<(key: string, value: string) => Promise<void>>(),
 }));
+
+vi.mock('@/services/desktopAdapter', () => ({ getDesktopAPI: storageMocks.getDesktopAPI }));
 
 vi.mock('@/services/storage/appStorage', () => ({
   appStorage: storageMocks,
@@ -36,6 +39,7 @@ function deferred(): {
 
 describe('SettingsManager persistence contract', () => {
   beforeEach(() => {
+    storageMocks.getDesktopAPI.mockReturnValue(null);
     storageMocks.getItem.mockReset();
     storageMocks.getItem.mockReturnValue(null);
     storageMocks.setItem.mockReset();
@@ -101,7 +105,21 @@ describe('SettingsManager persistence contract', () => {
     expect(storageMocks.setItem).toHaveBeenLastCalledWith('la_focus_enhanced_font_enabled', 'false');
   });
 
-  it('defaults to glass expansion, restores drawer mode and rolls back a failed change', async () => {
+  it.each([
+    ['win32', false], ['darwin', true], ['linux', true],
+  ] as const)('uses the %s default only without a saved expansion preference', (platform, enabled) => {
+    storageMocks.getDesktopAPI.mockReturnValue({ platform });
+    for (const stored of [null, 'invalid', 'true', 'false']) {
+      storageMocks.getItem.mockImplementation(key => key === 'la_focus_glass_expansion' ? stored : null);
+      settingsManager.reload();
+      expect(settingsManager.getFocusGlassExpansion()).toBe(
+        stored === 'true' || stored === 'false' ? stored === 'true' : enabled,
+      );
+    }
+    expect(storageMocks.setItem).not.toHaveBeenCalled();
+  });
+
+  it('defaults to glass expansion in the browser, restores drawer mode and rolls back a failed change', async () => {
     settingsManager.reload();
     expect(settingsManager.getFocusGlassExpansion()).toBe(true);
     await expect(settingsManager.setFocusGlassExpansion(false)).resolves.toBe(true);
