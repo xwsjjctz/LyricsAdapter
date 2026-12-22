@@ -573,9 +573,12 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
         },
       };
     });
-    expect(canvasMetrics.pixels).toBeLessThanOrEqual(512_000);
-    expect(canvasMetrics.widthRatio).toBeCloseTo(canvasMetrics.expectedScale, 2);
-    expect(canvasMetrics.heightRatio).toBeCloseTo(canvasMetrics.expectedScale, 2);
+    // Windows halves each backing dimension, not the displayed cover.
+    const scaleFactor = process.platform === 'win32' ? .5 : 1;
+    expect(canvasMetrics.pixels).toBeLessThanOrEqual(512_000 * scaleFactor ** 2);
+    const expectedScale = canvasMetrics.expectedScale * scaleFactor;
+    expect(canvasMetrics.widthRatio).toBeCloseTo(expectedScale, 2);
+    expect(canvasMetrics.heightRatio).toBeCloseTo(expectedScale, 2);
     expect(canvasMetrics.cssFilter).toBe('');
     for (const [sample, alpha] of Object.entries(canvasMetrics.alpha)) {
       expect(alpha, `Focus backdrop ${sample} alpha`).toBeGreaterThanOrEqual(250);
@@ -775,8 +778,8 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
         },
       };
     });
-    expect(finalBreathingCanvasMetrics.widthRatio).toBeCloseTo(canvasMetrics.expectedScale, 2);
-    expect(finalBreathingCanvasMetrics.heightRatio).toBeCloseTo(canvasMetrics.expectedScale, 2);
+    expect(finalBreathingCanvasMetrics.widthRatio).toBeCloseTo(expectedScale, 2);
+    expect(finalBreathingCanvasMetrics.heightRatio).toBeCloseTo(expectedScale, 2);
     for (const [sample, alpha] of Object.entries(finalBreathingCanvasMetrics.alpha)) {
       expect(alpha, `Settled Focus backdrop ${sample} alpha`).toBeGreaterThanOrEqual(250);
     }

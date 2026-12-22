@@ -236,7 +236,13 @@ test('poster wall is the home page, plays in place and switches sources from the
     await expect(page.locator('.settings-sheet')).toBeVisible();
     await expect(tiles).toHaveCount(3);
     // The sheet is frosted glass over the wall (a minifier once dropped the unprefixed blur).
-    expect(await page.locator('.settings-sheet').evaluate(node => getComputedStyle(node).backdropFilter)).toContain('blur');
+    const sheet = page.locator('.settings-sheet');
+    if (process.platform === 'win32') {
+      await expect(sheet).toHaveCSS('backdrop-filter', /url\(.*#glass-/);
+      await expect(sheet.locator('filter feGaussianBlur').first()).toHaveAttribute('stdDeviation', '20');
+    } else {
+      await expect(sheet).toHaveCSS('backdrop-filter', /blur\(/);
+    }
     if (process.platform === 'darwin') {
       // Native glass is disabled in this fixture; macOS still matches Cmd+K's web material.
       expect(await page.locator('.settings-sheet').evaluate(node => getComputedStyle(node).backdropFilter)).toBe('blur(32px) saturate(1.7)');
