@@ -134,7 +134,7 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
     // Keep only the small preparation canvases CPU-backed on Windows.
     // Avoid cold GPU filter compilation on the first moving frame; the
     // visible canvas and track cross-fades still use the default backend.
-    const options = windows ? { willReadFrequently: true } : undefined;
+    const options: CanvasRenderingContext2DSettings = windows ? { willReadFrequently: true } : {};
     const sourceCtx = sourceCanvas.getContext('2d', options);
     if (!sourceCtx) return null;
 
