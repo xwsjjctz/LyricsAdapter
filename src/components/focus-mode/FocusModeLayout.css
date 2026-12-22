@@ -91,7 +91,7 @@
 .focus-portrait-controls button:disabled { opacity: .3; }
 .focus-portrait-controls button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 8px; }
 
-/* Only the bounded glass samples the library, never the full overlay. */
+/* The expanding tint sits behind the album and never samples the library. */
 .focus-expanding-glass {
   position: fixed;
   z-index: 118;

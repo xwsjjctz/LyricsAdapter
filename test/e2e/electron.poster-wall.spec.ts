@@ -130,7 +130,6 @@ test('poster wall is the home page, plays in place and switches sources from the
         seek(0);
         const start = cover.getBoundingClientRect();
         const panel = glass.getBoundingClientRect();
-        const blurRadius = () => parseFloat(getComputedStyle(glass).backdropFilter.match(/blur\(([\d.]+)px\)/)?.[1] ?? '0');
         const albumAlpha = () => Number(getComputedStyle(backdrop).opacity);
         const textBounds = (line: Element) => {
           const range = document.createRange();
@@ -140,15 +139,15 @@ test('poster wall is the home page, plays in place and switches sources from the
         const titleStart = textBounds(title);
         const artistStart = textBounds(artist);
         seek(.1);
-        const earlyBlur = blurRadius();
+        const earlyFilter = getComputedStyle(glass).backdropFilter;
         const earlyAlpha = albumAlpha();
         const expanding = glass.getBoundingClientRect().height > panel.height
           && Number(getComputedStyle(glass).opacity) > .5;
         // The same labels should stay visible through the former text swap,
         // travel around the cover together, and grow into their final sizes.
         seek(.22);
-        const simultaneous = earlyBlur > 0 && blurRadius() > earlyBlur
-          && earlyAlpha > 0 && albumAlpha() > earlyAlpha && albumAlpha() < 1;
+        const noBlur = earlyFilter === 'none' && getComputedStyle(glass).backdropFilter === 'none';
+        const albumFadesIn = earlyAlpha > 0 && albumAlpha() > earlyAlpha && albumAlpha() < 1;
         seek(.35);
         const labelsVisible = getComputedStyle(title.parentElement!).opacity === '1';
         seek(.5);
@@ -173,8 +172,8 @@ test('poster wall is the home page, plays in place and switches sources from the
           fromBar: Math.abs(start.x - origin.x) < 1 && Math.abs(start.y - origin.y) < 1,
           landsInSlot: Math.abs(end.x - slot.x) < .5 && Math.abs(end.y - slot.y) < .5
             && Math.abs(end.width - slot.width) < .5,
-          expanding, simultaneous, handedOff,
-          boundedBlur: Math.abs(panel.height - bar.height) < 1 && Math.abs(panel.width - bar.width) < 1
+          expanding, noBlur, albumFadesIn, handedOff,
+          boundedTint: Math.abs(panel.height - bar.height) < 1 && Math.abs(panel.width - bar.width) < 1
             && finalPanel.height > bar.height && finalPanel.height < innerHeight
             && (finalPanel.width * finalPanel.height - bar.width * bar.height) * devicePixelRatio ** 2 <= 481_000,
           labelsTravel, title: title.textContent, artist: artist.textContent,
@@ -183,8 +182,8 @@ test('poster wall is the home page, plays in place and switches sources from the
       page.keyboard.press('ControlOrMeta+Enter'),
     ]);
     expect(await flight.jsonValue()).toEqual({
-      fromBar: true, landsInSlot: true, expanding: true, handedOff: true, boundedBlur: true,
-      simultaneous: true, labelsTravel: true, title: 'Coral', artist: 'Test Artist',
+      fromBar: true, landsInSlot: true, expanding: true, handedOff: true, boundedTint: true,
+      noBlur: true, albumFadesIn: true, labelsTravel: true, title: 'Coral', artist: 'Test Artist',
     });
     await expect(focusOverlay).toHaveAttribute('data-presented', 'true');
     await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);

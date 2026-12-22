@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { getDesktopAPI } from '../../services/desktopAdapter';
 import { logger } from '../../services/logger';
 import { toCoverThumb } from '../../services/covers/coverUrl';
 import {
@@ -56,6 +57,7 @@ interface FocusCanvasBackdropProps {
 const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
   trackId, coverUrl, isVisible, isLinux, opacity, blurRadius, glassExpansion,
 }) => {
+  const windows = getDesktopAPI()?.platform === 'win32';
   // Canvas-based color gradient transition
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hasBackground, setHasBackground] = useState(false);
@@ -78,7 +80,6 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
   // Only the drawer animates the canvas alpha. Glass reveals the already
   // composited cover via its parent, so a second fade would expose the library.
   const canvasOpacityRef = useRef(glassExpansion ? 1 : 0);
-  const enterExitAnimRef = useRef<number | null>(null);
   const bgBlurTransRef = useRef(opacity);
   const bgBlurRadiusRef = useRef(blurRadius);
 
@@ -130,7 +131,11 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
 
     if (sourceCanvas.width !== paddedWidth) sourceCanvas.width = paddedWidth;
     if (sourceCanvas.height !== paddedHeight) sourceCanvas.height = paddedHeight;
-    const sourceCtx = sourceCanvas.getContext('2d');
+    // Keep only the small preparation canvases CPU-backed on Windows.
+    // Avoid cold GPU filter compilation on the first moving frame; the
+    // visible canvas and track cross-fades still use the default backend.
+    const options = windows ? { willReadFrequently: true } : undefined;
+    const sourceCtx = sourceCanvas.getContext('2d', options);
     if (!sourceCtx) return null;
 
     sourceCtx.clearRect(0, 0, paddedWidth, paddedHeight);
@@ -139,7 +144,7 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
     const preparedCanvas = document.createElement('canvas');
     preparedCanvas.width = width;
     preparedCanvas.height = height;
-    const preparedCtx = preparedCanvas.getContext('2d');
+    const preparedCtx = preparedCanvas.getContext('2d', options);
     if (!preparedCtx) return null;
     preparedCtx.imageSmoothingEnabled = true;
     preparedCtx.imageSmoothingQuality = 'high';
@@ -157,7 +162,7 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
     });
     scheduleScratchRelease();
     return preparedCanvas;
-  }, [scheduleScratchRelease]);
+  }, [scheduleScratchRelease, windows]);
 
   /**
    * Interruption-safe track change: when a cross-fade is already running, bake
@@ -212,7 +217,9 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
 
     const cssWidth = Math.max(1, window.innerWidth + BACKDROP_OVERSCAN_PX * 2);
     const cssHeight = Math.max(1, window.innerHeight + BACKDROP_OVERSCAN_PX * 2);
-    const scale = Math.min(.5, Math.sqrt(BACKDROP_MAX_PIXELS / (cssWidth * cssHeight)));
+    // At quarter resolution the minimum 40px blur still spans ten samples
+    // before the large-window pixel cap. Display DPI does not multiply it.
+    const scale = Math.min(.5, Math.sqrt(BACKDROP_MAX_PIXELS / (cssWidth * cssHeight))) * (windows ? .5 : 1);
     const width = Math.max(1, Math.floor(cssWidth * scale));
     const height = Math.max(1, Math.floor(cssHeight * scale));
     backdropSizeRef.current = { width, height, scale };
@@ -224,10 +231,9 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
     const preparedCurrent = prepareBackdrop(currentBackground, width, height);
     if (!preparedCurrent) return;
 
-    // Effective backdrop alpha: 0.5 at the dim end (factor 0) up to bgBlurTrans
-    // at full visibility (factor 1). canvasOpacityRef is animated on enter/exit.
-    const alpha = BACKDROP_ALPHA_EDGE_OPACITY
-      + (bgBlurTransRef.current - BACKDROP_ALPHA_EDGE_OPACITY) * canvasOpacityRef.current;
+    // The drawer fades the canvas layer, not its pixels. The expanding
+    // backdrop still bakes the setting into the bitmap once.
+    const alpha = glassExpansion ? bgBlurTransRef.current : 1;
     const incomingBackground = incomingBackgroundRef.current;
     // Clamp defensively: a negative progress would make the globalAlpha
     // assignment below a no-op and flash the incoming cover at full opacity.
@@ -262,7 +268,7 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
     ctx.drawImage(frame, 0, 0);
     ctx.filter = 'none';
     ctx.globalAlpha = 1.0;
-  }, [prepareBackdrop]);
+  }, [prepareBackdrop, glassExpansion, windows]);
 
   /**
    * Drive `transitionProgressRef` from wherever the cross-fade currently is to
@@ -329,36 +335,27 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
       setBlurUnderlyingView(false);
     }, remainingDuration);
     return () => window.clearTimeout(timer);
-  }, [isVisible, glassExpansion]);
+  }, [isVisible, glassExpansion, hasBackground]);
 
   // The drawer slide lasts 600ms. The backdrop uses a delayed 700ms reveal:
   // alpha 0.5 → ~0.94 while the page enters, then → bgBlurTrans just after.
 
-  // Animate the backdrop alpha on enter/exit. canvasOpacityRef is a 0..1 factor
-  // baked into the draw alpha by renderCanvas; we redraw each frame so the fade
-  // always repaints. Declared after renderCanvas so it can reference it.
-  useEffect(() => {
-    if (enterExitAnimRef.current) {
-      cancelAnimationFrame(enterExitAnimRef.current);
-      enterExitAnimRef.current = null;
-    }
-
+  // Let the compositor fade the same bitmap. Sample the original easing
+  // curves so reversal starts at the current phase, even mid-transition.
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
     if (glassExpansion) {
-      // No per-frame redraw on entry or exit. Only reset a drawer fade if
-      // the preference changed while the backdrop was already mounted.
-      if (canvasOpacityRef.current !== 1) {
-        canvasOpacityRef.current = 1;
-        renderCanvas();
-      }
+      canvasOpacityRef.current = 1;
+      canvas.style.removeProperty('opacity');
       return;
     }
-
-    const fromFactor = Math.max(0, Math.min(1, canvasOpacityRef.current));
+    const fromFactor = canvasOpacityRef.current;
     const targetFactor = isVisible ? 1 : 0;
-    if (fromFactor === targetFactor) {
-      renderCanvas();
-      return;
-    }
+    const alpha = (factor: number) => BACKDROP_ALPHA_EDGE_OPACITY
+      + (opacity - BACKDROP_ALPHA_EDGE_OPACITY) * factor;
+    canvas.style.opacity = String(alpha(targetFactor));
+    if (fromFactor === targetFactor) return;
 
     // Entry and exit deliberately use different curves. Both are invertible, so
     // changing direction continues from the current factor without an alpha jump.
@@ -368,30 +365,23 @@ const FocusCanvasBackdrop: React.FC<FocusCanvasBackdropProps> = ({
     const duration = (isVisible
       ? BACKDROP_ALPHA_TRANSITION_DURATION_MS
       : BACKDROP_ALPHA_EXIT_DURATION_MS) * (1 - fromPosition);
-    const startTime = performance.now();
-    const animate = (now: number) => {
-      const progress = Math.min((now - startTime) / duration, 1);
+    const factorAt = (progress: number) => {
       const position = fromPosition + (1 - fromPosition) * progress;
-      canvasOpacityRef.current = isVisible
-        ? backdropAlphaFactorAtPhase(position)
-        : backdropAlphaFactorAtExitProgress(position);
-      renderCanvas();
-      if (progress < 1) {
-        enterExitAnimRef.current = requestAnimationFrame(animate);
-      } else {
-        canvasOpacityRef.current = targetFactor;
-        enterExitAnimRef.current = null;
-      }
+      return isVisible ? backdropAlphaFactorAtPhase(position) : backdropAlphaFactorAtExitProgress(position);
     };
-    enterExitAnimRef.current = requestAnimationFrame(animate);
-
+    if (!canvas.animate || duration <= 0) {
+      canvasOpacityRef.current = targetFactor;
+      return;
+    }
+    const frames = Array.from({ length: 31 }, (_, i) => ({ opacity: alpha(factorAt(i / 30)) }));
+    const fade = canvas.animate(frames, { duration });
     return () => {
-      if (enterExitAnimRef.current) {
-        cancelAnimationFrame(enterExitAnimRef.current);
-        enterExitAnimRef.current = null;
-      }
+      // Read only when interrupted, never on every frame.
+      canvasOpacityRef.current = fade.playState === 'finished'
+        ? targetFactor : factorAt(Math.min(1, Number(fade.currentTime) / duration));
+      fade.cancel();
     };
-  }, [hasBackground, isVisible, glassExpansion, renderCanvas]);
+  }, [hasBackground, isVisible, glassExpansion, opacity]);
 
   // Settings change infrequently, so bake their new values into the small
   // backing bitmap once instead of leaving a live compositor filter attached.

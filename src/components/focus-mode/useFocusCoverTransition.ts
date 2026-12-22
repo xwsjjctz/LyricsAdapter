@@ -123,7 +123,6 @@ function revealBackdrop(glass: HTMLElement, backdrop: HTMLElement, panel: DOMRec
   const start = `translate(${panel.x - limit.x}px, ${panel.y - limit.y}px) scale(${panel.width / limit.width}, ${panel.height / limit.height})`;
   // A short aperture must not hold the artwork back on high-DPI screens.
   const handoff = .22 + .52 * reach;
-  const frost = `blur(${Math.min(10, 12 / dpr)}px)`;
   const accelerate = 'cubic-bezier(.35, 0, .7, .46)';
   // Match the two curves' velocity at the join even when the pixel cap
   // shortens the distance covered by the first segment.
@@ -139,16 +138,14 @@ function revealBackdrop(glass: HTMLElement, backdrop: HTMLElement, panel: DOMRec
       clipFrame(limit, viewport, radius, handoff, settle),
       clipFrame(viewport, viewport, 0, 1),
     ], timing),
-    // Increase blur alongside the album alpha. Hold the glass until
-    // the cover reaches its resting alpha, then stop sampling altogether.
+    // Fade the tint under the album without blurring the library during
+    // expansion or reversal. The album backdrop owns its own blur.
     glass.animate([
-      { opacity: 0, backdropFilter: 'blur(1px)' },
+      { opacity: 0 },
       { opacity: 1, offset: .14 },
-      { backdropFilter: frost, offset: handoff * .82 },
-      { opacity: 1, backdropFilter: frost, offset: handoff },
-      { opacity: 0, backdropFilter: frost, offset: handoff + .05 },
-      { opacity: 0, backdropFilter: 'none', offset: handoff + .06 },
-      { opacity: 0, backdropFilter: 'none' },
+      { opacity: 1, offset: handoff },
+      { opacity: 0, offset: handoff + .05 },
+      { opacity: 0 },
     ], timing),
     backdrop.animate([
       { opacity: 0, easing: 'ease-in-out' }, { opacity: 1, offset: handoff }, { opacity: 1 },

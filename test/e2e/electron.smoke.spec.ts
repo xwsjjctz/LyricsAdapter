@@ -100,8 +100,7 @@ interface FocusEntranceProbe {
   initialBackdropPixel: number[] | null;
   pageSettleBackdropPixel: number[] | null;
   pageSettleSampleScheduled: boolean;
-  underlyingBlurObserved: boolean;
-  underlyingBlurFilter: string | null;
+  expansionFilter: string | null;
 }
 
 interface FocusBreathingSample {
@@ -409,8 +408,7 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
         initialBackdropPixel: null,
         pageSettleBackdropPixel: null,
         pageSettleSampleScheduled: false,
-        underlyingBlurObserved: false,
-        underlyingBlurFilter: null,
+        expansionFilter: null,
       };
       probeWindow.__focusEntranceProbe = probe;
 
@@ -449,12 +447,9 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
           }, 450);
         }
 
-        const underlyingBlur = document.querySelector<HTMLElement>('.focus-expanding-glass');
-        if (underlyingBlur && !probe.underlyingBlurObserved) {
-          const style = getComputedStyle(underlyingBlur);
-          probe.underlyingBlurObserved = true;
-          probe.underlyingBlurFilter = style.getPropertyValue('backdrop-filter')
-            || style.getPropertyValue('-webkit-backdrop-filter');
+        const tint = document.querySelector<HTMLElement>('.focus-expanding-glass');
+        if (tint && probe.expansionFilter === null) {
+          probe.expansionFilter = getComputedStyle(tint).backdropFilter;
         }
 
         const canvas = overlay.querySelector<HTMLCanvasElement>('canvas');
@@ -509,8 +504,7 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
     const entranceProbe = await page.evaluate(() =>
       (window as typeof window & { __focusEntranceProbe?: FocusEntranceProbe })
         .__focusEntranceProbe ?? null);
-    expect(entranceProbe?.underlyingBlurObserved).toBe(true);
-    expect(entranceProbe?.underlyingBlurFilter).toMatch(/blur\([^)]+\)/);
+    expect(entranceProbe?.expansionFilter).toBe('none');
     await expect.poll(() => page!.evaluate(() =>
       (window as typeof window & { __focusEntranceProbe?: FocusEntranceProbe })
         .__focusEntranceProbe?.pageSettleBackdropPixel ?? null), { timeout: 2_000 })
