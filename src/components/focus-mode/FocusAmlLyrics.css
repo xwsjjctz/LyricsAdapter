@@ -9,7 +9,6 @@
   min-height: 0;
   cursor: grab;
   color: var(--amll-lp-color);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
   font-size: var(--amll-lp-font-size);
   font-synthesis: none;
   font-kerning: normal;

@@ -21,8 +21,8 @@ and missing/outdated native bridges retain the existing web controls.
   cover artwork separately, so the frequent playback clock payload stays small.
 - `native/macos-statusbar-native/src/playerControlbar.mm` owns the main bar's
   `NSGlassEffectView`, artwork, labels, SF Symbol buttons and a native seek slider.
-  Hovering the volume button grows an Apple Music-style volume disclosure toward
-  the right, temporarily covering the playback-mode control;
+  Hovering the volume button reveals a vertical volume capsule 8 pt above
+  the bar, centred on the speaker;
   native actions remain intents handled by the existing React player controller.
 - The view is centered relative to the native content bounds, follows window
   resizing and scales with FocusMode. Its transparent host passes hits outside
@@ -71,23 +71,20 @@ keep the web `SettingsView`.
 
 ## Color decisions
 
-FocusMode and the main bar share `NSGlassEffectViewStyleClear`, a minimal neutral
-tint and the same restrained directional highlight. This keeps both controls on a
-consistent high-transparency material while preserving the system lensing behavior.
-Its compact 350 × 96 pt geometry and 68 pt volume slider are unchanged. Labels and
-ordinary controls use semantic monochrome colors; the active playback mode uses the system
-accent. Avoid independently tinting every control or matching colored labels to
-similar colors in the artwork.
+FocusMode uses Clear glass with a faint neutral tint. The main bar and its
+volume capsule use Regular glass tinted black or white at 30%. The palette and
+settings use Regular glass at 36% black or 42% white. The playlist switcher
+uses Clear glass at 30% over a 6 px blur confined to the panel. The two bars
+have a directional rim; their labels use semantic colours and the active
+playback mode uses the system accent.
 
-The main playback bar is a single native `NSGlassEffectView` on macOS 26+. Its
-supported `contentView` contains the cover/focus button, truncated title and artist,
-transport and playback-mode buttons, time labels, seek slider, volume slider and
-mute button. The seek slider has no secondary glass backing. A restrained directional highlight rim reinforces the native glass edge without
-replacing the system material. The 720 × 72 pt DOM anchor controls placement and transition geometry;
-the web control tree is not left underneath the refractive material. Artwork is
-fetched and resized in the main process only when its URL changes. Reduced
-transparency receives an opaque semantic backing from AppKit. Other platforms and
-native startup/update failures retain the existing themed Web layout.
+The main playback bar is a single native `NSGlassEffectView` on macOS 26+.
+Its `contentView` contains the cover/focus button, synchronized title and
+artist marquees, transport and mode buttons, time labels, seek slider and
+volume button. The 720 × 72 pt DOM anchor controls placement and transition
+geometry; the web control tree is not left underneath the refractive material.
+Artwork is fetched and resized in the main process only when its URL changes.
+Reduced transparency receives an opaque semantic backing from AppKit.
 
 The library scrolls behind the macOS floating bar. A shared 102 px bottom inset
 (panel height + bottom gap + clearance) is included in real/virtual list padding,
@@ -109,6 +106,21 @@ FocusMode surface uses the original standard system material.
 References: [Apple Color guidance](https://developer.apple.com/design/human-interface-guidelines/color),
 [Materials](https://developer.apple.com/design/human-interface-guidelines/materials),
 [NSGlassEffectView](https://developer.apple.com/documentation/appkit/nsglasseffectview).
+
+## Windows visual counterpart
+
+Windows keeps its Fluent layout, Material icons, lyrics and playback controls.
+Only the backing uses the live Chromium backdrop. The Regular bars, palette,
+settings and playlist switcher use a refractive edge; the lyrics bar retains
+its original Clear profile. There is no native overlay or screen capture.
+
+`scripts/generateGlassLens.cpp` produces `assets/glass-lens.png` offline
+(see its header for the MSVC commands). Each tile stores inward displacement
+in red/green and rim opacity in blue. `src/components/ui/LiquidGlass.tsx`
+stretches the straight edges and caches one encoded map per surface. Normal
+builds use the checked-in PNG; no new native runtime is required. Compare the
+Windows screenshots in `test-results/electron/` after running
+`npm run test:e2e:run -- electron.windows-glass.spec.ts`.
 
 ## Verification
 

@@ -7,6 +7,7 @@ import { useDocumentDarkMode, useNativePalette } from '../../hooks/useNativePale
 import type { NativePaletteAction } from '../../types/nativePalette';
 import { dispatchForwardedShortcut, toNativePaletteState } from './nativePaletteState';
 import { usePaletteItems, type PaletteItem, type PaletteLibrarySources } from './usePaletteItems';
+import { useWindowsPanelGlass } from '../ui/LiquidGlass';
 import TrackMenu, { type TrackMenuPosition } from '../TrackMenu';
 import { buildTrackMenuItems, downloadQualityOf } from '../../domain/trackMenuItems';
 import { themeManager } from '../../services/themes/themeManager';
@@ -31,6 +32,8 @@ export default function CommandPalette({ palette = commandPalette, commands, lib
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const glass = useWindowsPanelGlass(panelRef, state.open, 'sheet');
   const backdropRef = useRef<HTMLDivElement>(null);
   // Context menu of an online result; `trackId` holds the row key.
   const [rowMenu, setRowMenu] = useState<TrackMenuPosition | null>(null);
@@ -167,12 +170,15 @@ export default function CommandPalette({ palette = commandPalette, commands, lib
     <>
     <div className="command-palette-backdrop" data-controlbar-passthrough onMouseDown={palette.close}>
       <div
-        className="command-palette"
+        ref={panelRef}
+        className={'command-palette' + glass.className}
+        style={glass.style}
         role="dialog"
         aria-modal="true"
         aria-label={t('palette.label')}
         onMouseDown={event => event.stopPropagation()}
       >
+        {glass.filter}
         <div className="command-palette__header">
           <div className="command-palette__modes" role="tablist" aria-label={t('palette.modeLabel')}>
             {PALETTE_MODES.map(mode => (

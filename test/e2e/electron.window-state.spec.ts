@@ -72,6 +72,8 @@ test('restores custom window sizes across exits and applies macOS menu presets w
       await page.keyboard.press('ControlOrMeta+Enter');
       const focus = page.locator('.focus-mode-overlay');
       await expect.poll(async () => Math.abs((await focus.boundingBox())!.y)).toBeLessThan(.5);
+      await expect(focus).toHaveAttribute('data-presented', 'true');
+      await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
       await expect(focus.locator('.focus-mode-content')).toHaveCSS('opacity', '1');
       await choose('landscape'); await expect.poll(size).toEqual(await fitted(1200, 800));
       await expect(focus).toHaveAttribute('data-focus-layout', 'landscape');

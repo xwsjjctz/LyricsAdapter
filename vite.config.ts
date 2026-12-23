@@ -52,6 +52,8 @@ export default defineConfig(({ mode }) => {
             entry: 'electron/main.ts',
             vite: {
               build: {
+                // Bundled JS packages don't ship their node_modules directories.
+                license: { fileName: 'licenses/main.md' },
                 outDir: 'dist-electron',
                 sourcemap: isElectronDebug,
                 rollupOptions: {
@@ -89,6 +91,7 @@ export default defineConfig(({ mode }) => {
             entry: 'electron/plugin-host/pluginHost.ts',
             vite: {
               build: {
+                license: { fileName: 'licenses/plugin-host.md' },
                 outDir: 'dist-electron',
                 sourcemap: isElectronDebug,
                 rollupOptions: {
@@ -120,6 +123,7 @@ export default defineConfig(({ mode }) => {
         // Output must land at repo-root dist/ — windowManager.ts, appProtocol.ts
         // and electron-builder extraResources all reference <root>/dist.
         outDir: path.resolve(__dirname, 'dist'),
+        license: { fileName: 'licenses/renderer.md' },
         chunkSizeWarningLimit: 2000,
         // Use esbuild for CSS minification. Vite's default ('lightningcss'
         // when installed) strips the standard `backdrop-filter` and keeps only

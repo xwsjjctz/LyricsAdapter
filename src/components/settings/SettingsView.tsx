@@ -1,5 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useWindowsPanelGlass } from '../ui/LiquidGlass';
 import ShortcutsSettings from './ShortcutsSettings';
 import { useSectionScroll } from './hooks/useSectionScroll';
 import { useWebdavSettings } from './hooks/useWebdavSettings';
@@ -49,6 +50,7 @@ export default function SettingsView({ initialSection = 'general', initialBlock 
   // the dot shows one is waiting.
   const unsaved: Partial<Record<SettingsSectionId, boolean>> = { cloud: webdav.isDirty || gdrive.isDirty };
   const sheetRef = useRef<HTMLDivElement>(null);
+  const glass = useWindowsPanelGlass(sheetRef, true, 'sheet');
   const contentRef = useRef<HTMLDivElement>(null);
   const { active, scrollTo } = useSectionScroll(contentRef, SECTION_IDS, initialSection);
 
@@ -88,7 +90,8 @@ export default function SettingsView({ initialSection = 'general', initialBlock 
     <div className="settings-sheet-backdrop" data-settings-material={usePaletteMaterial ? 'palette' : undefined} data-controlbar-passthrough onMouseDown={onClose}>
       <div
         ref={sheetRef}
-        className="settings-sheet"
+        className={'settings-sheet' + glass.className}
+        style={glass.style}
         role="dialog"
         aria-modal="true"
         aria-label={t('settings.title')}
@@ -96,6 +99,7 @@ export default function SettingsView({ initialSection = 'general', initialBlock 
         onMouseDown={event => event.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
+        {glass.filter}
         <header className="settings-sheet__header">
           <h1 className="settings-sheet__title">{t('settings.title')}</h1>
           <nav aria-label={t('settings.title')} className="settings-sheet__tabs no-scrollbar">

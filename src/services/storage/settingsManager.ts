@@ -1,4 +1,5 @@
 import { logger } from '../logger';
+import { getDesktopAPI } from '../desktopAdapter';
 import { appStorage } from './appStorage';
 import type { OnlineSource as OnlineMusicSource } from '../online/onlineMusicProvider';
 import { MUSIC_SOURCE_ID } from '../../shared/onlineMusic';
@@ -47,7 +48,7 @@ class SettingsManager {
   private focusAmlLyricsEnabled: boolean = true;
   private focusEnhancedFontEnabled = false;
   private focusAmllBackgroundEnabled = false;
-  private focusGlassExpansion = true;
+  private focusGlassExpansion: boolean | undefined;
   private focusAmlLyricsDurableValue: boolean = true;
   private focusAmlLyricsPersistenceQueue: Promise<void> = Promise.resolve();
   private listeners: Set<Listener> = new Set();
@@ -74,7 +75,7 @@ class SettingsManager {
       this.focusAmlLyricsEnabled = true;
       this.focusEnhancedFontEnabled = false;
       this.focusAmllBackgroundEnabled = false;
-      this.focusGlassExpansion = true;
+      this.focusGlassExpansion = undefined;
       this.focusAmlLyricsDurableValue = true;
 
       this.downloadPath = appStorage.getItem(DOWNLOAD_PATH_KEY) || '';
@@ -137,7 +138,10 @@ class SettingsManager {
       this.focusAmlLyricsDurableValue = this.focusAmlLyricsEnabled;
       this.focusEnhancedFontEnabled = appStorage.getItem(FOCUS_ENHANCED_FONT_ENABLED_KEY) === 'true';
       this.focusAmllBackgroundEnabled = appStorage.getItem(FOCUS_AMLL_BACKGROUND_ENABLED_KEY) === 'true';
-      this.focusGlassExpansion = appStorage.getItem(FOCUS_GLASS_EXPANSION_KEY) !== 'false';
+      const glassExpansion = appStorage.getItem(FOCUS_GLASS_EXPANSION_KEY);
+      if (glassExpansion === 'true' || glassExpansion === 'false') {
+        this.focusGlassExpansion = glassExpansion === 'true';
+      }
     } catch (error) {
       logger.error('[SettingsManager] Failed to load from settings store:', error);
     }
@@ -336,7 +340,8 @@ class SettingsManager {
   }
 
   getFocusGlassExpansion(): boolean {
-    return this.focusGlassExpansion;
+    // Keep the experimental reveal opt-in on Windows without overwriting a saved choice.
+    return this.focusGlassExpansion ?? (getDesktopAPI()?.platform !== 'win32');
   }
 
   setFocusGlassExpansion(enabled: boolean): Promise<boolean> {

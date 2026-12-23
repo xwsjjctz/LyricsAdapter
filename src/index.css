@@ -1,4 +1,4 @@
-@import "material-symbols/rounded.css";
+@import "./styles/materialSymbols.css";
 @import "./styles/ui.css";
 @import "./styles/wall.css";
 @import "./styles/libraryList.css";
@@ -98,8 +98,8 @@ html.electron[data-window-effect='translucent'] #root {
   transition: none;
 }
 
-:root.theme-is-transitioning body [data-focus-transition="drawer"] { transition: transform 600ms ease-in-out; }
-:root.theme-is-transitioning body [data-focus-transition="drawer"] .focus-mode-content { transition: opacity 600ms ease-in-out; }
+:root.theme-is-transitioning body [data-focus-transition="drawer"] { transition: transform 600ms var(--focus-drawer-ease); }
+:root.theme-is-transitioning body [data-focus-transition="drawer"] .focus-mode-content { transition: opacity 600ms var(--focus-drawer-ease); }
 
 .theme-preview-card,
 .theme-preview-color {

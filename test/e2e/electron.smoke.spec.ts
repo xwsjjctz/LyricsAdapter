@@ -100,8 +100,7 @@ interface FocusEntranceProbe {
   initialBackdropPixel: number[] | null;
   pageSettleBackdropPixel: number[] | null;
   pageSettleSampleScheduled: boolean;
-  underlyingBlurObserved: boolean;
-  underlyingBlurFilter: string | null;
+  expansionFilter: string | null;
 }
 
 interface FocusBreathingSample {
@@ -163,7 +162,9 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
     [secondFixtureTrackId]: `data:image/png;base64,${makeLargeCoverFixture(64, 64, secondCoverColor).toString('base64')}`,
   };
   await mkdir(coversDirectory, { recursive: true });
+  await mkdir(path.join(isolatedHome, '.la'), { recursive: true });
   await Promise.all([
+    writeFile(path.join(isolatedHome, '.la/settings.json'), JSON.stringify({ la_focus_glass_expansion: 'true' })),
     writeFile(
       path.join(coversDirectory, `${fixtureTrackId}.png`),
       makeLargeCoverFixture(640, 640, firstCoverColor),
@@ -303,7 +304,7 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
     }
 
     if (process.platform === 'win32') {
-      // Windows taskbar lyrics now live in a separate C# WPF process. Ensure
+      // Windows taskbar lyrics now live in a separate host process. Ensure
       // Electron no longer creates the Chromium overlay that previously owned
       // this title; native host behavior is covered by the Windows build job.
       const chromiumTaskbarWindows = await electronApp.evaluate(({ BrowserWindow }) => (
@@ -407,8 +408,7 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
         initialBackdropPixel: null,
         pageSettleBackdropPixel: null,
         pageSettleSampleScheduled: false,
-        underlyingBlurObserved: false,
-        underlyingBlurFilter: null,
+        expansionFilter: null,
       };
       probeWindow.__focusEntranceProbe = probe;
 
@@ -447,12 +447,9 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
           }, 450);
         }
 
-        const underlyingBlur = document.querySelector<HTMLElement>('.focus-expanding-glass');
-        if (underlyingBlur && !probe.underlyingBlurObserved) {
-          const style = getComputedStyle(underlyingBlur);
-          probe.underlyingBlurObserved = true;
-          probe.underlyingBlurFilter = style.getPropertyValue('backdrop-filter')
-            || style.getPropertyValue('-webkit-backdrop-filter');
+        const tint = document.querySelector<HTMLElement>('.focus-expanding-glass');
+        if (tint && probe.expansionFilter === null) {
+          probe.expansionFilter = getComputedStyle(tint).backdropFilter;
         }
 
         const canvas = overlay.querySelector<HTMLCanvasElement>('canvas');
@@ -507,8 +504,7 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
     const entranceProbe = await page.evaluate(() =>
       (window as typeof window & { __focusEntranceProbe?: FocusEntranceProbe })
         .__focusEntranceProbe ?? null);
-    expect(entranceProbe?.underlyingBlurObserved).toBe(true);
-    expect(entranceProbe?.underlyingBlurFilter).toMatch(/blur\([^)]+\)/);
+    expect(entranceProbe?.expansionFilter).toBe('none');
     await expect.poll(() => page!.evaluate(() =>
       (window as typeof window & { __focusEntranceProbe?: FocusEntranceProbe })
         .__focusEntranceProbe?.pageSettleBackdropPixel ?? null), { timeout: 2_000 })
@@ -564,6 +560,8 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
       return {
         widthRatio: canvas.width / (window.innerWidth + 200),
         heightRatio: canvas.height / (window.innerHeight + 200),
+        pixels: canvas.width * canvas.height,
+        expectedScale: Math.min(.5, Math.sqrt(512_000 / ((innerWidth + 200) * (innerHeight + 200)))),
         cssFilter: canvas.style.filter,
         centerRgba: rgbaAt(centerX, centerY),
         alpha: {
@@ -575,8 +573,12 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
         },
       };
     });
-    expect(canvasMetrics.widthRatio).toBeLessThanOrEqual(0.51);
-    expect(canvasMetrics.heightRatio).toBeLessThanOrEqual(0.51);
+    // Windows halves each backing dimension, not the displayed cover.
+    const scaleFactor = process.platform === 'win32' ? .5 : 1;
+    expect(canvasMetrics.pixels).toBeLessThanOrEqual(512_000 * scaleFactor ** 2);
+    const expectedScale = canvasMetrics.expectedScale * scaleFactor;
+    expect(canvasMetrics.widthRatio).toBeCloseTo(expectedScale, 2);
+    expect(canvasMetrics.heightRatio).toBeCloseTo(expectedScale, 2);
     expect(canvasMetrics.cssFilter).toBe('');
     for (const [sample, alpha] of Object.entries(canvasMetrics.alpha)) {
       expect(alpha, `Focus backdrop ${sample} alpha`).toBeGreaterThanOrEqual(250);
@@ -776,8 +778,8 @@ test('boots built renderer through Electron preload and IPC', async ({}, testInf
         },
       };
     });
-    expect(finalBreathingCanvasMetrics.widthRatio).toBeCloseTo(0.5, 2);
-    expect(finalBreathingCanvasMetrics.heightRatio).toBeCloseTo(0.5, 2);
+    expect(finalBreathingCanvasMetrics.widthRatio).toBeCloseTo(expectedScale, 2);
+    expect(finalBreathingCanvasMetrics.heightRatio).toBeCloseTo(expectedScale, 2);
     for (const [sample, alpha] of Object.entries(finalBreathingCanvasMetrics.alpha)) {
       expect(alpha, `Settled Focus backdrop ${sample} alpha`).toBeGreaterThanOrEqual(250);
     }

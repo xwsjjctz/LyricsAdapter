@@ -116,15 +116,15 @@ npx cross-env MEMORY_BENCHMARK_LYRICS_RENDERER=amll MEMORY_BENCHMARK_LYRIC_LINES
 
 这是趋势基准，不设置固定 MB 通过线。Windows 优先观察 `privateBytes`，其他平台观察工作集；由于 macOS 内存压缩和平台进程统计口径不同，不应把任务管理器与活动监视器的总数直接作为回归结论。判断泄漏时重点查看多轮 `post-focus-*` 是否持续阶梯式增长。
 
-Electron 的进程总量不包含通过 stdio 启动的 WPF TaskbarHost。报告 schema 2
+Electron 的进程总量不包含通过 stdio 启动的独立 TaskbarHost。报告 schema 2
 另外输出 `taskbarPrivateMb`、`taskbarPrivateWorkingSetMb` 和
 `totalWithTaskbarPrivateMb`；辅助进程按当前测试主进程 PID 筛选，不计入其他安装版。
 Windows CIM 查询被权限限制时，报告明确标为 `unavailable`，汇总为 `null`，不会伪装成零占用。
 私有工作集是驻留物理内存，不能和私有提交量直接相加。
 `MEMORY_BENCHMARK_RECOVERY_MS` 可调整末尾回收等待（默认 30000，最大 60000）。
 
-Windows TaskbarHost 保持未压缩的单文件程序集，避免启动时将压缩程序集解压到私有内存；
-安装包仍使用原有压缩。独立 EXE 会增大，下载体积应以最终安装包测量为准。
+Windows 默认构建独立 Win32 宿主，静态链接 MSVC 运行库，不携带 .NET Desktop Runtime。
+对比时用同一个显示器、DPI 和播放状态；分别记录 `ready`、首次 `attached` 与稳定后的私有内存。
 
 可以通过环境变量增加稳定时间或轮数，例如：
 
@@ -133,6 +133,39 @@ npx cross-env MEMORY_BENCHMARK_CYCLES=8 MEMORY_BENCHMARK_SETTLE_MS=5000 npm run 
 ```
 
 构建产物没有变化时可执行 `npm run test:memory:run` 跳过重新构建。
+
+## Windows 包体与图标字体
+
+```bash
+npm run electron:build:win -- --publish never
+npm run size:win                       # 默认读取 release/ 下的 x64 安装包和 win-unpacked
+npm run size:win -- release/before release/after  # 也可传入多个完整打包输出目录
+```
+
+对比时使用相同的锁定 Electron 版本、架构和任务栏宿主。安装包大小和解包文件总大小是两种口径，
+不能把 `win-unpacked` 下的文件大小直接当作下载量。开启差分更新时，当前 electron-builder
+会把应用归档固定为非固实、`normal` 压缩。可用下面的命令复用同一目录，仅对比安装器：
+
+```bash
+npx --no-install electron-builder --win --x64 --publish never --prepackaged=release/win-unpacked -c.compression=maximum -c.directories.output=release/maximum
+```
+
+- Vite 已内联的 JS 库放在 `devDependencies`，许可证由 Vite 输出到 `dist/licenses` 和 `dist-electron/licenses`。新增外部依赖时检查所有 Electron 入口和动态加载，原生模块仍须通过 `dependencies` 或 `optionalDependencies` 随包分发。
+- 正常构建直接使用仓库中的 [Rounded 字体子集](../assets/material-symbols-rounded.woff2)，无需 Python。新增图标或升级 `material-symbols` 后，安装 [uv](https://docs.astral.sh/uv/) 并在 `npm ci` 后运行 `npm run assets:icons`，将字体一同提交。脚本扫描 `src` 的字符串和 JSX 文本；运行时拼接的名称须加入 [EXTRA_ICONS](../scripts/subsetMaterialSymbols.py)。`npm run assets:icons -- --check` 只校验，不改文件。
+### Windows 任务栏歌词宿主
+
+[Win32 宿主](../native/windows-taskbar-host/win32/) 使用系统 Direct2D、DirectWrite、WIC、WinHTTP 和 ICU（`icu.dll`，Windows 10 1903 起），沿用 [stdio v2 协议](../electron/native/windowsTaskbarHost.ts)。安装 Visual Studio 2022 或更新版本的“使用 C++ 的桌面开发”、MSVC x64/x86 工具和近期 Windows SDK；交叉编译 ARM64 还需对应的 MSVC ARM64 工具。无需单独启动开发者命令行。
+
+```bash
+npm run native:build:taskbar-host -- --arch=x64
+npm run native:test:taskbar-host -- --verify-protocol
+npm run native:test:taskbar-host -- --manual-position=0.25
+npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
+```
+
+`attached` 验证的是 HWND 挂载而非桌面合成。像素测试需要主屏上的水平任务栏可见且有足够空位；退出全屏、关闭自动隐藏后再测。打包版可设置 `LYRICS_ADAPTER_E2E_EXECUTABLE_PATH` 为 `win-unpacked/LyricsAdapter.exe` 的绝对路径。另需检查拖动与恢复自动、不同 DPI、多显示器、Explorer 重启、锁屏恢复以及离线封面。
+
+需要对照或回退时，安装 .NET 8 SDK，在整个构建命令前设置 `LYRICS_ADAPTER_TASKBAR_HOST=wpf`，例如 `npx cross-env LYRICS_ADAPTER_TASKBAR_HOST=wpf npm run electron:build:win -- --publish never`。取消变量后重新构建即可切回 Win32。两种实现使用同一个发布路径，每个包只含选定的一个 EXE。
 
 ## macOS 签名、公证与应用内更新
 

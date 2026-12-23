@@ -139,7 +139,7 @@ describe('WindowsTaskbarLyricsService', () => {
 
     expect(harness.launchHost).not.toHaveBeenCalled();
     expect(loggerMocks.error).toHaveBeenCalledWith(
-      '[WindowsTaskbarLyrics] C# taskbar host is unavailable:',
+      '[WindowsTaskbarLyrics] taskbar host is unavailable:',
       'C:\\LyricsAdapter\\native\\LyricsAdapter.TaskbarHost.exe',
     );
   });
@@ -365,7 +365,7 @@ describe('WindowsTaskbarLyricsService', () => {
 
     harness.callbacks[0]!.onExit(0, null);
     expect(loggerMocks.warn).not.toHaveBeenCalledWith(
-      '[WindowsTaskbarLyrics] C# taskbar host exited:',
+      '[WindowsTaskbarLyrics] taskbar host exited:',
       expect.anything(),
     );
   });

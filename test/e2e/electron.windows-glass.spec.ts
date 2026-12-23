@@ -43,7 +43,8 @@ test('Windows glass samples the live page, keeps native proportions and routes b
   delete env['ELECTRON_RUN_AS_NODE'];
   let app: ElectronApplication | undefined;
   try {
-    app = await electron.launch({ cwd: root, args: [`--user-data-dir=${userData}`, repo], env });
+    // The live-backdrop probe waits for real animation frames, even on a covered desktop.
+    app = await electron.launch({ cwd: root, args: ['--disable-backgrounding-occluded-windows', `--user-data-dir=${userData}`, repo], env });
     const page = await app.firstWindow();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.getParentWindow())!.setContentSize(1200, 800));
     const errors: string[] = [];
@@ -84,6 +85,28 @@ test('Windows glass samples the live page, keeps native proportions and routes b
     // The rim starts from LAGlassHighlightView's top stop.
     expect(await main.evaluate(node => getComputedStyle(node, '::after').backgroundImage)).toContain('rgba(255, 255, 255, 0.24)');
     await page.screenshot({ path: testInfo.outputPath('windows-regular.png') });
+
+    // Capture the same in-window panels as the AppKit probes. Only the
+    // panel blurs the wall; keyboard focus stays with its real controls.
+    const panel = page.locator('.windows-panel-glass');
+    for (const surface of ['palette', 'settings', 'switcher'] as const) {
+      if (surface === 'switcher') {
+        await page.keyboard.down('Control');
+        await page.keyboard.press('Backquote');
+      } else {
+        await page.keyboard.press(surface === 'palette' ? 'Control+k' : 'Control+,');
+      }
+      await expect(panel).toBeVisible();
+      await expect(panel).toHaveCSS('border-radius', '8px');
+      await expect(panel).toHaveCSS('backdrop-filter', /url\(/);
+      await expect(panel.locator('..')).toHaveCSS('backdrop-filter', 'none');
+      if (surface === 'palette') await expect(panel.getByRole('combobox')).toBeFocused();
+      if (surface === 'switcher') await expect(panel.getByRole('listbox')).toBeFocused();
+      await page.screenshot({ path: testInfo.outputPath(`windows-${surface}.png`), animations: 'disabled' });
+      await page.keyboard.press('Escape');
+      if (surface === 'switcher') await page.keyboard.up('Control');
+      await expect(panel).toHaveCount(0);
+    }
 
     const filterId = await main.evaluate(node => getComputedStyle(node, '::before').backdropFilter.match(/#([^"\)]+)/)![1]!);
     const originalMap = await page.locator(`[id="${filterId}"] feImage`).getAttribute('href');
@@ -138,7 +161,12 @@ test('Windows glass samples the live page, keeps native proportions and routes b
     await main.getByTestId('main-play-button').click();
     await expect.poll(async () => (await audioState()).paused).toBe(true);
 
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.keyboard.press('ControlOrMeta+Enter');
+    const overlay = page.locator('.focus-mode-overlay');
+    await expect(overlay).toHaveAttribute('data-focus-transition', 'drawer');
+    await expect(overlay).toHaveCSS('transition-duration', '0.6s');
+    await expect(overlay).toHaveCSS('transition-timing-function', 'cubic-bezier(0.4, 0, 0.2, 1)');
     const focus = page.getByTestId('focus-web-controls');
     await expect(focus).toHaveAttribute('data-glass-material', 'clear');
     await focus.hover(); await expect(focus).toHaveCSS('opacity', '1');
@@ -245,6 +273,9 @@ test('Windows glass samples the live page, keeps native proportions and routes b
     await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
     expect(await main.evaluate(node => getComputedStyle(node, '::before').backdropFilter)).toBe('none');
     await expect(popup).toHaveCSS('backdrop-filter', 'none');
+    await page.keyboard.press('Control+k');
+    await expect(panel).toHaveCSS('backdrop-filter', 'none');
+    await page.keyboard.press('Escape');
     await cdp.detach();
     expect(errors).toEqual([]);
   } finally {

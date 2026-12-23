@@ -95,12 +95,6 @@ jobs:
         with:
           python-version: '3.x'
 
-      - name: Setup .NET for Windows taskbar host
-        if: runner.os == 'Windows'
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '8.0.x'
-
       - name: Install dependencies
         run: npm ci
 
@@ -127,6 +121,10 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npm run electron:build:win -- --publish never
+
+      - name: Report Windows package size
+        if: runner.os == 'Windows'
+        run: npm run size:win
 
       - name: Verify release artifacts and update metadata
         if: runner.os == 'Windows' || steps.mac_signing.outputs.signed == 'true'

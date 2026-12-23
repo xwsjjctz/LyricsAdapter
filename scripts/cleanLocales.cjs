@@ -36,10 +36,10 @@ function verifyWindowsTaskbarHost(context) {
     'LyricsAdapter.TaskbarHost.exe',
   )
   if (!fs.existsSync(executablePath)) {
-    throw new Error(`[cleanLocales] Missing packaged C# taskbar host: ${executablePath}`)
+    throw new Error(`[cleanLocales] Missing packaged Windows taskbar host: ${executablePath}`)
   }
 
-  console.log(`[cleanLocales] C# taskbar host ready for ${String(context.arch)}`)
+  console.log(`[cleanLocales] Windows taskbar host ready for ${String(context.arch)}`)
 }
 
 function cleanMacosStatusbarNative(appOutDir) {

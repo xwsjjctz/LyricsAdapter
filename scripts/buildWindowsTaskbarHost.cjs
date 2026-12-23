@@ -20,9 +20,11 @@ function readArchArgument() {
   return index >= 0 ? process.argv[index + 1] : process.arch;
 }
 
+const implementation = process.env.LYRICS_ADAPTER_TASKBAR_HOST || 'win32';
+if (!['win32', 'wpf'].includes(implementation)) throw new Error(`Unknown taskbar host: ${implementation}`);
 const targetArch = readArchArgument();
 const architecture = ARCHITECTURES[targetArch];
-if (!architecture) {
+if (!Object.hasOwn(ARCHITECTURES, targetArch)) {
   console.error(`[TaskbarHost] Unsupported Windows architecture: ${targetArch}`);
   process.exit(1);
 }
@@ -40,14 +42,14 @@ function collectSourceFiles(directory) {
     if (['bin', 'obj', 'publish'].includes(entry.name)) continue;
     const entryPath = path.join(directory, entry.name);
     if (entry.isDirectory()) files.push(...collectSourceFiles(entryPath));
-    else if (/\.(?:cs|csproj|xaml|manifest)$/iu.test(entry.name)) files.push(entryPath);
+    else if (/\.(?:cs|csproj|xaml|manifest|h|cpp|cmd)$/iu.test(entry.name)) files.push(entryPath);
   }
   return files.sort();
 }
 
 function sourceHash() {
   const hash = crypto.createHash('sha256');
-  for (const sourcePath of collectSourceFiles(sourceRoot)) {
+  for (const sourcePath of [__filename, ...collectSourceFiles(sourceRoot)]) {
     hash.update(path.relative(sourceRoot, sourcePath));
     hash.update('\0');
     hash.update(fs.readFileSync(sourcePath));
@@ -83,13 +85,44 @@ function dotnetVersion() {
   return result.stdout.trim();
 }
 
-const sdkVersion = dotnetVersion();
+function visualStudio() {
+  const vswhere = path.join(process.env['ProgramFiles(x86)'] || process.env.ProgramFiles,
+    'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+  const component = targetArch === 'arm64' ? 'ARM64' : 'x86.x64';
+  const result = spawnSync(vswhere, [
+    '-latest', '-products', '*', '-version', '[17.0,)',
+    '-requires', `Microsoft.VisualStudio.Component.VC.Tools.${component}`, '-format', 'json', '-utf8',
+  ], { encoding: 'utf8', windowsHide: true });
+  const vs = result.status === 0 && JSON.parse(result.stdout.replace(/^\uFEFF/, ''))[0];
+  if (!vs) throw new Error(`Install Visual Studio 2022+ with MSVC ${component} and Windows SDK, or set LYRICS_ADAPTER_TASKBAR_HOST=wpf.`);
+  return vs;
+}
+
+function compileWin32(vs) {
+  const buildDir = path.join(sourceRoot, 'obj', 'win32', targetArch);
+  fs.mkdirSync(buildDir, { recursive: true });
+  const host = process.arch === 'arm64' ? 'arm64' : 'amd64';
+  const target = targetArch === 'arm64' ? 'arm64' : 'amd64';
+  const platform = host === target ? host : `${host}_${target}`;
+  const script = path.relative(buildDir, path.join(sourceRoot, 'win32', 'build.cmd'));
+  const result = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', `${script} ${platform}`], {
+    cwd: buildDir,
+    env: { ...process.env, LA_VCVARS: path.join(vs.installationPath, 'VC', 'Auxiliary', 'Build', 'vcvarsall.bat') },
+    stdio: 'inherit', windowsHide: true,
+  });
+  if (result.status === 0) fs.copyFileSync(path.join(buildDir, path.basename(executablePath)), executablePath);
+  return result;
+}
+
+const vs = implementation === 'win32' ? visualStudio() : null;
+const sdkVersion = vs ? vs.installationVersion : dotnetVersion();
 const hash = sourceHash();
 if (!FORCE_BUILD && readPeMachine(executablePath) === architecture.peMachine) {
   try {
     const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
     if (
-      metadata.arch === targetArch
+      metadata.implementation === implementation
+      && metadata.arch === targetArch
       && metadata.runtime === architecture.runtime
       && metadata.sdkVersion === sdkVersion
       && metadata.sourceHash === hash
@@ -103,8 +136,8 @@ if (!FORCE_BUILD && readPeMachine(executablePath) === architecture.peMachine) {
 }
 
 fs.mkdirSync(outputRoot, { recursive: true });
-console.log(`[TaskbarHost] Publishing self-contained WPF host for ${architecture.runtime}.`);
-const result = spawnSync('dotnet', [
+console.log(`[TaskbarHost] Building ${implementation} host for ${architecture.runtime}.`);
+const result = vs ? compileWin32(vs) : spawnSync('dotnet', [
   'publish',
   projectPath,
   '--configuration',
@@ -128,7 +161,7 @@ const result = spawnSync('dotnet', [
 });
 
 if (result.error) {
-  console.error('[TaskbarHost] Failed to start dotnet publish:', result.error);
+  console.error('[TaskbarHost] Failed to start host build:', result.error);
   process.exit(1);
 }
 if (result.status !== 0) process.exit(result.status ?? 1);
@@ -138,6 +171,7 @@ if (readPeMachine(executablePath) !== architecture.peMachine) {
 }
 
 fs.writeFileSync(metadataPath, `${JSON.stringify({
+  implementation,
   arch: targetArch,
   runtime: architecture.runtime,
   sdkVersion,

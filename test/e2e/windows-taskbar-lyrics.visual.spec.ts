@@ -360,7 +360,7 @@ test.describe('Windows taskbar lyrics visual surface', () => {
         trackId: 'windows-taskbar-visual-e2e',
         coverUrl: 'cover://windows-taskbar-visual-e2e.png',
         title: 'LyricsAdapter visual E2E',
-        artist: 'Native WPF host',
+        artist: 'Native taskbar host',
         line: "the maiden who's blessed",
         nextLine: 'This text must reach the composed desktop',
         lineCursor: null,
