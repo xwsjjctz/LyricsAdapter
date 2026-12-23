@@ -1,0 +1,24 @@
+# SwiftPM / Xcode local products and per-user state. Keep package sources and assets.
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcarchive/
+*.dSYM/
+*.app/
+*.dmg
+*.pkg
+.DS_Store
+
+# Local profiles, credentials and signing files
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.log
+/session.json
+/LocalData/

@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Native alternative to the flowing artwork effect. No WebGL or AMLL dependency.
+import SwiftUI
+import CoreImage
+
+struct FocusBackdrop: View {
+    @Environment(Player.self) private var player
+
+    let track: Track
+    var body: some View {
+        Group {
+            if player.preferences.flowingBackdrop == true {
+                FlowingArtwork(track: track)
+            } else {
+                GeometryReader { geo in
+                    ClassicBackdrop(track: track, size: geo.size, radius: player.preferences.blur)
+                }
+            }
+        }
+        .opacity(player.preferences.backdropOpacity ?? 1)
+        .background(Color.black)
+        .overlay(LinearGradient(colors: [.black.opacity(0.30), .clear, .black.opacity(0.50)],
+                                startPoint: .top, endPoint: .bottom))
+        .allowsHitTesting(false)
+    }
+}
+
+/// Match the canvas backing-store budget, not the Retina window size. A cached
+/// bitmap avoids applying a live full-window blur on every lyric animation frame.
+struct BackdropPlan: Equatable {
+    let size: CGSize
+    let scale: CGFloat
+    var width: Int { max(1, Int(size.width * scale)) }
+    var height: Int { max(1, Int(size.height * scale)) }
+
+    init(window: CGSize) {
+        size = CGSize(width: window.width + 200, height: window.height + 200)
+        scale = min(0.5, sqrt(512_000 / (size.width * size.height)))
+    }
+}
+
+private actor BackdropRenderer {
+    static let shared = BackdropRenderer()
+    private let context = CIContext(options: [.cacheIntermediates: false,
+                                             .workingColorSpace: NSNull()])
+
+    func render(_ track: Track, plan: BackdropPlan, blur: CGFloat) async -> CGImage? {
+        guard let image = await Artwork.shared.image(for: track, pixels: 256), !Task.isCancelled else { return nil }
+        let dest = CGRect(x: 0, y: 0, width: plan.width, height: plan.height)
+        let factor = max(dest.width / CGFloat(image.width), dest.height / CGFloat(image.height))
+        let scaled = CIImage(cgImage: image).transformed(by: .init(scaleX: factor, y: factor))
+        let fitted = scaled.transformed(by: .init(translationX: dest.midX - scaled.extent.midX,
+                                                   y: dest.midY - scaled.extent.midY))
+        let blurred = fitted.cropped(to: dest).clampedToExtent()
+            .applyingGaussianBlur(sigma: blur * plan.scale)
+            .cropped(to: dest)
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.5])
+        return context.createCGImage(blurred, from: dest)
+    }
+}
+
+private struct ClassicBackdrop: View {
+    let track: Track
+    let size: CGSize
+    let radius: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var paintedID: Track.ID?
+    @State private var previous: CGImage?
+    @State private var current: CGImage?
+    @State private var began: Double = 0
+
+    var body: some View {
+        let plan = BackdropPlan(window: size)
+        ZStack {
+            if let current {
+                if let previous {
+                    // Blend above a fully opaque base, not two fading layers.
+                    surface(previous)
+                    TimelineView(.animation) { _ in
+                        surface(current).opacity(progress)
+                    }
+                } else {
+                    surface(current)
+                }
+            } else {
+                // First opening can precede Core Image initialization. Use
+                // the bar thumbnail at 1/8 scale only until the bitmap is ready.
+                Cover(track: track, pixels: 128)
+                    .frame(width: plan.size.width / 8, height: plan.size.height / 8)
+                    .blur(radius: radius / 8, opaque: true)
+                    .saturation(1.5)
+                    .scaleEffect(8)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .overlay(.black.opacity(0.45))
+        .task(id: "\(plan.width):\(plan.height):\(radius):\(track.id)") {
+            if paintedID == track.id { try? await Task.sleep(for: .milliseconds(50)) }
+            guard !Task.isCancelled,
+                  let next = await BackdropRenderer.shared.render(track, plan: plan, blur: radius),
+                  !Task.isCancelled else { return }
+            let fade = current != nil && paintedID != track.id && !reduceMotion
+            previous = fade ? snapshot() : nil
+            current = next
+            paintedID = track.id
+            began = ProcessInfo.processInfo.systemUptime
+            guard fade else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { previous = nil }
+        }
+    }
+
+    private var progress: Double {
+        min(1, max(0, ProcessInfo.processInfo.systemUptime - began))
+    }
+
+    /// A third track can interrupt the one-second blend. Bake the visible
+    /// mixture only then, without retaining a growing stack of old covers.
+    private func snapshot() -> CGImage? {
+        guard let previous, let current, progress < 1,
+              let context = CGContext(data: nil, width: current.width, height: current.height,
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return current }
+        let rect = CGRect(x: 0, y: 0, width: current.width, height: current.height)
+        context.draw(previous, in: rect)
+        context.setAlpha(progress)
+        context.draw(current, in: rect)
+        return context.makeImage() ?? current
+    }
+
+    private func surface(_ image: CGImage) -> some View {
+        Image(decorative: image, scale: 1).resizable()
+            .frame(width: size.width + 200, height: size.height + 200)
+    }
+}
+
+private struct FlowingArtwork: View {
+    @Environment(Player.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    let track: Track
+    @State private var colors = Array(repeating: Color(white: 0.15), count: 9)
+
+    var body: some View {
+        // Only this small subtree observes the clock. No animation timer, and
+        // no continuous clock dependency while inactive or using Reduce Motion.
+        let animate = !reduceMotion && scenePhase == .active
+        let phase = animate ? Float(player.clock.time * 0.36) : 0
+        let beat = animate ? Float(player.clock.level * 0.05) : 0
+        let x = 0.5 + (0.20 + beat) * sin(phase)
+        let y = 0.5 + (0.18 + beat) * cos(phase * 0.83)
+        let points: [SIMD2<Float>] = [
+            [0, 0], [y, 0], [1, 0],
+            [0, x], [x, y], [1, 1 - x],
+            [0, 1], [1 - y, 1], [1, 1]
+        ]
+        return MeshGradient(width: 3, height: 3, points: points, colors: colors)
+            .saturation(1.6)
+            .task(id: track.id) {
+                guard let artwork = await Artwork.shared.image(for: track, pixels: 256), !Task.isCancelled else { return }
+                // Downsample once per song, not once per frame.
+                var pixels = [UInt8](repeating: 0, count: 36)
+                let rendered = pixels.withUnsafeMutableBytes { bytes -> Bool in
+                    guard let context = CGContext(data: bytes.baseAddress, width: 3, height: 3,
+                        bitsPerComponent: 8, bytesPerRow: 12, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                    context.interpolationQuality = .high
+                    context.draw(artwork, in: CGRect(x: 0, y: 0, width: 3, height: 3))
+                    return true
+                }
+                if rendered {
+                    colors = stride(from: 0, to: pixels.count, by: 4).map { i in
+                        Color(red: Double(pixels[i]) / 255, green: Double(pixels[i + 1]) / 255,
+                              blue: Double(pixels[i + 2]) / 255)
+                    }
+                }
+            }
+    }
+}
