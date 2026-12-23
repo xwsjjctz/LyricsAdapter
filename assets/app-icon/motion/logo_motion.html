@@ -1,0 +1,887 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LyricsAdapter — App Icon Motion</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      --bg: #faf8fc;
+      --bg-glow-1: rgba(255, 172, 210, 0.18);
+      --bg-glow-2: rgba(130, 185, 255, 0.16);
+      --surface: rgba(255, 255, 255, 0.72);
+      --border: rgba(94, 72, 130, 0.12);
+      --text-primary: #1a1626;
+      --text-secondary: #68607a;
+      --text-tertiary: #9a92ad;
+      --accent: #b86ef2;
+      --accent-strong: #9f52e8;
+      --speed-progress: 33.33%;
+    }
+
+    html.dark {
+      --bg: #111018;
+      --bg-glow-1: rgba(255, 146, 206, 0.14);
+      --bg-glow-2: rgba(88, 178, 255, 0.13);
+      --surface: rgba(255, 255, 255, 0.06);
+      --border: rgba(255, 255, 255, 0.12);
+      --text-primary: #f4f1fa;
+      --text-secondary: #a89fbe;
+      --text-tertiary: #736b88;
+      --accent: #d39bff;
+      --accent-strong: #c278ff;
+    }
+
+    html, body {
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", Arial, sans-serif;
+      transition: background 240ms ease, color 240ms ease;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1.5rem;
+      padding: 2rem 1.5rem;
+      background-image:
+        radial-gradient(600px 420px at 78% 18%, var(--bg-glow-1), transparent 70%),
+        radial-gradient(560px 440px at 22% 82%, var(--bg-glow-2), transparent 70%);
+    }
+
+    #logo-root {
+      width: min(72vw, 46vh, 716.8px);
+      aspect-ratio: 1 / 1;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: visible;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    #logo-root svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      overflow: visible;
+      text-rendering: geometricPrecision;
+    }
+
+    .atomic-motions {
+      display: flex;
+      gap: 1.5rem;
+      align-items: flex-end;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .atom {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .atom-stage {
+      width: 68px;
+      height: 68px;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    .atom-stage img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+      transform-origin: center;
+      pointer-events: none;
+    }
+
+    .atom-label {
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-tertiary);
+      white-space: nowrap;
+    }
+
+    .principles {
+      max-width: 760px;
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .pill {
+      font-size: 11px;
+      line-height: 1;
+      padding: 5px 10px;
+      border: 0.5px solid var(--border);
+      border-radius: 999px;
+      color: var(--text-secondary);
+      background: var(--surface);
+      white-space: nowrap;
+      transition: border-color 180ms ease, color 180ms ease, transform 180ms ease;
+    }
+
+    .pill.active {
+      border-color: var(--accent);
+      color: var(--accent-strong);
+      transform: translateY(-1px);
+    }
+
+    .controls {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    button {
+      font: 12px/1.2 inherit;
+      letter-spacing: 0.04em;
+      padding: 8px 16px;
+      border: 0.5px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--text-primary);
+      cursor: pointer;
+      transition: border-color 160ms ease, background 160ms ease, transform 120ms ease;
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    button.primary {
+      color: #ffffff;
+      background: linear-gradient(135deg, #f38bc8 0%, #a982f8 55%, #66b8fc 100%);
+      border-color: transparent;
+      box-shadow: 0 4px 14px rgba(169, 130, 248, 0.28);
+    }
+
+    .speed-control {
+      width: min(320px, 80vw);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 12px;
+      border: 0.5px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--text-secondary);
+    }
+
+    .speed-caption,
+    .speed-value {
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .speed-value {
+      min-width: 44px;
+      text-align: right;
+      color: var(--text-primary);
+      text-transform: none;
+      font-variant-numeric: tabular-nums;
+    }
+
+    input[type="range"] {
+      flex: 1;
+      min-width: 110px;
+      height: 22px;
+      appearance: none;
+      -webkit-appearance: none;
+      background: transparent;
+      cursor: grab;
+      accent-color: var(--accent);
+    }
+
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 3px;
+      border-radius: 999px;
+      background: linear-gradient(to right, var(--accent) 0%, var(--accent) var(--speed-progress), var(--border) var(--speed-progress), var(--border) 100%);
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      appearance: none;
+      -webkit-appearance: none;
+      width: 15px;
+      height: 15px;
+      margin-top: -6px;
+      border-radius: 50%;
+      border: 2px solid var(--bg);
+      background: var(--accent);
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.18);
+    }
+
+    .footer {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      text-align: center;
+      line-height: 1.6;
+    }
+
+    /* Chromeless deterministic QA / export mode */
+    .p2m-chromeless body {
+      padding: 0;
+      gap: 0;
+      background-image: none;
+    }
+
+    .p2m-chromeless #logo-root {
+      width: 100vmin;
+      height: 100vmin;
+      max-width: none;
+    }
+
+    .p2m-chromeless .atomic-motions,
+    .p2m-chromeless .principles,
+    .p2m-chromeless .controls,
+    .p2m-chromeless .footer {
+      display: none;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      /* LyricsAdapter App Icon — Motion Choreography (1700ms unified clock)
+       * Personality: Fluid, Luminous, Lyrical (Warm-Premium, Medium-Low Energy)
+       *
+       * NOTE: All easing functions inside @keyframes are written as literal cubic-bezier(...)
+       * values (never var()) to guarantee Chromium applies the exact subdivided curves.
+       */
+
+      :root {
+        --p2m-duration: 1700ms;
+        --p2m-ease-stage: cubic-bezier(0.16, 1, 0.3, 1);
+        --p2m-ease-ribbon-master: cubic-bezier(0.32, 0.0, 0.14, 1.0);
+        --p2m-ease-keys: cubic-bezier(0.22, 1, 0.36, 1);
+        --p2m-ease-settle: cubic-bezier(0.37, 0, 0.2, 1);
+      }
+
+      /* ── Act I: Background squircle tile gentle emergence (0ms -> 425ms) ── */
+      #background {
+        transform-origin: 512px 512px;
+        animation: p2m-tile-enter var(--p2m-duration) linear both;
+      }
+
+      @keyframes p2m-tile-enter {
+        0% {
+          opacity: 0;
+          transform: translateY(16px) scale(0.90);
+          animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); /* --p2m-ease-stage */
+        }
+        16.5% {
+          opacity: 1;
+          transform: translateY(-2px) scale(1.012);
+          animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); /* --p2m-ease-keys */
+        }
+        26% {
+          opacity: 1;
+          transform: translateY(0px) scale(1);
+          animation-timing-function: linear;
+        }
+        100% {
+          opacity: 1;
+          transform: translateY(0px) scale(1);
+        }
+      }
+
+      #tile-rim-glow {
+        animation: p2m-rim-bloom var(--p2m-duration) linear both;
+      }
+
+      @keyframes p2m-rim-bloom {
+        0% {
+          opacity: 0;
+          animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        24% {
+          opacity: 1;
+          animation-timing-function: linear;
+        }
+        100% {
+          opacity: 1;
+        }
+      }
+
+      /* ── Act II: Musical Silk Ribbon unfurl (230ms -> 1290ms) ── */
+      #music-ribbon {
+        transform-origin: 520px 540px;
+        animation: p2m-ribbon-glide var(--p2m-duration) linear both;
+      }
+
+      @keyframes p2m-ribbon-glide {
+        0%, 13.53% {
+          transform: translate(18px, -22px) rotate(2.6deg) scale(0.976);
+          animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); /* silk glide in */
+        }
+        52% {
+          transform: translate(-2px, 2.5px) rotate(-0.5deg) scale(1.005);
+          animation-timing-function: cubic-bezier(0.37, 0, 0.2, 1); /* --p2m-ease-settle */
+        }
+        76% {
+          transform: translate(0px, 0px) rotate(0deg) scale(1);
+          animation-timing-function: linear;
+        }
+        100% {
+          transform: translate(0px, 0px) rotate(0deg) scale(1);
+        }
+      }
+
+      /* Split-fill butt-cap mask spines (exact de Casteljau subdivision of cubic-bezier(0.32, 0.0, 0.14, 1.0)) */
+      #mask-spine-front {
+        stroke-dasharray: 1 1;
+        stroke-dashoffset: 1;
+        animation: p2m-draw-front var(--p2m-duration) linear both;
+      }
+
+      @keyframes p2m-draw-front {
+        0%, 13.53% {
+          stroke-dashoffset: 1;
+          animation-timing-function: cubic-bezier(0.5302, 0.0000, 0.5945, 0.5333); /* de Casteljau seg 1 */
+        }
+        32.30% {
+          stroke-dashoffset: 0;
+          animation-timing-function: linear;
+        }
+        100% {
+          stroke-dashoffset: 0;
+        }
+      }
+
+      #mask-spine-curl {
+        stroke-dasharray: 1 1;
+        stroke-dashoffset: 1;
+        animation: p2m-draw-curl var(--p2m-duration) linear both;
+      }
+
+      @keyframes p2m-draw-curl {
+        0%, 31.99% {
+          stroke-dashoffset: 1;
+          animation-timing-function: cubic-bezier(0.2634, 0.3555, 0.5844, 0.6993); /* de Casteljau seg 2 */
+        }
+        39.41% {
+          stroke-dashoffset: 0;
+          animation-timing-function: linear;
+        }
+        100% {
+          stroke-dashoffset: 0;
+        }
+      }
+
+      #mask-spine-tail {
+        stroke-dasharray: 1 1;
+        stroke-dashoffset: 1;
+        animation: p2m-draw-tail var(--p2m-duration) linear both;
+      }
+
+      @keyframes p2m-draw-tail {
+        0%, 42.67% {
+          stroke-dashoffset: 1;
+          animation-timing-function: cubic-bezier(0.2304, 0.6002, 0.5469, 1.0000); /* de Casteljau seg 3 */
+        }
+        68.82% {
+          stroke-dashoffset: 0;
+          animation-timing-function: linear;
+        }
+        100% {
+          stroke-dashoffset: 0;
+        }
+      }
+
+      /* Tail silk follow-through flutter (synchronized on both tail and its drop shadow) */
+      #ribbon-tail-motion,
+      #tail-shadow-motion {
+        transform-origin: 598px 608px;
+        animation: p2m-tail-flutter var(--p2m-duration) linear both;
+      }
+
+      @keyframes p2m-tail-flutter {
+        0%, 42.67% {
+          transform: rotate(6.5deg) translate(-6px, 4px);
+          animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); /* airy unfurl */
+        }
+        64% {
+          transform: rotate(-1.5deg) translate(1px, -1px);
+          animation-timing-function: cubic-bezier(0.37, 0, 0.2, 1); /* --p2m-ease-settle */
+        }
+        80% {
+          transform: rotate(0deg) translate(0px, 0px);
+          animation-timing-function: linear;
+        }
+        100% {
+          transform: rotate(0deg) translate(0px, 0px);
+        }
+      }
+
+      /* Secondary action: subtle pearlescent silk sheen riding the continuous centerline */
+      #ribbon-glint {
+        offset-path: path("M742 258 C686 294 634 378 584 494 C542 598 506 708 456 756 C412 792 352 794 306 756 C300 715 360 660 496 654 Q540 630 580 608 Q664 624 756 582");
+        offset-rotate: 0deg;
+        mix-blend-mode: screen;
+        animation:
+          p2m-glint-travel var(--p2m-duration) linear both,
+          p2m-glint-opacity var(--p2m-duration) linear both;
+      }
+
+      @keyframes p2m-glint-travel {
+        0%, 13.53% {
+          offset-distance: 0%;
+          animation-timing-function: cubic-bezier(0.32, 0.0, 0.14, 1.0); /* --p2m-ease-ribbon-master */
+        }
+        68.82% {
+          offset-distance: 100%;
+          animation-timing-function: linear;
+        }
+        100% {
+          offset-distance: 100%;
+        }
+      }
+
+      @keyframes p2m-glint-opacity {
+        0%, 17.5% {
+          opacity: 0;
+          animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        23.5% {
+          opacity: 0.52;
+          animation-timing-function: linear;
+        }
+        54% {
+          opacity: 0.42;
+          animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        67.5% {
+          opacity: 0;
+          animation-timing-function: linear;
+        }
+        100% {
+          opacity: 0;
+        }
+      }
+
+      /* ── Act III: Left Piano Keys / Lyric Bars slow, dreamy staggered fade-in (920ms -> 1660ms) ── */
+      #lyric-top {
+        transform-origin: 336px 388.5px;
+        animation:
+          p2m-key-top-fade var(--p2m-duration) linear both,
+          p2m-key-top-move var(--p2m-duration) linear both;
+      }
+
+      @keyframes p2m-key-top-fade {
+        0%, 54.12% {
+          opacity: 0;
+          animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); /* slow dreamy S-curve fade */
+        }
+        82.35% {
+          opacity: 1;
+          animation-timing-function: linear;
+        }
+        100% {
+          opacity: 1;
+        }
+      }
+
+      @keyframes p2m-key-top-move {
+        0%, 54.12% {
+          transform: translateX(-12px) scaleX(0.94);
+          animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); /* --p2m-ease-keys */
+        }
+        80% {
+          transform: translateX(0px) scaleX(1);
+          animation-timing-function: linear;
+        }
+        100% {
+          transform: translateX(0px) scaleX(1);
+        }
+      }
+
+      #lyric-middle {
+        transform-origin: 293px 461.5px;
+        animation:
+          p2m-key-middle-fade var(--p2m-duration) linear both,
+          p2m-key-middle-move var(--p2m-duration) linear both;
+      }
+
+      @keyframes p2m-key-middle-fade {
+        0%, 61.76% {
+          opacity: 0;
+          animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); /* slow dreamy S-curve fade */
+        }
+        90% {
+          opacity: 1;
+          animation-timing-function: linear;
+        }
+        100% {
+          opacity: 1;
+        }
+      }
+
+      @keyframes p2m-key-middle-move {
+        0%, 61.76% {
+          transform: translateX(-12px) scaleX(0.94);
+          animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); /* --p2m-ease-keys */
+        }
+        87.65% {
+          transform: translateX(0px) scaleX(1);
+          animation-timing-function: linear;
+        }
+        100% {
+          transform: translateX(0px) scaleX(1);
+        }
+      }
+
+      #lyric-bottom {
+        transform-origin: 262px 533.5px;
+        animation:
+          p2m-key-bottom-fade var(--p2m-duration) linear both,
+          p2m-key-bottom-move var(--p2m-duration) linear both;
+      }
+
+      @keyframes p2m-key-bottom-fade {
+        0%, 69.41% {
+          opacity: 0;
+          animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); /* slow dreamy S-curve fade */
+        }
+        97.65% {
+          opacity: 1;
+          animation-timing-function: linear;
+        }
+        100% {
+          opacity: 1;
+        }
+      }
+
+      @keyframes p2m-key-bottom-move {
+        0%, 69.41% {
+          transform: translateX(-12px) scaleX(0.94);
+          animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); /* --p2m-ease-keys */
+        }
+        95.29% {
+          transform: translateX(0px) scaleX(1);
+          animation-timing-function: linear;
+        }
+        100% {
+          transform: translateX(0px) scaleX(1);
+        }
+      }
+
+    }
+  </style>
+</head>
+<body>
+  <main id="logo-root" aria-label="LyricsAdapter animated app icon" data-p2m-duration="1700"></main>
+
+  <section class="atomic-motions" aria-label="Atomic motion studies">
+    <div class="atom" data-atom="hover"><div class="atom-stage" tabindex="0" role="button" aria-label="Hover study"></div><span class="atom-label">Hover</span></div>
+    <div class="atom" data-atom="pulse"><div class="atom-stage" tabindex="0" role="button" aria-label="Pulse study"></div><span class="atom-label">Pulse</span></div>
+    <div class="atom" data-atom="arc"><div class="atom-stage" tabindex="0" role="button" aria-label="Arc study"></div><span class="atom-label">Arc</span></div>
+    <div class="atom" data-atom="press"><div class="atom-stage" tabindex="0" role="button" aria-label="Press study"></div><span class="atom-label">Press</span></div>
+  </section>
+
+  <div class="principles" id="principlesRow">
+    <span class="pill" data-p="staging">Staging</span>
+    <span class="pill" data-p="anticipation">Anticipation</span>
+    <span class="pill" data-p="arc">Arcs</span>
+    <span class="pill" data-p="slowinout">Slow in / out</span>
+    <span class="pill" data-p="followthrough">Follow through</span>
+    <span class="pill" data-p="overlap">Overlapping</span>
+    <span class="pill" data-p="secondary">Secondary action</span>
+    <span class="pill" data-p="timing">Timing</span>
+    <span class="pill" data-p="soliddrawing">Solid drawing</span>
+    <span class="pill" data-p="appeal">Appeal</span>
+  </div>
+
+  <div class="controls">
+    <button class="primary" id="btnReplay" type="button">Replay</button>
+    <button id="btnSlow" type="button">Slow motion</button>
+    <button id="btnTheme" type="button">Dark stage</button>
+    <label class="speed-control" for="speedSlider">
+      <span class="speed-caption">Speed</span>
+      <input id="speedSlider" type="range" min="0.25" max="2.5" step="0.05" value="1.00" aria-label="Animation speed">
+      <span class="speed-value" id="speedValue">1.00x</span>
+    </label>
+  </div>
+
+  <p class="footer">Click icon to replay · Drag speed slider live · Hover/press atomic studies</p>
+
+  <script>
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const LOGO = {"tag":"svg","attrs":{"width":"1024","height":"1024","viewBox":"0 0 1024 1024","fill":"none","role":"img","aria-labelledby":"title desc"},"children":[{"tag":"title","attrs":{"id":"title"},"children":[],"text":"LyricsAdapter app icon — motion-ready vector"},{"tag":"desc","attrs":{"id":"desc"},"children":[],"text":"Motion-ready semantic vector of the LyricsAdapter app icon: luminous gradient squircle tile, curled 3D musical silk ribbon with split-fill draw-on masks, and three staggered lyric/key bars. Exact final-frame match to assets/app-icon/icon.svg."},{"tag":"defs","attrs":{},"children":[{"tag":"path","attrs":{"id":"tile-shape","d":"M310 100H714C853 100 924 162 924 310V714C924 856 862 924 714 924H310C164 924 100 858 100 714V310C100 165 163 100 310 100Z"},"children":[]},{"tag":"clipPath","attrs":{"id":"tile-clip"},"children":[{"tag":"use","attrs":{"href":"#tile-shape"},"children":[]}]},{"tag":"linearGradient","attrs":{"id":"tile-base","x1":"666","y1":"100","x2":"375","y2":"924","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"#ffbbcf"},"children":[]},{"tag":"stop","attrs":{"offset":".42","stop-color":"#ffa2dd"},"children":[]},{"tag":"stop","attrs":{"offset":".74","stop-color":"#c09dfb"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"#a09efd"},"children":[]}]},{"tag":"radialGradient","attrs":{"id":"peach-light","cx":"0","cy":"0","r":"1","gradientTransform":"translate(887 126) rotate(130) scale(687 594)","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"#ffe9d9"},"children":[]},{"tag":"stop","attrs":{"offset":".48","stop-color":"#ffd0cd","stop-opacity":".64"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"#ffd7cf","stop-opacity":"0"},"children":[]}]},{"tag":"radialGradient","attrs":{"id":"pink-light","cx":"0","cy":"0","r":"1","gradientTransform":"translate(837 523) rotate(165) scale(581 410)","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"#ffacd2"},"children":[]},{"tag":"stop","attrs":{"offset":".45","stop-color":"#ffacd2","stop-opacity":".87"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"#ffacd2","stop-opacity":"0"},"children":[]}]},{"tag":"radialGradient","attrs":{"id":"blue-light","cx":"0","cy":"0","r":"1","gradientTransform":"translate(148 895) rotate(-45) scale(570 463)","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"#53d0fc"},"children":[]},{"tag":"stop","attrs":{"offset":".4","stop-color":"#76bcff","stop-opacity":".87"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"#8eacff","stop-opacity":"0"},"children":[]}]},{"tag":"radialGradient","attrs":{"id":"violet-light","cx":"0","cy":"0","r":"1","gradientTransform":"translate(303 596) rotate(35) scale(340 258)","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"#b598ff","stop-opacity":".4"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"#bd94fa","stop-opacity":"0"},"children":[]}]},{"tag":"linearGradient","attrs":{"id":"tile-rim","x1":"154","y1":"133","x2":"913","y2":"843","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"white","stop-opacity":".66"},"children":[]},{"tag":"stop","attrs":{"offset":".32","stop-color":"white","stop-opacity":".06"},"children":[]},{"tag":"stop","attrs":{"offset":".71","stop-color":"white","stop-opacity":".15"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"white","stop-opacity":".44"},"children":[]}]},{"tag":"linearGradient","attrs":{"id":"front-fill","x1":"629","y1":"290","x2":"412","y2":"803","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"#fff8f8"},"children":[]},{"tag":"stop","attrs":{"offset":".46","stop-color":"#ffe7f0"},"children":[]},{"tag":"stop","attrs":{"offset":".78","stop-color":"#f1dff8"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"#dfe0ff"},"children":[]}]},{"tag":"linearGradient","attrs":{"id":"ribbon-face-light","x1":"493","y1":"502","x2":"609","y2":"550","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"white","stop-opacity":".6"},"children":[]},{"tag":"stop","attrs":{"offset":".23","stop-color":"white","stop-opacity":".11"},"children":[]},{"tag":"stop","attrs":{"offset":".8","stop-color":"white","stop-opacity":"0"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"white","stop-opacity":".32"},"children":[]}]},{"tag":"linearGradient","attrs":{"id":"curl-fill","x1":"303","y1":"668","x2":"458","y2":"719","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"#f9fbff"},"children":[]},{"tag":"stop","attrs":{"offset":".35","stop-color":"#ece8ff"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"#c2b1f0"},"children":[]}]},{"tag":"linearGradient","attrs":{"id":"tail-fill","x1":"588","y1":"597","x2":"730","y2":"626","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"#cdb1df"},"children":[]},{"tag":"stop","attrs":{"offset":".32","stop-color":"#f6dbf0"},"children":[]},{"tag":"stop","attrs":{"offset":".72","stop-color":"#ffe7f3"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"#fff4f8"},"children":[]}]},{"tag":"linearGradient","attrs":{"id":"lyric-fill","x1":"380","y1":"374","x2":"380","y2":"550","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"#ffe0f0","stop-opacity":".88"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"#e8ecff","stop-opacity":".93"},"children":[]}]},{"tag":"linearGradient","attrs":{"id":"white-edge","x1":"450","y1":"350","x2":"650","y2":"770","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"white","stop-opacity":".98"},"children":[]},{"tag":"stop","attrs":{"offset":".55","stop-color":"white","stop-opacity":".63"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"white","stop-opacity":".86"},"children":[]}]},{"tag":"radialGradient","attrs":{"id":"glint-grad","cx":"50%","cy":"50%","r":"50%"},"children":[{"tag":"stop","attrs":{"offset":"0%","stop-color":"#ffffff","stop-opacity":".92"},"children":[]},{"tag":"stop","attrs":{"offset":"42%","stop-color":"#ffe8f6","stop-opacity":".46"},"children":[]},{"tag":"stop","attrs":{"offset":"100%","stop-color":"#ffffff","stop-opacity":"0"},"children":[]}]},{"tag":"filter","attrs":{"id":"tile-shadow","x":"40","y":"50","width":"944","height":"944","filterUnits":"userSpaceOnUse","color-interpolation-filters":"sRGB"},"children":[{"tag":"feDropShadow","attrs":{"dx":"0","dy":"14","stdDeviation":"10","flood-color":"#000","flood-opacity":".28"},"children":[]}]},{"tag":"filter","attrs":{"id":"rim-softness","x":"80","y":"80","width":"864","height":"864","filterUnits":"userSpaceOnUse"},"children":[{"tag":"feGaussianBlur","attrs":{"stdDeviation":"2.4"},"children":[]}]},{"tag":"filter","attrs":{"id":"bevel-softness","x":"250","y":"240","width":"520","height":"590","filterUnits":"userSpaceOnUse"},"children":[{"tag":"feGaussianBlur","attrs":{"stdDeviation":"2"},"children":[]}]},{"tag":"linearGradient","attrs":{"id":"shadow-tint","x1":"610","y1":"340","x2":"402","y2":"803","gradientUnits":"userSpaceOnUse"},"children":[{"tag":"stop","attrs":{"stop-color":"#c5437b"},"children":[]},{"tag":"stop","attrs":{"offset":".54","stop-color":"#a944ad"},"children":[]},{"tag":"stop","attrs":{"offset":"1","stop-color":"#3e5dce"},"children":[]}]},{"tag":"filter","attrs":{"id":"ribbon-shadow","x":"200","y":"180","width":"640","height":"760","filterUnits":"userSpaceOnUse","color-interpolation-filters":"sRGB"},"children":[{"tag":"feGaussianBlur","attrs":{"stdDeviation":"18"},"children":[]},{"tag":"feOffset","attrs":{"dx":"4","dy":"24"},"children":[]}]},{"tag":"filter","attrs":{"id":"contact-shadow","x":"250","y":"240","width":"530","height":"620","filterUnits":"userSpaceOnUse","color-interpolation-filters":"sRGB"},"children":[{"tag":"feDropShadow","attrs":{"dx":"0","dy":"4","stdDeviation":"4","flood-color":"#73479e","flood-opacity":".13"},"children":[]}]},{"tag":"filter","attrs":{"id":"lyric-shadow","x":"190","y":"348","width":"370","height":"281","filterUnits":"userSpaceOnUse","color-interpolation-filters":"sRGB"},"children":[{"tag":"feDropShadow","attrs":{"dx":"3","dy":"23","stdDeviation":"14","flood-color":"#944391","flood-opacity":".3"},"children":[]}]},{"tag":"path","attrs":{"id":"front-shape","d":"M347 780C384 780 420 746 442 689L578 356C598 308 642 272 694 272C724 270 741 282 728 314L570 686C553 732 527 765 488 783C447 802 390 805 354 794C336 788 322 777 314 763C323 773 335 779 347 780Z"},"children":[]},{"tag":"path","attrs":{"id":"body-shape","d":"M465 632C431 613 398 614 372 622C331 635 301 673 300 711C298 748 318 783 354 794C390 805 447 802 488 783C527 765 553 732 570 686L728 314C741 282 724 270 694 272C642 272 598 308 578 356Z"},"children":[]},{"tag":"path","attrs":{"id":"tail-shape","d":"M628 537C657 552 690 547 720 539C736 534 748 538 743 556C736 582 723 626 711 648C690 685 637 690 579 662Z"},"children":[]},{"tag":"clipPath","attrs":{"id":"front-clip"},"children":[{"tag":"use","attrs":{"href":"#front-shape"},"children":[]}]},{"tag":"clipPath","attrs":{"id":"body-clip"},"children":[{"tag":"use","attrs":{"href":"#body-shape"},"children":[]}]},{"tag":"clipPath","attrs":{"id":"tail-clip"},"children":[{"tag":"use","attrs":{"href":"#tail-shape"},"children":[]}]},{"tag":"clipPath","attrs":{"id":"front-mask-clip"},"children":[{"tag":"path","attrs":{"d":"M314 763C323 773 335 779 347 780C384 780 420 746 442 689L465 632L468 612L552 342L548 230H790V845H265L298 768Z"},"children":[]}]},{"tag":"clipPath","attrs":{"id":"curl-mask-clip"},"children":[{"tag":"path","attrs":{"d":"M472 635L448 692C425 750 388 784 347 784C332 783 319 776 310 764H260V585H456Z"},"children":[]}]},{"tag":"mask","attrs":{"id":"mask-ribbon-body","maskUnits":"userSpaceOnUse","x":"240","y":"220","width":"560","height":"630"},"children":[{"tag":"g","attrs":{"clip-path":"url(#front-mask-clip)"},"children":[{"tag":"path","attrs":{"id":"mask-spine-front","d":"M742 258C686 294 634 378 584 494C542 598 506 708 456 756C412 792 352 794 306 756","stroke":"#ffffff","stroke-width":"230","stroke-linecap":"butt","stroke-linejoin":"round","fill":"none","pathLength":"1"},"children":[]}]},{"tag":"g","attrs":{"clip-path":"url(#curl-mask-clip)"},"children":[{"tag":"path","attrs":{"id":"mask-spine-curl","d":"M292 786C322 720 374 662 496 654","stroke":"#ffffff","stroke-width":"225","stroke-linecap":"butt","stroke-linejoin":"round","fill":"none","pathLength":"1"},"children":[]}]}]},{"tag":"mask","attrs":{"id":"mask-ribbon-tail","maskUnits":"userSpaceOnUse","x":"540","y":"490","width":"250","height":"240"},"children":[{"tag":"path","attrs":{"id":"mask-spine-tail","d":"M574 608Q664 624 764 580","stroke":"#ffffff","stroke-width":"230","stroke-linecap":"butt","stroke-linejoin":"round","fill":"none","pathLength":"1"},"children":[]}]}]},{"tag":"g","attrs":{"id":"icon-stage"},"children":[{"tag":"g","attrs":{"id":"background"},"children":[{"tag":"use","attrs":{"href":"#tile-shape","fill":"url(#tile-base)","filter":"url(#tile-shadow)"},"children":[]},{"tag":"g","attrs":{"clip-path":"url(#tile-clip)"},"children":[{"tag":"path","attrs":{"d":"M100 100H924V924H100Z","fill":"url(#pink-light)"},"children":[]},{"tag":"path","attrs":{"d":"M100 100H924V924H100Z","fill":"url(#peach-light)"},"children":[]},{"tag":"path","attrs":{"d":"M100 100H924V924H100Z","fill":"url(#blue-light)"},"children":[]},{"tag":"path","attrs":{"d":"M100 100H924V924H100Z","fill":"url(#violet-light)"},"children":[]},{"tag":"use","attrs":{"id":"tile-rim-glow","href":"#tile-shape","stroke":"url(#tile-rim)","stroke-width":"11","filter":"url(#rim-softness)"},"children":[]},{"tag":"use","attrs":{"href":"#tile-shape","stroke":"white","stroke-opacity":".18","stroke-width":"2"},"children":[]}]}]},{"tag":"g","attrs":{"id":"lyric-lines","fill":"url(#lyric-fill)","stroke":"white","stroke-opacity":".66","stroke-width":"1.8","filter":"url(#lyric-shadow)"},"children":[{"tag":"rect","attrs":{"id":"lyric-top","x":"336","y":"374","width":"152","height":"29","rx":"14.5"},"children":[]},{"tag":"rect","attrs":{"id":"lyric-middle","x":"293","y":"447","width":"171","height":"29","rx":"14.5"},"children":[]},{"tag":"rect","attrs":{"id":"lyric-bottom","x":"262","y":"519","width":"156","height":"29","rx":"14.5"},"children":[]}]},{"tag":"g","attrs":{"id":"music-ribbon"},"children":[{"tag":"g","attrs":{"id":"music-shadow","fill":"url(#shadow-tint)","opacity":".42","filter":"url(#ribbon-shadow)"},"children":[{"tag":"use","attrs":{"href":"#body-shape","mask":"url(#mask-ribbon-body)"},"children":[]},{"tag":"g","attrs":{"id":"tail-shadow-motion"},"children":[{"tag":"use","attrs":{"href":"#tail-shape","mask":"url(#mask-ribbon-tail)"},"children":[]}]}]},{"tag":"g","attrs":{"id":"ribbon-tail-motion"},"children":[{"tag":"g","attrs":{"id":"ribbon-tail","filter":"url(#contact-shadow)"},"children":[{"tag":"g","attrs":{"mask":"url(#mask-ribbon-tail)"},"children":[{"tag":"use","attrs":{"href":"#tail-shape","fill":"url(#tail-fill)"},"children":[]},{"tag":"g","attrs":{"clip-path":"url(#tail-clip)"},"children":[{"tag":"use","attrs":{"href":"#tail-shape","stroke":"white","stroke-opacity":".65","stroke-width":"8","filter":"url(#bevel-softness)"},"children":[]}]},{"tag":"use","attrs":{"href":"#tail-shape","stroke":"url(#white-edge)","stroke-width":"1.6"},"children":[]}]}]}]},{"tag":"g","attrs":{"id":"ribbon-body","filter":"url(#contact-shadow)"},"children":[{"tag":"g","attrs":{"mask":"url(#mask-ribbon-body)"},"children":[{"tag":"g","attrs":{"clip-path":"url(#body-clip)"},"children":[{"tag":"use","attrs":{"href":"#body-shape","fill":"url(#front-fill)"},"children":[]},{"tag":"path","attrs":{"id":"ribbon-curl","d":"M465 632C431 613 398 614 372 622C331 635 301 673 300 711C298 740 315 768 347 780C384 780 420 746 442 689Z","fill":"url(#curl-fill)"},"children":[]},{"tag":"g","attrs":{"id":"ribbon-front"},"children":[{"tag":"use","attrs":{"href":"#front-shape","fill":"url(#front-fill)"},"children":[]},{"tag":"use","attrs":{"href":"#front-shape","fill":"url(#ribbon-face-light)"},"children":[]}]},{"tag":"use","attrs":{"href":"#body-shape","stroke":"white","stroke-opacity":".82","stroke-width":"9","filter":"url(#bevel-softness)"},"children":[]},{"tag":"path","attrs":{"id":"curl-highlight","d":"M347 780C384 780 420 746 442 689","stroke":"white","stroke-opacity":".38","stroke-width":"3","filter":"url(#bevel-softness)"},"children":[]}]},{"tag":"use","attrs":{"href":"#body-shape","stroke":"url(#white-edge)","stroke-width":"1.5","stroke-linejoin":"round"},"children":[]}]}]},{"tag":"circle","attrs":{"id":"ribbon-glint","cx":"0","cy":"0","r":"54","fill":"url(#glint-grad)","opacity":"0"},"children":[]}]}]}]};
+    const SVG_TEXT = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" viewBox=\"0 0 1024 1024\" fill=\"none\" role=\"img\" aria-labelledby=\"title desc\">\n  <title id=\"title\">LyricsAdapter app icon — motion-ready vector<\/title>\n  <desc id=\"desc\">Motion-ready semantic vector of the LyricsAdapter app icon: luminous gradient squircle tile, curled 3D musical silk ribbon with split-fill draw-on masks, and three staggered lyric/key bars. Exact final-frame match to assets/app-icon/icon.svg.<\/desc>\n  <defs>\n    <path id=\"tile-shape\" d=\"M310 100H714C853 100 924 162 924 310V714C924 856 862 924 714 924H310C164 924 100 858 100 714V310C100 165 163 100 310 100Z\"/>\n    <clipPath id=\"tile-clip\"><use href=\"#tile-shape\"/><\/clipPath>\n\n    <linearGradient id=\"tile-base\" x1=\"666\" y1=\"100\" x2=\"375\" y2=\"924\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"#ffbbcf\"/>\n      <stop offset=\".42\" stop-color=\"#ffa2dd\"/>\n      <stop offset=\".74\" stop-color=\"#c09dfb\"/>\n      <stop offset=\"1\" stop-color=\"#a09efd\"/>\n    <\/linearGradient>\n    <radialGradient id=\"peach-light\" cx=\"0\" cy=\"0\" r=\"1\" gradientTransform=\"translate(887 126) rotate(130) scale(687 594)\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"#ffe9d9\"/>\n      <stop offset=\".48\" stop-color=\"#ffd0cd\" stop-opacity=\".64\"/>\n      <stop offset=\"1\" stop-color=\"#ffd7cf\" stop-opacity=\"0\"/>\n    <\/radialGradient>\n    <radialGradient id=\"pink-light\" cx=\"0\" cy=\"0\" r=\"1\" gradientTransform=\"translate(837 523) rotate(165) scale(581 410)\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"#ffacd2\"/>\n      <stop offset=\".45\" stop-color=\"#ffacd2\" stop-opacity=\".87\"/>\n      <stop offset=\"1\" stop-color=\"#ffacd2\" stop-opacity=\"0\"/>\n    <\/radialGradient>\n    <radialGradient id=\"blue-light\" cx=\"0\" cy=\"0\" r=\"1\" gradientTransform=\"translate(148 895) rotate(-45) scale(570 463)\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"#53d0fc\"/>\n      <stop offset=\".4\" stop-color=\"#76bcff\" stop-opacity=\".87\"/>\n      <stop offset=\"1\" stop-color=\"#8eacff\" stop-opacity=\"0\"/>\n    <\/radialGradient>\n    <radialGradient id=\"violet-light\" cx=\"0\" cy=\"0\" r=\"1\" gradientTransform=\"translate(303 596) rotate(35) scale(340 258)\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"#b598ff\" stop-opacity=\".4\"/>\n      <stop offset=\"1\" stop-color=\"#bd94fa\" stop-opacity=\"0\"/>\n    <\/radialGradient>\n    <linearGradient id=\"tile-rim\" x1=\"154\" y1=\"133\" x2=\"913\" y2=\"843\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"white\" stop-opacity=\".66\"/>\n      <stop offset=\".32\" stop-color=\"white\" stop-opacity=\".06\"/>\n      <stop offset=\".71\" stop-color=\"white\" stop-opacity=\".15\"/>\n      <stop offset=\"1\" stop-color=\"white\" stop-opacity=\".44\"/>\n    <\/linearGradient>\n\n    <linearGradient id=\"front-fill\" x1=\"629\" y1=\"290\" x2=\"412\" y2=\"803\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"#fff8f8\"/>\n      <stop offset=\".46\" stop-color=\"#ffe7f0\"/>\n      <stop offset=\".78\" stop-color=\"#f1dff8\"/>\n      <stop offset=\"1\" stop-color=\"#dfe0ff\"/>\n    <\/linearGradient>\n    <linearGradient id=\"ribbon-face-light\" x1=\"493\" y1=\"502\" x2=\"609\" y2=\"550\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"white\" stop-opacity=\".6\"/>\n      <stop offset=\".23\" stop-color=\"white\" stop-opacity=\".11\"/>\n      <stop offset=\".8\" stop-color=\"white\" stop-opacity=\"0\"/>\n      <stop offset=\"1\" stop-color=\"white\" stop-opacity=\".32\"/>\n    <\/linearGradient>\n    <linearGradient id=\"curl-fill\" x1=\"303\" y1=\"668\" x2=\"458\" y2=\"719\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"#f9fbff\"/>\n      <stop offset=\".35\" stop-color=\"#ece8ff\"/>\n      <stop offset=\"1\" stop-color=\"#c2b1f0\"/>\n    <\/linearGradient>\n    <linearGradient id=\"tail-fill\" x1=\"588\" y1=\"597\" x2=\"730\" y2=\"626\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"#cdb1df\"/>\n      <stop offset=\".32\" stop-color=\"#f6dbf0\"/>\n      <stop offset=\".72\" stop-color=\"#ffe7f3\"/>\n      <stop offset=\"1\" stop-color=\"#fff4f8\"/>\n    <\/linearGradient>\n    <linearGradient id=\"lyric-fill\" x1=\"380\" y1=\"374\" x2=\"380\" y2=\"550\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"#ffe0f0\" stop-opacity=\".88\"/>\n      <stop offset=\"1\" stop-color=\"#e8ecff\" stop-opacity=\".93\"/>\n    <\/linearGradient>\n    <linearGradient id=\"white-edge\" x1=\"450\" y1=\"350\" x2=\"650\" y2=\"770\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"white\" stop-opacity=\".98\"/>\n      <stop offset=\".55\" stop-color=\"white\" stop-opacity=\".63\"/>\n      <stop offset=\"1\" stop-color=\"white\" stop-opacity=\".86\"/>\n    <\/linearGradient>\n    <radialGradient id=\"glint-grad\" cx=\"50%\" cy=\"50%\" r=\"50%\">\n      <stop offset=\"0%\" stop-color=\"#ffffff\" stop-opacity=\".92\"/>\n      <stop offset=\"42%\" stop-color=\"#ffe8f6\" stop-opacity=\".46\"/>\n      <stop offset=\"100%\" stop-color=\"#ffffff\" stop-opacity=\"0\"/>\n    <\/radialGradient>\n\n    <filter id=\"tile-shadow\" x=\"40\" y=\"50\" width=\"944\" height=\"944\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\">\n      <feDropShadow dx=\"0\" dy=\"14\" stdDeviation=\"10\" flood-color=\"#000\" flood-opacity=\".28\"/>\n    <\/filter>\n    <filter id=\"rim-softness\" x=\"80\" y=\"80\" width=\"864\" height=\"864\" filterUnits=\"userSpaceOnUse\"><feGaussianBlur stdDeviation=\"2.4\"/><\/filter>\n    <filter id=\"bevel-softness\" x=\"250\" y=\"240\" width=\"520\" height=\"590\" filterUnits=\"userSpaceOnUse\"><feGaussianBlur stdDeviation=\"2\"/><\/filter>\n    <linearGradient id=\"shadow-tint\" x1=\"610\" y1=\"340\" x2=\"402\" y2=\"803\" gradientUnits=\"userSpaceOnUse\">\n      <stop stop-color=\"#c5437b\"/>\n      <stop offset=\".54\" stop-color=\"#a944ad\"/>\n      <stop offset=\"1\" stop-color=\"#3e5dce\"/>\n    <\/linearGradient>\n    <filter id=\"ribbon-shadow\" x=\"200\" y=\"180\" width=\"640\" height=\"760\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\">\n      <feGaussianBlur stdDeviation=\"18\"/>\n      <feOffset dx=\"4\" dy=\"24\"/>\n    <\/filter>\n    <filter id=\"contact-shadow\" x=\"250\" y=\"240\" width=\"530\" height=\"620\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\">\n      <feDropShadow dx=\"0\" dy=\"4\" stdDeviation=\"4\" flood-color=\"#73479e\" flood-opacity=\".13\"/>\n    <\/filter>\n    <filter id=\"lyric-shadow\" x=\"190\" y=\"348\" width=\"370\" height=\"281\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\">\n      <feDropShadow dx=\"3\" dy=\"23\" stdDeviation=\"14\" flood-color=\"#944391\" flood-opacity=\".3\"/>\n    <\/filter>\n\n    <path id=\"front-shape\" d=\"M347 780C384 780 420 746 442 689L578 356C598 308 642 272 694 272C724 270 741 282 728 314L570 686C553 732 527 765 488 783C447 802 390 805 354 794C336 788 322 777 314 763C323 773 335 779 347 780Z\"/>\n    <path id=\"body-shape\" d=\"M465 632C431 613 398 614 372 622C331 635 301 673 300 711C298 748 318 783 354 794C390 805 447 802 488 783C527 765 553 732 570 686L728 314C741 282 724 270 694 272C642 272 598 308 578 356Z\"/>\n    <path id=\"tail-shape\" d=\"M628 537C657 552 690 547 720 539C736 534 748 538 743 556C736 582 723 626 711 648C690 685 637 690 579 662Z\"/>\n    <clipPath id=\"front-clip\"><use href=\"#front-shape\"/><\/clipPath>\n    <clipPath id=\"body-clip\"><use href=\"#body-shape\"/><\/clipPath>\n    <clipPath id=\"tail-clip\"><use href=\"#tail-shape\"/><\/clipPath>\n\n    <!-- Split-fill region clips inside the draw mask: prevents bleed across the curl/front seam -->\n    <clipPath id=\"front-mask-clip\">\n      <path d=\"M314 763C323 773 335 779 347 780C384 780 420 746 442 689L465 632L468 612L552 342L548 230H790V845H265L298 768Z\"/>\n    <\/clipPath>\n    <clipPath id=\"curl-mask-clip\">\n      <path d=\"M472 635L448 692C425 750 388 784 347 784C332 783 319 776 310 764H260V585H456Z\"/>\n    <\/clipPath>\n\n    <!-- Motion-ready draw masks (butt caps + dasharray 1 1 for zero-artifact handoffs) -->\n    <mask id=\"mask-ribbon-body\" maskUnits=\"userSpaceOnUse\" x=\"240\" y=\"220\" width=\"560\" height=\"630\">\n      <g clip-path=\"url(#front-mask-clip)\">\n        <path id=\"mask-spine-front\" d=\"M742 258C686 294 634 378 584 494C542 598 506 708 456 756C412 792 352 794 306 756\" stroke=\"#ffffff\" stroke-width=\"230\" stroke-linecap=\"butt\" stroke-linejoin=\"round\" fill=\"none\" pathLength=\"1\"/>\n      <\/g>\n      <g clip-path=\"url(#curl-mask-clip)\">\n        <path id=\"mask-spine-curl\" d=\"M292 786C322 720 374 662 496 654\" stroke=\"#ffffff\" stroke-width=\"225\" stroke-linecap=\"butt\" stroke-linejoin=\"round\" fill=\"none\" pathLength=\"1\"/>\n      <\/g>\n    <\/mask>\n    <mask id=\"mask-ribbon-tail\" maskUnits=\"userSpaceOnUse\" x=\"540\" y=\"490\" width=\"250\" height=\"240\">\n      <path id=\"mask-spine-tail\" d=\"M574 608Q664 624 764 580\" stroke=\"#ffffff\" stroke-width=\"230\" stroke-linecap=\"butt\" stroke-linejoin=\"round\" fill=\"none\" pathLength=\"1\"/>\n    <\/mask>\n  <\/defs>\n\n  <g id=\"icon-stage\">\n    <g id=\"background\">\n      <use href=\"#tile-shape\" fill=\"url(#tile-base)\" filter=\"url(#tile-shadow)\"/>\n      <g clip-path=\"url(#tile-clip)\">\n        <path d=\"M100 100H924V924H100Z\" fill=\"url(#pink-light)\"/>\n        <path d=\"M100 100H924V924H100Z\" fill=\"url(#peach-light)\"/>\n        <path d=\"M100 100H924V924H100Z\" fill=\"url(#blue-light)\"/>\n        <path d=\"M100 100H924V924H100Z\" fill=\"url(#violet-light)\"/>\n        <use id=\"tile-rim-glow\" href=\"#tile-shape\" stroke=\"url(#tile-rim)\" stroke-width=\"11\" filter=\"url(#rim-softness)\"/>\n        <use href=\"#tile-shape\" stroke=\"white\" stroke-opacity=\".18\" stroke-width=\"2\"/>\n      <\/g>\n    <\/g>\n\n    <g id=\"lyric-lines\" fill=\"url(#lyric-fill)\" stroke=\"white\" stroke-opacity=\".66\" stroke-width=\"1.8\" filter=\"url(#lyric-shadow)\">\n      <rect id=\"lyric-top\" x=\"336\" y=\"374\" width=\"152\" height=\"29\" rx=\"14.5\"/>\n      <rect id=\"lyric-middle\" x=\"293\" y=\"447\" width=\"171\" height=\"29\" rx=\"14.5\"/>\n      <rect id=\"lyric-bottom\" x=\"262\" y=\"519\" width=\"156\" height=\"29\" rx=\"14.5\"/>\n    <\/g>\n\n    <g id=\"music-ribbon\">\n      <g id=\"music-shadow\" fill=\"url(#shadow-tint)\" opacity=\".42\" filter=\"url(#ribbon-shadow)\">\n        <use href=\"#body-shape\" mask=\"url(#mask-ribbon-body)\"/>\n        <g id=\"tail-shadow-motion\">\n          <use href=\"#tail-shape\" mask=\"url(#mask-ribbon-tail)\"/>\n        <\/g>\n      <\/g>\n      <g id=\"ribbon-tail-motion\">\n        <g id=\"ribbon-tail\" filter=\"url(#contact-shadow)\">\n          <g mask=\"url(#mask-ribbon-tail)\">\n            <use href=\"#tail-shape\" fill=\"url(#tail-fill)\"/>\n            <g clip-path=\"url(#tail-clip)\"><use href=\"#tail-shape\" stroke=\"white\" stroke-opacity=\".65\" stroke-width=\"8\" filter=\"url(#bevel-softness)\"/><\/g>\n            <use href=\"#tail-shape\" stroke=\"url(#white-edge)\" stroke-width=\"1.6\"/>\n          <\/g>\n        <\/g>\n      <\/g>\n      <g id=\"ribbon-body\" filter=\"url(#contact-shadow)\">\n        <g mask=\"url(#mask-ribbon-body)\">\n          <g clip-path=\"url(#body-clip)\">\n            <use href=\"#body-shape\" fill=\"url(#front-fill)\"/>\n            <path id=\"ribbon-curl\" d=\"M465 632C431 613 398 614 372 622C331 635 301 673 300 711C298 740 315 768 347 780C384 780 420 746 442 689Z\" fill=\"url(#curl-fill)\"/>\n            <g id=\"ribbon-front\"><use href=\"#front-shape\" fill=\"url(#front-fill)\"/><use href=\"#front-shape\" fill=\"url(#ribbon-face-light)\"/><\/g>\n            <use href=\"#body-shape\" stroke=\"white\" stroke-opacity=\".82\" stroke-width=\"9\" filter=\"url(#bevel-softness)\"/>\n            <path id=\"curl-highlight\" d=\"M347 780C384 780 420 746 442 689\" stroke=\"white\" stroke-opacity=\".38\" stroke-width=\"3\" filter=\"url(#bevel-softness)\"/>\n          <\/g>\n          <use href=\"#body-shape\" stroke=\"url(#white-edge)\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>\n        <\/g>\n      <\/g>\n      <!-- Secondary-action silk leading shimmer (base opacity 0 so static & final frames stay 100% pure) -->\n      <circle id=\"ribbon-glint\" cx=\"0\" cy=\"0\" r=\"54\" fill=\"url(#glint-grad)\" opacity=\"0\"/>\n    <\/g>\n  <\/g>\n<\/svg>\n";
+    const SVG_URI = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(SVG_TEXT);
+    const DURATION = 1700;
+
+    let playbackRate = 1.0;
+    let pulseRaf = null;
+    let arcRaf = null;
+    let pillTimers = [];
+    window.__p2mReady = false;
+
+    function createSvgNode(node) {
+      const element = document.createElementNS(SVG_NS, node.tag);
+      for (const [name, value] of Object.entries(node.attrs || {})) {
+        element.setAttribute(name, value);
+      }
+      if (node.text) {
+        element.appendChild(document.createTextNode(node.text));
+      }
+      for (const child of node.children || []) {
+        element.appendChild(createSvgNode(child));
+      }
+      return element;
+    }
+
+    function heroAnimations() {
+      const root = document.getElementById("logo-root");
+      if (root.getAnimations) return root.getAnimations({ subtree: true });
+      return document.getAnimations().filter(animation => {
+        const target = animation.effect && animation.effect.target;
+        return target && root.contains(target);
+      });
+    }
+
+    function applyPlaybackRate() {
+      for (const animation of heroAnimations()) {
+        if (animation.updatePlaybackRate) animation.updatePlaybackRate(playbackRate);
+        else animation.playbackRate = playbackRate;
+      }
+    }
+
+    function renderHero() {
+      const root = document.getElementById("logo-root");
+      root.replaceChildren(createSvgNode(LOGO));
+      const svg = root.querySelector("svg");
+      if (svg) {
+        svg.removeAttribute("width");
+        svg.removeAttribute("height");
+        svg.style.width = "100%";
+        svg.style.height = "100%";
+        svg.style.overflow = "visible";
+      }
+      requestAnimationFrame(() => requestAnimationFrame(applyPlaybackRate));
+    }
+
+    function flashPills(...names) {
+      document.querySelectorAll(".pill").forEach(pill => pill.classList.remove("active"));
+      names.forEach(name => {
+        const pill = document.querySelector(`[data-p="${name}"]`);
+        if (pill) pill.classList.add("active");
+      });
+    }
+
+    function clearPillTimers() {
+      pillTimers.forEach(id => clearTimeout(id));
+      pillTimers = [];
+    }
+
+    function runPrinciplesTimeline() {
+      clearPillTimers();
+      const rate = Math.max(playbackRate, 0.25);
+      const schedule = [
+        [0,    ["staging", "anticipation", "timing"]],
+        [230,  ["arc", "slowinout", "soliddrawing"]],
+        [660,  ["secondary", "followthrough"]],
+        [980,  ["overlap", "timing"]],
+        [1560, ["appeal"]],
+        [1950, []]
+      ];
+      for (const [ms, pills] of schedule) {
+        pillTimers.push(setTimeout(() => flashPills(...pills), ms / rate));
+      }
+    }
+
+    function replayMain() {
+      renderHero();
+      runPrinciplesTimeline();
+    }
+
+    function formatSpeed(rate) {
+      return `${rate.toFixed(2)}x`;
+    }
+
+    function updateSpeedUI() {
+      const slider = document.getElementById("speedSlider");
+      const value = Number(slider.value);
+      const min = Number(slider.min);
+      const max = Number(slider.max);
+      const progress = ((value - min) / (max - min)) * 100;
+      document.getElementById("speedValue").textContent = formatSpeed(value);
+      slider.style.setProperty("--speed-progress", `${progress}%`);
+      const slow = value <= 0.251;
+      const btnSlow = document.getElementById("btnSlow");
+      btnSlow.textContent = slow ? "Normal speed" : "Slow motion";
+      btnSlow.style.borderColor = slow ? "var(--accent)" : "";
+      btnSlow.style.color = slow ? "var(--accent-strong)" : "";
+    }
+
+    function setPlaybackRate(rate, replay = false) {
+      const slider = document.getElementById("speedSlider");
+      const min = Number(slider.min);
+      const max = Number(slider.max);
+      playbackRate = Math.min(max, Math.max(min, Number(rate)));
+      slider.value = String(playbackRate);
+      updateSpeedUI();
+      applyPlaybackRate();
+      if (replay) replayMain();
+    }
+
+    function setupAtomImages() {
+      document.querySelectorAll(".atom-stage").forEach(stage => {
+        const img = new Image();
+        img.src = SVG_URI;
+        img.alt = "";
+        stage.appendChild(img);
+      });
+    }
+
+    function setupAtoms() {
+      const hover = document.querySelector('[data-atom="hover"] img');
+      const pulse = document.querySelector('[data-atom="pulse"] img');
+      const arc = document.querySelector('[data-atom="arc"] img');
+      const press = document.querySelector('[data-atom="press"] img');
+
+      hover.parentElement.addEventListener("mouseenter", () => {
+        flashPills("appeal", "slowinout");
+        hover.style.transform = "translateY(-4px) scale(1.07) rotate(-2deg)";
+      });
+      hover.parentElement.addEventListener("mouseleave", () => {
+        hover.style.transform = "scale(1)";
+      });
+
+      function pulseTick(ts) {
+        const p = (Math.sin(ts / 510) + 1) / 2;
+        pulse.style.transform = `scale(${1 + 0.045 * p})`;
+        pulseRaf = requestAnimationFrame(pulseTick);
+      }
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        pulseRaf = requestAnimationFrame(pulseTick);
+      }
+
+      let arcAngle = 0;
+      let arcVel = 0;
+      function arcTick() {
+        arcVel += (0 - arcAngle) * 0.085;
+        arcVel *= 0.86;
+        arcAngle += arcVel;
+        arc.style.transform = `rotate(${arcAngle.toFixed(3)}deg)`;
+        if (Math.abs(arcAngle) > 0.05 || Math.abs(arcVel) > 0.05) {
+          arcRaf = requestAnimationFrame(arcTick);
+        } else {
+          arc.style.transform = "rotate(0deg)";
+        }
+      }
+      const triggerArc = () => {
+        flashPills("arc", "followthrough", "appeal");
+        cancelAnimationFrame(arcRaf);
+        arcAngle = 16;
+        arcVel = 0;
+        arcTick();
+      };
+      arc.parentElement.addEventListener("mouseenter", triggerArc);
+      arc.parentElement.addEventListener("click", triggerArc);
+
+      press.parentElement.addEventListener("mousedown", () => {
+        flashPills("anticipation", "appeal");
+        press.style.transform = "scaleX(1.08) scaleY(0.91)";
+      });
+      ["mouseup", "mouseleave"].forEach(ev => {
+        press.parentElement.addEventListener(ev, () => {
+          press.style.transform = "scale(1)";
+        });
+      });
+    }
+
+    function applyQaMode() {
+      const params = new URLSearchParams(location.search);
+      const seekMs = params.get("t");
+      const staticMode = params.get("static");
+      const bgParam = params.get("bg");
+      if (params.get("theme") === "dark") {
+        document.documentElement.classList.add("dark");
+        document.getElementById("btnTheme").textContent = "Light stage";
+      }
+      if (bgParam) {
+        document.documentElement.style.setProperty("--bg", bgParam);
+        document.documentElement.style.background = bgParam;
+        document.body.style.background = bgParam;
+      }
+
+      if (seekMs === null && staticMode === null) {
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          applyPlaybackRate();
+          runPrinciplesTimeline();
+          window.__p2mReady = true;
+        }));
+        return;
+      }
+
+      document.documentElement.classList.add("p2m-chromeless");
+      cancelAnimationFrame(pulseRaf);
+      cancelAnimationFrame(arcRaf);
+      clearPillTimers();
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        for (const animation of heroAnimations()) {
+          if (staticMode !== null) {
+            try {
+              animation.finish();
+            } catch (err) {
+              animation.cancel();
+            }
+          } else {
+            animation.pause();
+            animation.currentTime = Number(seekMs);
+          }
+        }
+        window.__p2mReady = true;
+      }));
+    }
+
+    document.getElementById("btnReplay").addEventListener("click", replayMain);
+    document.getElementById("logo-root").addEventListener("click", replayMain);
+    document.getElementById("speedSlider").addEventListener("input", event => {
+      setPlaybackRate(event.target.value, false);
+    });
+    document.getElementById("btnSlow").addEventListener("click", () => {
+      const slow = Number(document.getElementById("speedSlider").value) <= 0.251;
+      setPlaybackRate(slow ? 1.0 : 0.25, true);
+    });
+    document.getElementById("btnTheme").addEventListener("click", () => {
+      const dark = document.documentElement.classList.toggle("dark");
+      document.getElementById("btnTheme").textContent = dark ? "Light stage" : "Dark stage";
+    });
+
+    setupAtomImages();
+    setupAtoms();
+    setPlaybackRate(1.0, false);
+    renderHero();
+    applyQaMode();
+  </script>
+</body>
+</html>
