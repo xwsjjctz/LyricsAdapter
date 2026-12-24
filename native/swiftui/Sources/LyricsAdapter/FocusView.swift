@@ -2,6 +2,13 @@
 // Native focus choreography adapted from LyricsAdapter; see NOTICES.md.
 import SwiftUI
 
+extension FocusLayout {
+    func lyricShield(controlsVisible: Bool) -> CGRect {
+        guard controlsVisible else { return footer }
+        return CGRect(x: lyricFrame.minX, y: footer.minY, width: lyricFrame.width, height: size.height - footer.minY)
+    }
+}
+
 /// Only the 450ms / 600ms transition needs a display timeline. The library
 /// stays outside this subtree, and rapid toggles reverse the existing flight.
 struct PlaybackSurface: View {
@@ -43,14 +50,13 @@ struct PlaybackSurface: View {
                     if layout.portrait && player.focus {
                         // Alpha masks don't affect hit testing. Always shield the
                         // footer behind the transport and consume a wake-only tap.
-                        let footer = layout.footer
+                        let footer = layout.lyricShield(controlsVisible: controlsVisible)
                         Color.clear
-                            .frame(width: controlsVisible ? size.width - 40 : footer.width,
-                                   height: controlsVisible ? size.height - footer.minY : footer.height)
+                            .frame(width: footer.width, height: footer.height)
                             .contentShape(Rectangle())
                             .onTapGesture(perform: wake)
                             .onContinuousHover { phase in if case .active = phase { wake() } }
-                            .position(x: footer.midX, y: footer.midY + (controlsVisible ? 12 : 0))
+                            .position(x: footer.midX, y: footer.midY)
                     }
                     if controlsVisible {
                         FocusController(portrait: layout.portrait, scale: layout.scale, hold: hold)
@@ -97,6 +103,7 @@ private struct FocusView: View {
     @State private var artistWidth: CGFloat = 0
     private var titleHeight: CGFloat { titleBounds.height }
     @State private var zoom = false
+    @State private var windowVisible = true
 
     private var layout: FocusLayout { frame.layout }
     private var portrait: Bool { layout.portrait }
@@ -114,11 +121,13 @@ private struct FocusView: View {
         ZStack(alignment: .topLeading) {
             background
             if !player.lyrics.isEmpty {
-                LyricViewport(portrait: portrait, controlsVisible: controlsVisible, anchor: layout.lyricAnchor)
+                LyricViewport(layout: layout, controlsVisible: controlsVisible,
+                              visible: windowVisible && player.focus && frame.lyricOpacity > 0)
                     .id(track.id)
                     .frame(width: lyric.width, height: lyric.height)
                     .position(x: lyric.midX, y: lyric.midY)
                     .opacity(frame.lyricOpacity)
+                    .allowsHitTesting(frame.lyricOpacity > 0)
             }
             metadata(at: target)
                 .opacity(frame.glass ? frame.fade(0, 0.14) : frame.progress)
@@ -141,6 +150,11 @@ private struct FocusView: View {
         }
         .frame(width: layout.size.width, height: layout.size.height)
         .clipped()
+        .background {
+            if MelismaFocus.enabled {
+                MelismaVisibility(visible: $windowVisible).allowsHitTesting(false)
+            }
+        }
     }
 
     private var background: some View {
@@ -155,7 +169,7 @@ private struct FocusView: View {
                     .position(x: glass.midX, y: glass.midY)
                     .opacity(frame.fade(0, 0.14) * (1 - frame.fade(frame.handoff, frame.handoff + 0.05)))
             }
-            FocusBackdrop(track: track)
+            FocusBackdrop(track: track, visible: windowVisible)
                 .frame(width: screen.width, height: screen.height)
                 .opacity(frame.backdropOpacity)
                 .mask {

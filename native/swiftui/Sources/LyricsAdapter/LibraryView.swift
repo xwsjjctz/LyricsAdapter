@@ -39,6 +39,12 @@ struct LibraryView: View {
                                 Button("导入文件") { player.chooseFiles() }.buttonStyle(.borderedProminent)
                                 Button("导入文件夹") { player.chooseFiles(directory: true) }
                             }
+                        } else if player.shelf == .source(.cloud) {
+                            Text("云端曲库为空").font(.title2.bold())
+                            Button("连接 WebDAV") { player.panel = .settings }.buttonStyle(.borderedProminent)
+                        } else if player.shelf == .source(.online) {
+                            Text("在线音乐").font(.title2.bold())
+                            Button("在线搜索") { player.panel = .online }.buttonStyle(.borderedProminent)
                         } else {
                             Text("此歌单还没有曲目").font(.title2.bold())
                         }
@@ -201,6 +207,13 @@ private struct TrackBrowser: View {
         let track = songs[index]
         let item = content().contextMenu {
             if player.canManage && !player.selecting { TrackMenu(track: track) }
+            if track.library == .online {
+                Menu("下载") {
+                    Button("128kbps") { player.download(track, quality: .k128) }
+                    Button("320kbps") { player.download(track, quality: .k320) }
+                    Button("FLAC") { player.download(track, quality: .flac) }
+                }.disabled(player.downloadProgress != nil)
+            }
         }
         if player.canReorder {
             // A drag exposes only a per-view nonce and an index, never a file path.
@@ -231,7 +244,7 @@ private struct TrackBrowser: View {
                     if player.selecting {
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle").font(.title3)
                     } else {
-                        Text(song.duration.timestamp).monospacedDigit().foregroundStyle(.secondary)
+                        Text(song.duration > 0 ? song.duration.timestamp : "—").monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
                 .frame(width: 52, alignment: .trailing)
@@ -351,6 +364,9 @@ private struct TrackMenu: View {
     let track: Track
 
     var body: some View {
+        if Importer.formats.contains(track.url.pathExtension.lowercased()) {
+            Button("编辑歌曲信息…") { player.editing = track }
+        }
         Button("选择多首歌曲") { player.select(track) }
         Divider()
         Button("从曲库移除", role: .destructive) { player.pendingRemoval = [track.id] }

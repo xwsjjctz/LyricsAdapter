@@ -1,5 +1,6 @@
 {
     "json.schemaDownload.enable": false,
     "css.lint.unknownAtRules": "ignore",
-    "git.ignoreLimitWarning": true
+    "git.ignoreLimitWarning": true,
+    "swift.autoGenerateLaunchConfigurations": false
 }

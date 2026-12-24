@@ -5,11 +5,16 @@ DerivedData/
 xcuserdata/
 *.xcuserstate
 *.xcarchive/
+*.xcresult/
 *.dSYM/
 *.app/
 *.dmg
 *.pkg
 .DS_Store
+
+# Offline distribution copies, not the SwiftPM lockfile or Packaging/ manifests.
+/CorrespondingSource.zip
+/Vendor/
 
 # Local profiles, credentials and signing files
 .env
@@ -22,3 +27,13 @@ xcuserdata/
 *.log
 /session.json
 /LocalData/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+/Plugins/
+*.laplugin
+
+# Interrupted downloads and metadata-copy exports
+.LyricsAdapter-*.part
+.lyricsadapter-*

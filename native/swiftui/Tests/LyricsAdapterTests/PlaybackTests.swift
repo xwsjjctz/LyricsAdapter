@@ -3,6 +3,7 @@
 // (forward/backward lyric clicks). Read-only, opt-in real tracks replace WAV fixtures.
 import AVFoundation
 import Foundation
+import MelismaKit
 import XCTest
 @testable import LyricsAdapter
 
@@ -83,7 +84,9 @@ final class PlaybackTests: XCTestCase {
 
         var lyricCount = 0, wordCount = 0, artworkCount = 0, qrcCount = 0
         var chosen: Track?
-        var decoded = 0
+        var decoded = 0, mappedLines = 0
+        let config = MelismaFocus.configuration(layout: FocusLayout(size: CGSize(width: 1200, height: 800)),
+                                               preferences: player.preferences, reduceMotion: false)
         for song in player.local {
             try autoreleasepool {
                 let file = try AVAudioFile(forReading: song.url)
@@ -103,6 +106,15 @@ final class PlaybackTests: XCTestCase {
             }
             if lines.contains(where: { !$0.words.isEmpty }) {
                 wordCount += 1
+                let document = MelismaFocus.document(lines, duration: song.duration)
+                let cues = LyricsCueSheet(document: document, configuration: config)
+                XCTAssertEqual(cues.groups.count, lines.count)
+                for (i, group) in cues.sourceGroups.enumerated() {
+                    let index = try XCTUnwrap(group.sourceID.flatMap(Int.init))
+                    guard lines.indices.contains(index) else { return XCTFail("Unknown source line") }
+                    XCTAssertEqual(try XCTUnwrap(cues.seekTime(forGroup: i)), lines[index].time, accuracy: 0.001)
+                    mappedLines += 1
+                }
                 if chosen == nil && lines.count > 3 { chosen = song }
             }
             XCTAssertTrue(zip(lines, lines.dropFirst()).allSatisfy { $0.time <= $1.time })
@@ -110,7 +122,7 @@ final class PlaybackTests: XCTestCase {
                 line.end > line.time && line.words.allSatisfy { ($0.end ?? 0) > $0.time }
             })
         }
-        print("Local scan: \(files.count) audio, \(artworkCount) FLAC pictures, \(lyricCount) lyrics, \(qrcCount) QRC tags, \(wordCount) word-synced, \(decoded) decoded at start.")
+        print("Local scan: \(files.count) audio, \(artworkCount) FLAC pictures, \(lyricCount) lyrics, \(qrcCount) QRC tags, \(wordCount) word-synced, \(mappedLines) mapped lines, \(decoded) decoded at start.")
         XCTAssertEqual(decoded, files.count)
         let track = try XCTUnwrap(chosen ?? player.local.first)
         player.play(track)

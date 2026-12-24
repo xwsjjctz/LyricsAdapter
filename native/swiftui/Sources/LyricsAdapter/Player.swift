@@ -43,7 +43,7 @@ struct Preferences: Codable {
 
 /// Optional additions keep the original 0.1 session readable. Never replace an
 /// unreadable session with an empty one if decoding fails.
-private struct Session: Codable {
+struct Session: Codable {
     var local: [Track]
     var library: Library
     var activeID: String
@@ -55,8 +55,23 @@ private struct Session: Codable {
     var filters: [Shelf: GroupFilter]?
     var captions: [Track.ID: CaptionChoice]?
 
-    static let file = URL.applicationSupportDirectory.appending(path: "LyricsAdapterSwiftUI/session.json")
+    static let database = URL.applicationSupportDirectory.appending(path: "LyricsAdapterSwiftUI/library.sqlite")
     static let previous = URL.applicationSupportDirectory.appending(path: "LyricsAdapterSwiftUIDemo/session.json")
+
+    static func read(_ file: URL, previous: URL?) throws -> Session? {
+        for url in [file, previous].compactMap({ $0 }) {
+            do {
+                let saved = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+                // Do not turn a malformed legacy library into a valid, empty SQLite profile.
+                guard saved.local.allSatisfy({ $0.url.isFileURL && $0.duration.isFinite && $0.duration > 0 })
+                else { throw CocoaError(.fileReadCorruptFile) }
+                return saved
+            } catch CocoaError.fileReadNoSuchFile {
+                continue
+            }
+        }
+        return nil
+    }
 }
 
 /// Only views consuming the audio clock need to refresh on each tick.
@@ -92,7 +107,7 @@ private struct Session: Codable {
     }
 }
 
-enum Panel { case music, commands, settings, credits }
+enum Panel { case music, commands, settings, credits, online }
 
 @MainActor @Observable final class Player: NSObject, AVAudioPlayerDelegate {
     private(set) var catalog = Catalog()
@@ -106,9 +121,10 @@ enum Panel { case music, commands, settings, credits }
     var pendingRemoval: Set<Track.ID> = []
     var cycleChoice: Shelf?
     @ObservationIgnored var scrollOffsets: [BrowserPage: CGFloat] = [:]
-    @ObservationIgnored private var allowSaving = true
+    @ObservationIgnored private var catalogChanged = false
     @ObservationIgnored private let systemPlayer = SystemPlayer()
-    @ObservationIgnored private let sessionFile: URL
+    @ObservationIgnored private var store: LibraryStore?
+    @ObservationIgnored private var snapshotURL: URL?
     private(set) var current: Track?
     private(set) var playing = false
     private(set) var preparing = false
@@ -118,6 +134,7 @@ enum Panel { case music, commands, settings, credits }
         didSet {
             if preferences.volume != oldValue.volume || preferences.muted != oldValue.muted {
                 audio?.volume = outputVolume
+                stream?.setVolume(outputVolume)
             }
             if preferences.list != oldValue.list { endSelection() }
         }
@@ -140,22 +157,33 @@ enum Panel { case music, commands, settings, credits }
     var filter: GroupFilter { preferences.list ? filters[shelf] ?? GroupFilter() : GroupFilter() }
     var browser: Route { Route(shelf: shelf, filter: filter) }
     var tracks: [Track] { catalog.tracks(browser) }
-    private var queue: [Track] { catalog.tracks(active) }
+    private var queue: [Track] {
+        if current?.url.isFileURL == false { return streamQueue.tracks }
+        return catalog.tracks(active)
+    }
     var captionChoice: CaptionChoice { current.flatMap { captionChoices[$0.id] } ?? CaptionChoice() }
     var canManage: Bool { shelf == .source(.local) && !tracks.isEmpty }
     var canReorder: Bool { shelf == .source(.local) && !selecting && filter.grouping == .all }
     private var outputVolume: Float { preferences.muted ? 0 : Float(preferences.volume) }
 
-    // Explicit locations let integration tests use a private profile without
-    // falling back to the user's library. The old session is only ever read.
-    init(sessionURL: URL? = nil, previousURL: URL? = nil) {
-        sessionFile = sessionURL ?? Session.file
+    // The app always uses SQLite. An explicit JSON-only profile remains a
+    // portable snapshot; neither kind of private profile reads the app's files.
+    init(databaseURL: URL? = nil, sessionURL: URL? = nil, previousURL: URL? = nil) {
         super.init()
-        let previous = previousURL ?? (sessionURL == nil ? Session.previous : nil)
-        let readFrom = FileManager.default.fileExists(atPath: sessionFile.path) ? sessionFile : previous
-        if let readFrom, FileManager.default.fileExists(atPath: readFrom.path) {
-            do {
-                let saved = try JSONDecoder().decode(Session.self, from: Data(contentsOf: readFrom))
+        do {
+            let saved: Session?
+            if databaseURL == nil, let sessionURL {
+                saved = try Session.read(sessionURL, previous: previousURL)
+                snapshotURL = sessionURL
+            } else {
+                let database = databaseURL ?? Session.database
+                let legacy = sessionURL ?? database.deletingLastPathComponent().appending(path: "session.json")
+                let previous = previousURL ?? (databaseURL == nil ? Session.previous : nil)
+                let library = try LibraryStore(databaseURL: database, sessionURL: legacy, previousURL: previous)
+                saved = try library.read()
+                store = library
+            }
+            if let saved {
                 catalog = Catalog(local: saved.local, playlists: saved.playlists ?? [])
                 preferences = saved.preferences
                 preferences.blur = min(80, max(40, preferences.blur))
@@ -163,8 +191,9 @@ enum Panel { case music, commands, settings, credits }
                 preferences.lineGap = min(48, max(12, preferences.lineGap))
                 preferences.volume = min(1, max(0, preferences.volume))
                 shelf = saved.shelf ?? .source(saved.library)
+                if shelf.isRemote { shelf = .source(.local) }
                 if !catalog.shelves.contains(shelf) { shelf = .source(.local) }
-                filters = (saved.filters ?? [:]).filter { catalog.shelves.contains($0.key) }
+                filters = (saved.filters ?? [:]).filter { !$0.key.isRemote && catalog.shelves.contains($0.key) }
                 let localIDs = Set(local.map(\.id))
                 captionChoices = (saved.captions ?? [:]).filter { localIDs.contains($0.key) }
                 if let track = local.first(where: { $0.id == saved.activeID }) {
@@ -175,26 +204,184 @@ enum Panel { case music, commands, settings, credits }
                     current = local.first
                 }
                 reconcile()
-            } catch {
-                allowSaving = false
-                message = "无法读取原有会话，已保留文件。本次更改不会保存，请退出后检查 session.json。"
+                catalogChanged = false
             }
+        } catch {
+            // No writer is installed until the entire profile has been read.
+            message = "无法读取原有曲库或会话，已保留文件。本次更改不会保存，请退出后检查存档。"
         }
         systemPlayer.connect(to: self)
         if let current { load(current, at: clock.time, autoplay: false) }
     }
 
+    // Only local ids and times are written to the local session database.
+    // Remote credentials and temporary download links never enter the index.
+    @ObservationIgnored private var localResume: (track: Track, time: Double, route: Route)?
+    @ObservationIgnored private var streamQueue = RemotePlaylist()
+    @ObservationIgnored private var stream: StreamPlayback?
+    @ObservationIgnored private var downloading: Task<Void, Never>?
+    private(set) var downloadProgress: Double?
+    var editing: Track?
+
+    func showRemote(_ list: RemotePlaylist, library: Library) {
+        guard library == .cloud || library == .online else { return }
+        catalog.replace(list, for: library)
+        browse(.source(library))
+        setFilter(GroupFilter())
+    }
+
+    func connectCloud(_ songs: [WebDAVSong]) {
+        let entries = songs.compactMap { song in
+            RemoteSong(library: .cloud, key: song.id, title: song.title) { _ in
+                StreamRequest(url: song.url, headers: song.headers)
+            }
+        }
+        if entries.isEmpty && current?.library == .cloud {
+            let snapshot = localResume
+            let track = local.first { $0.id == snapshot?.track.id } ?? local.first
+            active = snapshot?.route ?? Route(shelf: .source(.local))
+            load(track, at: track?.id == snapshot?.track.id ? snapshot?.time ?? 0 : 0, autoplay: false)
+            reconcile()
+        }
+        showRemote(RemotePlaylist(entries), library: .cloud)
+    }
+
+    func cancelDownload() { downloading?.cancel() }
+
+    func download(_ track: Track, quality: PluginQuality) {
+        guard track.library == .online, downloading == nil, let resolve = catalog.online.resolver(for: track) else { return }
+        downloadProgress = 0
+        downloading = Task { [self] in
+            defer { downloading = nil; downloadProgress = nil }
+            do {
+                let request = try await resolve(quality)
+                try Task.checkCancellation()
+                let ext: String
+                switch request.quality {
+                case .flac: ext = "flac"
+                case .k128, .k320: ext = "mp3"
+                default: ext = request.url.pathExtension.lowercased()
+                }
+                guard Importer.formats.contains(ext) else {
+                    message = "下载地址未提供可识别的 MP3 或 FLAC 格式。"
+                    return
+                }
+                let picker = NSSavePanel()
+                picker.allowedContentTypes = [UTType(filenameExtension: ext)].compactMap { $0 }
+                picker.nameFieldStringValue = track.title.replacingOccurrences(of: "/", with: "-") + "." + ext
+                guard picker.runModal() == .OK, let target = picker.url else { return }
+                try await RemoteAudioDownload.save(url: request.url, headers: request.headers, to: target) { [weak self] p in
+                    Task { @MainActor in
+                        guard let self, self.downloading != nil else { return }
+                        self.downloadProgress = min(1, max(0, p))
+                    }
+                }
+                try Task.checkCancellation()
+                if importStatus != nil { message = "下载已完成，当前正在导入其他曲目，请稍后手动导入。" }
+                else { add([target], browseAfterImport: false) }
+            } catch {
+                if !Task.isCancelled { message = "下载失败，请检查网络并选择未被占用的文件名。" }
+            }
+        }
+    }
+
+    // Like streamProtocol.ts, retry missing 320kbps links at 128kbps then M4A.
+    // Never fall back on cancellation, denied access or an invalid response.
+    private func playbackRequest(_ resolve: RemoteSong.Resolver) async throws -> StreamRequest {
+        for quality: PluginQuality in [.k320, .k128] {
+            try Task.checkCancellation()
+            do { return try await resolve(quality) }
+            catch PluginError.failed { continue }
+        }
+        try Task.checkCancellation()
+        return try await resolve(.m4a)
+    }
+
+    private func prepareStream(_ track: Track) {
+        loading = Task { [self] in
+            do {
+                guard let resolve = streamQueue.resolver(for: track) else { throw URLError(.badURL) }
+                try Task.checkCancellation()
+                let request = try await playbackRequest(resolve)
+                try Task.checkCancellation()
+                let transport = try StreamPlayback(request)
+                stream = transport
+                if let fetch = request.lyrics { refreshLyrics(fetch) }
+                transport.setVolume(outputVolume)
+                transport.observe { [weak self, weak transport] event in
+                    guard let self, let transport, self.stream === transport else { return }
+                    self.handle(event, from: transport)
+                }
+            } catch {
+                if !Task.isCancelled { streamFailed() }
+            }
+        }
+    }
+
+    private func handle(_ event: StreamPlayback.Event, from transport: StreamPlayback) {
+        switch event {
+        case .ready:
+            preparing = false
+            if clock.time > 0 { transport.seek(clock.time) }
+            if playWhenReady { resume() }
+        case .running(let advancing):
+            if !playWhenReady { return }
+            if advancing {
+                preparing = false
+                if !playing { startClock() }
+            } else {
+                preparing = true
+                if playing { stopClock() }
+            }
+        case .duration(let seconds):
+            guard let item = current, abs(item.duration - seconds) > 0.001 else { return }
+            let timed = Track(url: item.url, title: item.title, artist: item.artist, album: item.album,
+                              duration: seconds, artworkURL: item.artworkURL)
+            current = timed
+            streamQueue.update(timed)
+            if var list = catalog.remoteList(for: timed.library), list.resolver(for: timed) != nil {
+                list.update(timed)
+                catalog.replace(list, for: timed.library)
+            }
+            syncSystem()
+        case .finished:
+            guard playWhenReady else { return }
+            stopClock()
+            preparing = false
+            playWhenReady = false
+            step(1, automatic: true)
+        case .failed: streamFailed()
+        }
+    }
+
+    private func streamFailed() {
+        stream?.close()
+        stream = nil
+        stopClock()
+        preparing = false
+        playWhenReady = false
+        message = "无法播放此曲目，请检查连接或刷新音乐来源。"
+    }
+
     func save() {
-        guard allowSaving else { return }
-        let session = Session(local: local, library: .local, activeID: current?.id ?? "",
-                              time: clock.time, preferences: preferences, playlists: catalog.playlists,
-                              shelf: shelf, active: active, filters: filters, captions: captionChoices)
+        guard store != nil || snapshotURL != nil else { return }
+        let remote = current?.url.isFileURL == false
+        let session = Session(local: local, library: .local, activeID: (remote ? localResume?.track.id : current?.id) ?? "",
+                              time: remote ? localResume?.time ?? 0 : clock.time,
+                              preferences: preferences, playlists: catalog.playlists,
+                              shelf: shelf.isRemote ? .source(.local) : shelf, active: remote ? localResume?.route : active,
+                              filters: filters.filter { !$0.key.isRemote }, captions: captionChoices)
         do {
-            try FileManager.default.createDirectory(at: sessionFile.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true)
-            try JSONEncoder().encode(session).write(to: sessionFile, options: .atomic)
+            if let store {
+                try store.save(session, catalogChanged: catalogChanged)
+            } else if let snapshotURL {
+                try FileManager.default.createDirectory(at: snapshotURL.deletingLastPathComponent(),
+                                                        withIntermediateDirectories: true)
+                try JSONEncoder().encode(session).write(to: snapshotURL, options: .atomic)
+            }
+            catalogChanged = false
         } catch {
-            message = "无法保存播放进度，请检查应用支持目录的写入权限。"
+            message = "无法保存曲库或播放进度，请检查应用支持目录的写入权限。"
         }
     }
 
@@ -210,7 +397,7 @@ enum Panel { case music, commands, settings, credits }
         if picker.runModal() == .OK { add(picker.urls) }
     }
 
-    func add(_ urls: [URL]) {
+    func add(_ urls: [URL], browseAfterImport: Bool = true) {
         guard importStatus == nil else { return }
         importStatus = "正在查找音乐…"
         let existing = Set(local.map(\.id))
@@ -230,10 +417,13 @@ enum Panel { case music, commands, settings, credits }
                 return
             }
             catalog.append(additions)
-            browse(.source(.local))
-            setFilter(GroupFilter())
+            catalogChanged = true
+            if browseAfterImport {
+                browse(.source(.local))
+                setFilter(GroupFilter())
+            }
             if current == nil, let first = local.first {
-                active = browser
+                active = Route(shelf: .source(.local))
                 load(first, at: 0, autoplay: false)
             }
             if scan.truncated || files.count > additions.count {
@@ -247,6 +437,11 @@ enum Panel { case music, commands, settings, credits }
     }
 
     func play(_ track: Track) {
+        if let remote = catalog.remoteList(for: track.library) {
+            guard remote.resolver(for: track) != nil else { return }
+            if let current, current.url.isFileURL { localResume = (current, clock.time, active) }
+            streamQueue = remote.filtered(by: filter)
+        }
         active = browser
         start(track)
     }
@@ -270,6 +465,14 @@ enum Panel { case music, commands, settings, credits }
 
     func pause() {
         playWhenReady = false
+        if let stream {
+            stream.pause()
+            preparing = false
+            if let time = stream.elapsed { updateTime(time) }
+            if playing { stopClock() }
+            save()
+            return
+        }
         guard playing else { return }
         audio?.pause()
         if let audio { updateTime(audio.currentTime) }
@@ -281,6 +484,9 @@ enum Panel { case music, commands, settings, credits }
         if playing { pause() } else { save() }
         loading?.cancel()
         captions?.cancel()
+        downloading?.cancel()
+        stream?.close()
+        stream = nil
         systemPlayer.disconnect()
     }
 
@@ -300,6 +506,7 @@ enum Panel { case music, commands, settings, credits }
         let time = min(max(0, seconds), max(0, current.duration - 0.01))
         clock.seekGeneration &+= 1
         audio?.currentTime = time
+        stream?.seek(time)
         updateTime(time, discontinuity: true)
         if start && !playing { resume() }
         else { syncSystem() }
@@ -311,6 +518,10 @@ enum Panel { case music, commands, settings, credits }
     }
 
     func locate() {
+        if let track = current, !track.url.isFileURL,
+           !catalog.tracks(active).contains(where: { $0.id == track.id }) {
+            catalog.replace(streamQueue, for: track.library)
+        }
         browse(active.shelf)
         if preferences.list { setFilter(active.filter) }
         scrollOffsets[BrowserPage(route: browser, list: preferences.list)] = nil
@@ -367,7 +578,9 @@ enum Panel { case music, commands, settings, credits }
                 successor = (items.dropFirst(at + 1) + items.prefix(at)).first { !ids.contains($0.id) }
             }
         }
+        if let snapshot = localResume, ids.contains(snapshot.track.id) { localResume = nil }
         catalog.removeLocal(ids)
+        catalogChanged = true
         for id in ids { captionChoices.removeValue(forKey: id) }
         endSelection()
         if removingCurrent {
@@ -393,6 +606,7 @@ enum Panel { case music, commands, settings, credits }
     func reorder(from: Int, to: Int, after: Bool?) {
         guard canReorder else { return }
         catalog.reorderLocal(from, to, after: after)
+        catalogChanged = true
         save()
     }
 
@@ -400,12 +614,19 @@ enum Panel { case music, commands, settings, credits }
         seek(line.time - Double(captionChoice.advanceMS) / 1000, start: true)
     }
 
-    private func refreshLyrics() {
+    private func refreshLyrics(_ fetch: (@Sendable () async throws -> [String: String])? = nil) {
         captions?.cancel()
         guard let track = current else { return }
         let preferred = captionChoice.url
         captions = Task {
-            let result = await CaptionFile.prepared(for: track, preferred: preferred)
+            let result: (source: String, lines: [LyricLine])
+            if let fetch {
+                let fields = (try? await fetch()) ?? [:]
+                guard !Task.isCancelled else { return }
+                result = await CaptionFile.online(fields, duration: current?.duration ?? 0)
+            } else {
+                result = await CaptionFile.prepared(for: track, preferred: preferred)
+            }
             guard !Task.isCancelled, current?.id == track.id else { return }
             lyrics = result.lines
             captionSource = result.source
@@ -418,6 +639,12 @@ enum Panel { case music, commands, settings, credits }
         captions?.cancel()
         audio?.stop()
         audio = nil
+        stream?.close()
+        stream = nil
+        if track?.url.isFileURL != false {
+            localResume = nil
+            streamQueue = RemotePlaylist()
+        }
         stopClock()
         current = track
         lyrics = []
@@ -430,8 +657,12 @@ enum Panel { case music, commands, settings, credits }
             systemPlayer.clear()
             return
         }
-        refreshLyrics()
+        if track.url.isFileURL { refreshLyrics() } else { captionSource = "暂无歌词" }
         syncSystem()
+        if !track.url.isFileURL {
+            prepareStream(track)
+            return
+        }
         loading = Task {
             do {
                 guard !Task.isCancelled else { return }
@@ -453,6 +684,12 @@ enum Panel { case music, commands, settings, credits }
 
     private func resume() {
         guard let current else { return }
+        if let stream {
+            playWhenReady = true
+            preparing = true
+            stream.play()
+            return
+        }
         if preparing {
             playWhenReady = true
             return
@@ -465,6 +702,10 @@ enum Panel { case music, commands, settings, credits }
             message = "播放失败，请检查当前音频输出设备。"
             return
         }
+        startClock()
+    }
+
+    private func startClock() {
         playing = true
         syncSystem()
         ticker?.invalidate()
@@ -488,11 +729,11 @@ enum Panel { case music, commands, settings, credits }
     }
 
     @objc private func tick() {
-        guard let audio else { return }
-        let currentTime = audio.currentTime
+        guard let currentTime = audio?.currentTime ?? stream?.elapsed else { return }
         let jumped = abs(currentTime - clock.time) >= 0.35
         if jumped { clock.seekGeneration &+= 1 }
         updateTime(currentTime, discontinuity: jumped)
+        guard let audio else { return }
         audio.updateMeters()
         clock.level = min(1, pow(10, Double(audio.averagePower(forChannel: 0)) / 32))
     }

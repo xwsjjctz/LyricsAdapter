@@ -223,6 +223,7 @@ private struct SeekBar: View {
             }
         }
         .monospacedDigit().foregroundStyle(.secondary)
+        .disabled((player.current?.duration ?? 0) <= 0)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("播放进度")
         .accessibilityValue("\(time.timestamp) / \(total.timestamp)")

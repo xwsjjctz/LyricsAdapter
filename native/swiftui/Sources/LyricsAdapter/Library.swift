@@ -11,9 +11,20 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
     let artist: String
     let album: String
     let duration: TimeInterval
+    // Transient online artwork must never be part of a persisted track.
+    var artworkURL: URL? = nil
+    private enum CodingKeys: String, CodingKey { case url, title, artist, album, duration }
 
-    var id: String { url.path }
-    var library: Library { .local }
+    // Remote identities are opaque locators, never stream URLs, headers or
+    // credentials. A refreshed signed URL must not change the selected row.
+    var id: String { url.isFileURL ? url.path : url.absoluteString }
+    var library: Library {
+        switch url.scheme {
+        case "lyricsadapter-cloud": return .cloud
+        case "lyricsadapter-online": return .online
+        default: return .local
+        }
+    }
 
     func matches(_ search: String) -> Bool {
         guard !search.isEmpty else { return true }
@@ -28,10 +39,10 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
 }
 
 enum Library: String, Codable, CaseIterable {
-    case local = "本地"
+    case local = "本地", cloud = "云端", online = "在线"
     // Decode old per-source filter keys without merging them into the local key.
     case retired = "试听曲库"
-    static var allCases: [Self] { [.local] }
+    static var allCases: [Self] { [.local, .cloud, .online] }
 }
 
 enum Importer {
@@ -88,8 +99,8 @@ enum Importer {
         let asset = AVURLAsset(url: url)
         guard let duration = try? await asset.load(.duration).seconds,
               duration.isFinite, duration > 0 else { return nil }
-        if url.pathExtension.lowercased() == "flac" {
-            let fields = FLACTags.fields(at: url)
+        if formats.contains(url.pathExtension.lowercased()) {
+            let fields = await AudioTagEditor.fields(at: url)
             if let title = fields["TITLE"], !title.isEmpty {
                 return Track(url: url, title: title, artist: fields["ARTIST"] ?? "未知歌手",
                              album: fields["ALBUM"] ?? "", duration: duration)
@@ -120,8 +131,13 @@ actor Artwork {
         cache.totalCostLimit = 40 * 1024 * 1024
     }
 
+    private nonisolated func cacheKey(_ track: Track, _ pixels: Int) -> NSString {
+        let key = track.url.isFileURL || track.artworkURL != nil ? track.id : "placeholder"
+        return "\(pixels):\(key)" as NSString
+    }
+
     nonisolated func cached(_ track: Track, pixels: Int) -> CGImage? {
-        cache.object(forKey: "\(pixels):\(track.id)" as NSString)
+        cache.object(forKey: cacheKey(track, pixels))
     }
 
     static func bundled(_ name: String) -> URL? {
@@ -141,19 +157,25 @@ actor Artwork {
     }
 
     func image(for track: Track, pixels: Int = 896) async -> CGImage? {
-        let key = "\(pixels):\(track.id)" as NSString
+        let key = cacheKey(track, pixels)
         if let cached = cache.object(forKey: key) { return cached }
         var result: CGImage?
         guard !Task.isCancelled else { return nil }
         let url = track.url
-        if url.pathExtension.lowercased() == "flac", let data = FLACTags.picture(at: url) {
+        if track.library == .online, let cover = track.artworkURL,
+           let data = try? await OnlineArtwork.shared.data(for: cover) {
+            guard !Task.isCancelled else { return nil }
             result = thumbnail(CGImageSourceCreateWithData(data as CFData, nil), pixels: pixels)
         }
-        if result == nil, let tags = try? await AVURLAsset(url: url).load(.commonMetadata),
+        if url.isFileURL, url.pathExtension.lowercased() == "flac", let data = FLACTags.picture(at: url) {
+            result = thumbnail(CGImageSourceCreateWithData(data as CFData, nil), pixels: pixels)
+        }
+        if url.isFileURL, result == nil, let tags = try? await AVURLAsset(url: url).load(.commonMetadata),
            let item = tags.first(where: { $0.commonKey == .commonKeyArtwork }),
            let data = try? await item.load(.dataValue) {
             result = thumbnail(CGImageSourceCreateWithData(data as CFData, nil), pixels: pixels)
         }
+        guard !Task.isCancelled else { return nil }
         if result == nil, let file = Self.bundled("default") {
             result = thumbnail(CGImageSourceCreateWithURL(file as CFURL, nil), pixels: pixels)
         }

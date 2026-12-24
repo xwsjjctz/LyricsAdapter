@@ -13,6 +13,8 @@ enum Shelf: Hashable, Codable {
     case source(Library)
     case playlist(UUID)
 
+    var isRemote: Bool { self == .source(.cloud) || self == .source(.online) }
+
     var playlistID: UUID? {
         if case let .playlist(id) = self { return id }
         return nil
@@ -55,6 +57,24 @@ struct Catalog {
     private(set) var local: [Track] = []
     private(set) var playlists: [Playlist] = []
     private var lookup: [Track.ID: Track] = [:]
+    private(set) var cloud = RemotePlaylist()
+    private(set) var online = RemotePlaylist()
+
+    mutating func replace(_ list: RemotePlaylist, for library: Library) {
+        switch library {
+        case .cloud: cloud = list
+        case .online: online = list
+        default: break
+        }
+    }
+
+    func remoteList(for library: Library) -> RemotePlaylist? {
+        switch library {
+        case .cloud: cloud
+        case .online: online
+        default: nil
+        }
+    }
 
     init(local: [Track] = [], playlists: [Playlist] = []) {
         append(local)
@@ -81,6 +101,8 @@ struct Catalog {
         switch shelf {
         case .source(.retired): return []
         case .source(.local): return local
+        case .source(.cloud): return cloud.tracks
+        case .source(.online): return online.tracks
         case .playlist(let id): return playlists.first { $0.id == id }?.ids.compactMap { lookup[$0] } ?? []
         }
     }

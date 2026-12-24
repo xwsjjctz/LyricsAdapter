@@ -3,7 +3,12 @@
 # Standalone local build. An ad-hoc signature is not a distribution identity.
 set -euo pipefail
 cd "$(dirname "$0")"
-xcrun swift build -c release
+if [[ -d Vendor ]]; then
+    [[ -f Vendor/GRDB.swift/Package.swift && -f Vendor/melismakit/Package.swift ]]
+    xcrun swift build -c release
+else
+    xcrun swift build -c release --disable-automatic-resolution
+fi
 bin="$(xcrun swift build -c release --show-bin-path)"
 app="$PWD/LyricsAdapter.app"
 work="$(mktemp -d "$PWD/.build/package.XXXXXXXX")"
@@ -17,12 +22,52 @@ cp Sources/LyricsAdapter/Covers/default.webp "$resources/Covers/"
 cp LICENSE NOTICES.md "$resources/"
 cp AppAssets/LICENSE "$resources/AppIcon-LICENSE"
 
-# Include the matching source and build recipe, never local sessions or build products.
-# The allowlist is intentional: do not zip the working directory recursively.
-COPYFILE_DISABLE=1 /usr/bin/zip -Xq "$resources/CorrespondingSource.zip" \
-    Package.swift Build.command Info.plist LICENSE NOTICES.md README.md .gitignore \
-    AppAssets/{icon.png,LICENSE} Sources/LyricsAdapter/*.swift \
+# Bundle.module must also work after the checkout and .build are removed.
+for name in GRDB_GRDB MelismaKit_MelismaKit MelismaKit_MelismaBackground; do
+    cp -Rp "$bin/$name.bundle" "$resources/"
+done
+test -s "$resources/MelismaKit_MelismaKit.bundle/Contents/Resources/Shaders/LyricsMetal.metal"
+test -s "$resources/MelismaKit_MelismaBackground.bundle/Contents/Resources/Shaders/FluidBackdrop.metal"
+test -s "$resources/GRDB_GRDB.bundle/Contents/Resources/PrivacyInfo.xcprivacy"
+
+# Include the exact library sources and licenses, but not upstream fixtures,
+# repository metadata or unrelated executables. Never archive this whole folder.
+export COPYFILE_DISABLE=1
+sourceRoot="$work/source"
+mkdir -p "$sourceRoot/Vendor"
+if [[ -d Vendor ]]; then
+    # Rebuilding from a distributed source archive, without network or git.
+    cp -p Vendor/Package.resolved "$sourceRoot/Vendor/Package.resolved"
+    vendor="$PWD/Vendor"
+else
+    # A root SCM lock makes SwiftPM prefetch remotes even with local package paths.
+    # Ship the exact upstream revisions as metadata inside Vendor instead.
+    cp -p Package.resolved "$sourceRoot/Vendor/Package.resolved"
+    vendor="$PWD/.build/checkouts"
+    for package in GRDB.swift melismakit; do
+        git -C "$vendor/$package" diff --quiet HEAD -- || exit 1
+        revision="$(git -C "$vendor/$package" rev-parse HEAD)"
+        grep -Fq "$revision" Package.resolved || exit 1
+    done
+fi
+(
+    cd "$vendor"
+    find GRDB.swift/GRDB GRDB.swift/Sources/GRDBSQLite \
+        melismakit/Sources/{MelismaModel,MelismaTTML,MelismaKit,MelismaBackground} \
+        -type f \( -name '*.swift' -o -name '*.metal' -o -name '*.h' -o -name '*.modulemap' -o -name '*.xcprivacy' \) \
+        -print | LC_ALL=C sort | tar -cf - -T - GRDB.swift/LICENSE melismakit/{LICENSE,NOTICE}
+) | tar -xf - -C "$sourceRoot/Vendor"
+cp -p Packaging/GRDB.swift "$sourceRoot/Vendor/GRDB.swift/Package.swift"
+cp -p Packaging/MelismaKit.swift "$sourceRoot/Vendor/melismakit/Package.swift"
+cp "$vendor/GRDB.swift/LICENSE" "$resources/GRDB-LICENSE"
+cp "$vendor/melismakit/LICENSE" "$resources/MelismaKit-LICENSE"
+cp "$vendor/melismakit/NOTICE" "$resources/MelismaKit-NOTICE"
+
+archive="$resources/CorrespondingSource.zip"
+/usr/bin/zip -Xq "$archive" Package.swift Build.command Info.plist LICENSE NOTICES.md README.md .gitignore \
+    Packaging/{GRDB,MelismaKit}.swift AppAssets/{icon.png,LICENSE} Sources/LyricsAdapter/*.swift \
     Sources/LyricsAdapter/Covers/default.webp Tests/LyricsAdapterTests/*.swift
+(cd "$sourceRoot"; find Vendor -type f | LC_ALL=C sort | /usr/bin/zip -Xq "$archive" -@)
 
 iconset="$work/AppIcon.iconset"
 mkdir -p "$iconset"

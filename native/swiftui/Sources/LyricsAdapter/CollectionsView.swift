@@ -150,14 +150,17 @@ struct CollectionHeading: View {
                 .accessibilityLabel("\(title)，切换音乐来源")
             }
             if !songs.isEmpty {
-                Text("\(songs.count) 首歌曲 · \(duration)").font(.system(size: 13)).foregroundStyle(.secondary)
+                Text(duration.isEmpty ? "\(songs.count) 首歌曲" : "\(songs.count) 首歌曲 · \(duration)")
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
             }
         }
     }
 
     private var duration: String {
+        guard songs.allSatisfy({ $0.duration > 0 }) else { return "" }
         let total = songs.reduce(0) { $0 + $1.duration }
         guard total.isFinite, total / 60 < Double(Int.max) else { return "—" }
+        guard total.isFinite, total >= 0, total < Double(Int.max) else { return "" }
         let minutes = max(1, Int((total / 60).rounded()))
         return minutes < 60 ? "\(minutes) 分钟" : "\(minutes / 60) 小时 \(minutes % 60) 分钟"
     }

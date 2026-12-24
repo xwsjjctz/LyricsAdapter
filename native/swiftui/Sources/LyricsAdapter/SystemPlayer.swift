@@ -56,6 +56,7 @@ import MediaPlayer
                 center.nowPlayingInfo = updated
             }
         }
+        info[MPMediaItemPropertyPlaybackDuration] = track.duration > 0 ? track.duration : nil
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
         info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
         center.nowPlayingInfo = info

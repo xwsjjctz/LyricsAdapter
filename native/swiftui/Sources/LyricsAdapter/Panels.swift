@@ -11,6 +11,7 @@ struct PlayerPanel: View {
             Group {
                 switch panel {
                 case .settings: PlayerSettings()
+                case .online: OnlineSearchPanel()
                 case .music, .commands: CommandPalette(mode: panel)
                 case .credits: CreditsView()
                 }
@@ -58,6 +59,9 @@ private struct CommandPalette: View {
                 player.focus = false
             },
             Action("曲库", "切换到本地", "internaldrive", "\(player.local.count)") { player.browse(.source(.local)) },
+            Action("曲库", "切换到云端", "cloud", "\(player.catalog.cloud.tracks.count)") { player.browse(.source(.cloud)) },
+            Action("曲库", "切换到在线", "network", "\(player.catalog.online.tracks.count)") { player.browse(.source(.online)) },
+            Action("曲库", "在线搜索", "magnifyingglass") { player.panel = .online },
             Action("曲库", "导入文件", "plus.square.on.square", "⌘I") { player.chooseFiles() },
             Action("曲库", "导入文件夹", "folder.badge.plus") { player.chooseFiles(directory: true) }
         ]
@@ -89,7 +93,7 @@ private struct CommandPalette: View {
     }
 
     var body: some View {
-        let songs = mode == .music ? player.local.filter { $0.matches(query) } : []
+        let songs = mode == .music ? player.catalog.tracks(player.shelf).filter { $0.matches(query) } : []
         let actions = mode == .commands ? commands : []
         let count = songs.count + actions.count
         return VStack(alignment: .leading, spacing: 0) {
@@ -197,6 +201,12 @@ private struct PlayerSettings: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Toggle("菜单栏歌词", isOn: $player.preferences.menuLyrics)
+                    Divider()
+                    WebDAVSettingsView(onConnect: player.connectCloud)
+                    Divider()
+                    PluginSettingsView()
+                    Divider()
+                    NativeUpdatesView()
                     Divider()
                     Label("实验性功能", systemImage: "flask").font(.headline)
                     Toggle("播放栏展开动画", isOn: Binding(

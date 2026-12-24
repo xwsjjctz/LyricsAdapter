@@ -11,8 +11,54 @@ private struct LyricPosition: Equatable {
 struct LyricViewport: View {
     @Environment(Player.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let portrait: Bool
+    let layout: FocusLayout
     let controlsVisible: Bool
+    let visible: Bool
+
+    var body: some View {
+        let portrait = layout.portrait
+        let height = layout.lyricFrame.height
+        Group {
+            // MelismaKit 1.2 fixes vertical padding at 0.4em. Keep the native
+            // spacing control functional for users who customized it.
+            if MelismaFocus.enabled && player.preferences.lineGap == Preferences().lineGap {
+                MelismaLyrics(layout: layout, visible: visible)
+            } else {
+                LegacyLyricViewport(anchor: layout.lyricAnchor)
+            }
+        }
+        .contentShape(hitRegion, eoFill: true)
+        .mask {
+            let top = min(portrait ? 24.0 : 72.0, height / 4)
+            let bottom = min(portrait ? 36.0 : 72.0, height / 4)
+            let inset = portrait && controlsVisible ? layout.lyricShield(controlsVisible: true).height : 0
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: top)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: bottom)
+                Color.clear.frame(height: inset)
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: controlsVisible)
+        }
+    }
+
+    // An alpha mask alone cannot exclude an AppKit lyric surface from clicks.
+    private var hitRegion: Path {
+        let frame = layout.lyricFrame
+        var path = Path(CGRect(origin: .zero, size: frame.size))
+        if layout.portrait {
+            let shield = layout.lyricShield(controlsVisible: controlsVisible)
+            path.addRect(shield.offsetBy(dx: -frame.minX, dy: -frame.minY))
+        }
+        return path
+    }
+}
+
+private struct LegacyLyricViewport: View {
+    @Environment(Player.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let anchor: CGFloat
     @State private var browsing = false
     @State private var follow: Task<Void, Never>?
@@ -88,19 +134,6 @@ struct LyricViewport: View {
                         }
                     }
                 }
-            }
-            .mask {
-                let top = min(portrait ? 24.0 : 72.0, height / 4)
-                let bottom = min(portrait ? 36.0 : 72.0, height / 4)
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                        .frame(height: top)
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: bottom)
-                    Color.clear.frame(height: portrait && controlsVisible ? 234 : 0)
-                }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: controlsVisible)
             }
         }
         .onDisappear { follow?.cancel() }

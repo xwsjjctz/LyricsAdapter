@@ -29,6 +29,15 @@ struct PlayerWindow: View {
                         .playerGlass(radius: 18).padding(.top, 12)
                         .frame(maxHeight: .infinity, alignment: .top)
                 }
+                if let progress = player.downloadProgress {
+                    HStack {
+                        Text("下载中")
+                        ProgressView(value: progress).frame(width: 110)
+                        Button("取消") { player.cancelDownload() }
+                    }
+                    .padding(12).playerGlass(radius: 18).padding(.top, 36)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                }
                 if dragging {
                     RoundedRectangle(cornerRadius: 20).strokeBorder(.blue, lineWidth: 4)
                         .allowsHitTesting(false)
@@ -62,6 +71,9 @@ struct PlayerWindow: View {
         }
         .ignoresSafeArea()
         .modifier(RemovalPrompt())
+        .sheet(item: Binding(get: { player.editing }, set: { player.editing = $0 })) { track in
+            TagCopySheet(track: track)
+        }
         .dropDestination(for: URL.self) { urls, _ in
             guard urls.contains(where: \.isFileURL) else { return false }
             player.add(urls)

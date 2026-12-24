@@ -24,6 +24,22 @@ struct CaptionFile {
         return (result.source, Task.isCancelled ? [] : result.timeline(duration: track.duration))
     }
 
+    private static func words(_ fields: [String: String]) -> CaptionFile? {
+        for key in ["QRC", "YRC"] {
+            guard let value = fields[key] else { continue }
+            let lines = Lyrics.wordLines(value, qrc: key == "QRC")
+            if !lines.isEmpty { return CaptionFile(source: key, lines: lines) }
+        }
+        return nil
+    }
+
+    static func online(_ fields: [String: String], duration: Double) async -> (source: String, lines: [LyricLine]) {
+        let raw = fields["LYRICS"] ?? ""
+        let file = words(fields) ?? CaptionFile(source: raw.isEmpty ? "暂无歌词" : "在线歌词",
+                                                lines: Lyrics.parse(raw), plain: raw)
+        return (file.source, file.timeline(duration: duration))
+    }
+
     private static func parse(_ url: URL) -> CaptionFile? {
         guard url.isFileURL, let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
               info.isRegularFile == true, let count = info.fileSize, count <= limit,
@@ -41,17 +57,14 @@ struct CaptionFile {
     }
 
     static func load(for track: Track, preferred: URL? = nil) async -> CaptionFile {
+        guard track.url.isFileURL else { return CaptionFile(source: "暂无歌词") }
         if let preferred, let supplied = parse(preferred) { return supplied }
         let url = track.url
         for ext in ["ttml", "qrc", "yrc"] {
             if let sidecar = parse(url.deletingPathExtension().appendingPathExtension(ext)) { return sidecar }
         }
-        let fields = url.pathExtension.lowercased() == "flac" ? FLACTags.fields(at: url) : [:]
-        for key in ["QRC", "YRC"] {
-            guard let value = fields[key] else { continue }
-            let lines = Lyrics.wordLines(value, qrc: key == "QRC")
-            if !lines.isEmpty { return CaptionFile(source: key, lines: lines) }
-        }
+        let fields = await AudioTagEditor.fields(at: url)
+        if let result = words(fields) { return result }
         var fallback = parse(url.deletingPathExtension().appendingPathExtension("lrc"))
         if let fallback, !fallback.lines.isEmpty { return fallback }
         for key in ["LYRICS", "LYRIC", "UNSYNCEDLYRICS", "SYNCEDLYRICS", "LRC", "UNSYNCHRONIZEDLYRICS",
@@ -59,7 +72,7 @@ struct CaptionFile {
             guard let value = fields[key] else { continue }
             let lines = Lyrics.parse(value)
             if !lines.isEmpty { return CaptionFile(source: key, lines: lines) }
-            if fallback == nil { fallback = CaptionFile(source: key, plain: value) }
+            if fallback == nil, key != "COMMENT", key != "DESCRIPTION" { fallback = CaptionFile(source: key, plain: value) }
         }
         if let raw = try? await AVURLAsset(url: url).load(.lyrics),
            raw.utf8.count <= limit, !raw.isEmpty {

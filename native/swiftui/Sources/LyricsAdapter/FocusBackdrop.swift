@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Native alternative to the flowing artwork effect. No WebGL or AMLL dependency.
+// Native artwork layers share the focus aperture and color treatment.
 import SwiftUI
 import CoreImage
 
@@ -7,10 +7,22 @@ struct FocusBackdrop: View {
     @Environment(Player.self) private var player
 
     let track: Track
+    let visible: Bool
+
     var body: some View {
         Group {
             if player.preferences.flowingBackdrop == true {
-                FlowingArtwork(track: track)
+                if MelismaFocus.enabled {
+                    // Detach MTKView entirely when occluded. Its own idle policy
+                    // covers pause/crossfade, but not a fully covered window.
+                    if visible && (player.preferences.backdropOpacity ?? 1) > 0 {
+                        MelismaBackdrop(track: track)
+                    } else {
+                        Color.black
+                    }
+                } else {
+                    FlowingArtwork(track: track)
+                }
             } else {
                 GeometryReader { geo in
                     ClassicBackdrop(track: track, size: geo.size, radius: player.preferences.blur)

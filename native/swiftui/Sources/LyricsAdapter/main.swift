@@ -71,6 +71,7 @@ private struct PlayerCommands: Commands {
             Button("导入文件…") { player.chooseFiles() }.keyboardShortcut("i")
             Button("导入文件夹…") { player.chooseFiles(directory: true) }
             Button("搜索音乐…") { player.panel = .music }.keyboardShortcut("f")
+            Button("在线搜索…") { player.panel = .online }
             Button("命令面板…") { player.panel = .commands }.keyboardShortcut("k")
             Divider()
             ForEach(Library.allCases, id: \.self) { library in
