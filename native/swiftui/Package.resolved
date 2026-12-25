@@ -1,0 +1,33 @@
+{
+  "originHash" : "730da9039ca709853fee953d43c0faa93605196894ab526053924d3e6a3b61da",
+  "pins" : [
+    {
+      "identity" : "grdb.swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/groue/GRDB.swift.git",
+      "state" : {
+        "revision" : "ba709ef3c4976c5bde0eea7e997d6a7e31ac1c8d",
+        "version" : "7.12.1"
+      }
+    },
+    {
+      "identity" : "melismakit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/kmgcc/melismakit.git",
+      "state" : {
+        "revision" : "789f87a938ec155f43f879278bd81441ac66d8bc",
+        "version" : "1.2.0"
+      }
+    },
+    {
+      "identity" : "sparkle",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sparkle-project/Sparkle.git",
+      "state" : {
+        "revision" : "ac2def288cbff5cfc7df3ffef6abdf45b72bcb0a",
+        "version" : "2.9.6"
+      }
+    }
+  ],
+  "version" : 3
+}

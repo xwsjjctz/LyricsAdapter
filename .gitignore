@@ -66,6 +66,7 @@ FRONTEND.md
 # Bundled default cover (app-icon crop) ships with the renderer.
 !/public/default-cover.jpg
 !/public/wall-background.jpg
+!/native/swiftui/Sources/LyricsAdapter/Covers/wall-background.jpg
 *.whl
 talk.md
 /release
@@ -101,3 +102,5 @@ problems.md
 /.ci-music-plugins
 /.codex
 /.pi
+
+/assets/app-icon/live-shot/

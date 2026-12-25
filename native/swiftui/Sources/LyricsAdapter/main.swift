@@ -1,0 +1,122 @@
+import SwiftUI
+
+@MainActor
+struct LyricsAdapterApp: App {
+    @State private var player = Player()
+
+    var body: some Scene {
+        Window("LyricsAdapter", id: "player") {
+            PlayerWindow()
+                .environment(player)
+                .preferredColorScheme(player.preferences.lightAppearance == true ? .light : .dark)
+                .frame(minWidth: 360, minHeight: 600)
+                .onAppear {
+                    if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+                    NSApp.activate(ignoringOtherApps: true)
+                    L10n.currentLanguage = player.language
+                    L10n.startMainMenuLocalizationObserver()
+                    DispatchQueue.main.async { L10n.localizeMainMenu(language: player.language) }
+                    player.installMenuBarLyrics()
+                    AppUpdater.shared.checkInBackgroundIfNeeded()
+                }
+                .onDisappear { player.save() }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1200, height: 800)
+        .windowResizability(.contentMinSize)
+        .commands { PlayerCommands(player: player) }
+    }
+}
+
+private extension View {
+    @ViewBuilder func optionalShortcut(_ shortcut: KeyboardShortcut?) -> some View {
+        if let shortcut { keyboardShortcut(shortcut) }
+        else { self }
+    }
+}
+
+@MainActor
+private struct PlayerCommands: Commands {
+    @Bindable var player: Player
+
+    private func tr(_ key: String) -> String { L10n.string(key, language: player.language) }
+    private func key(_ action: ShortcutAction) -> KeyboardShortcut? {
+        player.shortcuts.binding(for: action).keyboardShortcut
+    }
+
+    var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button(tr("menu.checkUpdates")) { AppUpdater.shared.checkForUpdates() }
+                .disabled(!AppUpdater.shared.canCheckForUpdates || AppUpdater.shared.phase == .checking)
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button(tr("menu.settings")) { player.panel = .settings }
+                .optionalShortcut(key(.gotoSettings))
+        }
+        CommandGroup(replacing: .newItem) {
+            Button(tr("menu.importFiles")) { player.chooseFiles() }
+                .optionalShortcut(key(.importMusic))
+            Button(tr("menu.importFolder")) { player.chooseFiles(directory: true) }
+            Button(tr("menu.searchMusic")) { player.panel = .music }
+                .optionalShortcut(key(.focusSearch))
+            Button(tr("menu.onlineSearch")) { player.panel = .online }
+            Button(tr("menu.commandPalette")) { player.panel = .music }
+                .optionalShortcut(key(.toggleCommandPalette))
+            Divider()
+            ForEach(Library.allCases, id: \.self) { library in
+                Button(libraryTitle(library)) {
+                    player.browse(.source(library))
+                }
+            }
+        }
+        CommandMenu(tr("menu.playback")) {
+            Button(player.playing ? tr("menu.pause") : tr("menu.play")) { player.toggle() }
+                .optionalShortcut(key(.playPause))
+            Button(tr("menu.previous")) { player.step(-1) }
+                .optionalShortcut(key(.skipBackward))
+            Button(tr("menu.next")) { player.step(1) }
+                .optionalShortcut(key(.skipForward))
+            Divider()
+            Button(player.focus ? tr("menu.exitFocus") : tr("menu.enterFocus")) {
+                player.focus.toggle()
+                player.panel = nil
+            }
+            .optionalShortcut(key(.toggleFocusMode))
+            .disabled(player.current == nil)
+            Button(tr("menu.locateCurrent")) { player.locate() }
+            Button(player.preferences.list ? tr("menu.switchWall") : tr("menu.switchList")) {
+                player.preferences.list.toggle()
+                player.focus = false
+            }
+            Picker(tr("menu.playMode"), selection: $player.preferences.mode) {
+                ForEach(PlayMode.allCases, id: \.self) { Text(modeTitle($0)).tag($0) }
+            }
+        }
+        CommandGroup(replacing: .help) {
+            Button(tr("menu.credits")) { player.panel = .credits }
+        }
+        CommandGroup(after: .windowSize) {
+            Button(tr("menu.portrait")) { NSApp.mainWindow?.setContentSize(NSSize(width: 385, height: 800)) }
+            Button(tr("menu.landscape")) { NSApp.mainWindow?.setContentSize(NSSize(width: 1200, height: 800)) }
+        }
+    }
+
+    private func libraryTitle(_ library: Library) -> String {
+        switch library {
+        case .local: tr("library.local")
+        case .cloud: tr("library.cloud")
+        case .online: tr("library.online")
+        case .retired: library.rawValue
+        }
+    }
+
+    private func modeTitle(_ mode: PlayMode) -> String {
+        switch mode {
+        case .order: tr("mode.order")
+        case .shuffle: tr("mode.shuffle")
+        case .repeatOne: tr("mode.repeatOne")
+        }
+    }
+}
+
+LyricsAdapterApp.main()

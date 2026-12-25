@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Native catalog; interaction references and differences are listed in NOTICES.md.
+import Foundation
+
+/// A playlist owns references, not copies of tracks, artwork or lyrics.
+struct Playlist: Identifiable, Codable {
+    let id: UUID
+    var name: String
+    var ids: [Track.ID]
+}
+
+enum Shelf: Hashable, Codable {
+    case source(Library)
+    case playlist(UUID)
+
+    var isRemote: Bool { self == .source(.cloud) || self == .source(.online) }
+
+    var playlistID: UUID? {
+        if case let .playlist(id) = self { return id }
+        return nil
+    }
+}
+
+enum Grouping: String, CaseIterable, Codable {
+    case all = "全部", artist = "歌手", album = "专辑"
+
+    func labels(for track: Track) -> [String] {
+        switch self {
+        case .all: return []
+        case .album: return [track.album.isEmpty ? "未知专辑" : track.album]
+        case .artist:
+            let parts = track.artist.components(separatedBy: CharacterSet(charactersIn: "/&、"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            var seen = Set<String>()
+            return parts.isEmpty ? ["未知歌手"] : parts.filter { seen.insert($0).inserted }
+        }
+    }
+}
+
+struct GroupFilter: Codable, Hashable {
+    var grouping: Grouping = .all
+    var name: String?
+}
+
+/// The playing route does not follow the browser until the user starts a song.
+struct Route: Hashable, Codable {
+    var shelf: Shelf
+    var filter = GroupFilter()
+}
+
+struct BrowserPage: Hashable {
+    let route: Route
+    let list: Bool
+}
+
+struct Catalog {
+    private(set) var local: [Track] = []
+    private(set) var playlists: [Playlist] = []
+    private var lookup: [Track.ID: Track] = [:]
+    private(set) var cloud = RemotePlaylist()
+    private(set) var online = RemotePlaylist()
+
+    mutating func replace(_ list: RemotePlaylist, for library: Library) {
+        switch library {
+        case .cloud: cloud = list
+        case .online: online = list
+        default: break
+        }
+    }
+
+    func remoteList(for library: Library) -> RemotePlaylist? {
+        switch library {
+        case .cloud: cloud
+        case .online: online
+        default: nil
+        }
+    }
+
+    init(local: [Track] = [], playlists: [Playlist] = []) {
+        append(local)
+        var seen = Set<UUID>()
+        for var playlist in playlists where seen.insert(playlist.id).inserted {
+            var ids = Set<Track.ID>()
+            playlist.ids = playlist.ids.filter { lookup[$0] != nil && ids.insert($0).inserted }
+            self.playlists.append(playlist)
+        }
+    }
+
+    var shelves: [Shelf] {
+        Library.allCases.map(Shelf.source) + playlists.map { .playlist($0.id) }
+    }
+
+    func title(_ shelf: Shelf) -> String {
+        switch shelf {
+        case .source(let library): return library.rawValue
+        case .playlist(let id): return playlists.first { $0.id == id }?.name ?? "歌单"
+        }
+    }
+
+    func tracks(_ shelf: Shelf) -> [Track] {
+        switch shelf {
+        case .source(.retired): return []
+        case .source(.local): return local
+        case .source(.cloud): return cloud.tracks
+        case .source(.online): return online.tracks
+        case .playlist(let id): return playlists.first { $0.id == id }?.ids.compactMap { lookup[$0] } ?? []
+        }
+    }
+
+    func tracks(_ route: Route) -> [Track] {
+        let items = tracks(route.shelf)
+        guard let name = route.filter.name else { return items }
+        return items.filter { route.filter.grouping.labels(for: $0).contains(name) }
+    }
+
+    func groups(_ shelf: Shelf, by grouping: Grouping) -> [(name: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for track in tracks(shelf) {
+            for key in grouping.labels(for: track) { counts[key, default: 0] += 1 }
+        }
+        return counts.map { (name: $0.key, count: $0.value) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    mutating func append(_ items: [Track]) {
+        for track in items where track.url.isFileURL
+            && track.duration.isFinite && track.duration > 0 && lookup[track.id] == nil {
+            local.append(track)
+            lookup[track.id] = track
+        }
+    }
+
+    /// Match the entire previous row, not its old index or path alone: the
+    /// user may have removed, reordered or re-imported it while reading tags.
+    mutating func applyMetadata(_ changes: [Track: Track]) -> [Track] {
+        var updated: [Track] = []
+        for index in local.indices {
+            guard let track = changes[local[index]], track.id == local[index].id else { continue }
+            local[index] = track
+            lookup[track.id] = track
+            updated.append(track)
+        }
+        return updated
+    }
+
+    mutating func removeLocal(_ ids: Set<Track.ID>) {
+        let removed = Set(local.lazy.map(\.id)).intersection(ids)
+        local.removeAll { removed.contains($0.id) }
+        for id in removed { lookup.removeValue(forKey: id) }
+        for index in playlists.indices { playlists[index].ids.removeAll(where: removed.contains) }
+    }
+
+    /// Wall drops swap positions. List drops insert before/after the target.
+    mutating func reorderLocal(_ from: Int, _ to: Int, after: Bool?) {
+        guard from != to, local.indices.contains(from), local.indices.contains(to) else { return }
+        if let after {
+            let moved = local.remove(at: from)
+            local.insert(moved, at: to + (after ? 1 : 0) - (from < to ? 1 : 0))
+        } else {
+            local.swapAt(from, to)
+        }
+    }
+}
