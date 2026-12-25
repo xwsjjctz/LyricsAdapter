@@ -6,6 +6,7 @@ import Darwin
 import Foundation
 import JavaScriptCore
 import Security
+import zlib
 
 // MARK: - Per-plugin secret and settings storage
 
@@ -676,6 +677,173 @@ private final class CipherState {
     }
 }
 
+// MARK: - Zlib compression/decompression wrapper (RFC 1950)
+
+private enum ZlibHelper {
+    static let defaultMaxOutputBytes = 64 * 1024 * 1024
+    private static let chunkSize = 32 * 1024
+
+    enum ZlibError: LocalizedError {
+        case message(String)
+        var errorDescription: String? {
+            switch self { case .message(let text): text }
+        }
+    }
+
+    private static func withInputPointer<R>(
+        _ input: Data,
+        _ body: (UnsafeMutablePointer<Bytef>, uInt) throws -> R
+    ) rethrows -> R {
+        var dummy: UInt8 = 0
+        return try input.withUnsafeBytes { rawIn in
+            if let base = rawIn.baseAddress, !input.isEmpty {
+                let ptr = UnsafeMutablePointer(mutating: base.assumingMemoryBound(to: Bytef.self))
+                return try body(ptr, uInt(input.count))
+            }
+            return try withUnsafeMutablePointer(to: &dummy) { dummyPtr in
+                try body(dummyPtr, 0)
+            }
+        }
+    }
+
+    static func deflate(
+        _ input: Data,
+        level: Int32 = Z_DEFAULT_COMPRESSION,
+        strategy: Int32 = Z_DEFAULT_STRATEGY,
+        windowBits: Int32 = MAX_WBITS,
+        memLevel: Int32 = 8,
+        maxOutputBytes: Int = defaultMaxOutputBytes
+    ) throws -> Data {
+        guard input.count <= defaultMaxOutputBytes else {
+            throw ZlibError.message("zlib input exceeds maximum allowed size")
+        }
+        var stream = z_stream()
+        let clampedLevel = (level == Z_DEFAULT_COMPRESSION) ? Z_DEFAULT_COMPRESSION : max(0, min(9, level))
+        let clampedStrategy = max(0, min(4, strategy))
+        let clampedWindowBits = max(8, min(15, windowBits))
+        let clampedMemLevel = max(1, min(9, memLevel))
+        let initStatus = deflateInit2_(
+            &stream,
+            clampedLevel,
+            Z_DEFLATED,
+            clampedWindowBits,
+            clampedMemLevel,
+            clampedStrategy,
+            zlibVersion(),
+            Int32(MemoryLayout<z_stream>.size)
+        )
+        guard initStatus == Z_OK else {
+            throw ZlibError.message("zlib deflateInit2 failed with status \(initStatus)")
+        }
+        defer { deflateEnd(&stream) }
+
+        return try withInputPointer(input) { inPtr, availIn in
+            stream.next_in = inPtr
+            stream.avail_in = availIn
+
+            var output = Data()
+            var buffer = [UInt8](repeating: 0, count: chunkSize)
+            while true {
+                let status: Int32 = buffer.withUnsafeMutableBufferPointer { outBuf in
+                    stream.next_out = outBuf.baseAddress
+                    stream.avail_out = uInt(outBuf.count)
+                    return zlib.deflate(&stream, Z_FINISH)
+                }
+                let produced = chunkSize - Int(stream.avail_out)
+                if produced > 0 {
+                    if output.count + produced > maxOutputBytes {
+                        throw ZlibError.message("zlib output exceeds maximum allowed size")
+                    }
+                    output.append(contentsOf: buffer[0..<produced])
+                }
+                if status == Z_STREAM_END {
+                    return output
+                }
+                if status != Z_OK && status != Z_BUF_ERROR {
+                    throw ZlibError.message("zlib deflate failed with status \(status)")
+                }
+                if status == Z_BUF_ERROR && produced == 0 {
+                    throw ZlibError.message("zlib deflate stalled with Z_BUF_ERROR")
+                }
+            }
+        }
+    }
+
+    static func inflate(
+        _ input: Data,
+        windowBits: Int32 = MAX_WBITS,
+        maxOutputBytes: Int = defaultMaxOutputBytes
+    ) throws -> Data {
+        guard input.count <= defaultMaxOutputBytes else {
+            throw ZlibError.message("zlib input exceeds maximum allowed size")
+        }
+        var stream = z_stream()
+        let clampedWindowBits = max(8, min(15, windowBits))
+        let initStatus = inflateInit2_(
+            &stream,
+            clampedWindowBits,
+            zlibVersion(),
+            Int32(MemoryLayout<z_stream>.size)
+        )
+        guard initStatus == Z_OK else {
+            throw ZlibError.message("zlib inflateInit2 failed with status \(initStatus)")
+        }
+        defer { inflateEnd(&stream) }
+
+        let effectiveMax = max(0, min(maxOutputBytes, defaultMaxOutputBytes))
+        return try withInputPointer(input) { inPtr, availIn in
+            stream.next_in = inPtr
+            stream.avail_in = availIn
+
+            var output = Data()
+            var buffer = [UInt8](repeating: 0, count: chunkSize)
+            while true {
+                let status: Int32 = buffer.withUnsafeMutableBufferPointer { outBuf in
+                    stream.next_out = outBuf.baseAddress
+                    stream.avail_out = uInt(outBuf.count)
+                    return zlib.inflate(&stream, Z_NO_FLUSH)
+                }
+                let produced = chunkSize - Int(stream.avail_out)
+                if produced > 0 {
+                    if output.count + produced > effectiveMax {
+                        throw ZlibError.message("zlib output exceeds maximum allowed size")
+                    }
+                    output.append(contentsOf: buffer[0..<produced])
+                }
+                if status == Z_STREAM_END {
+                    return output
+                }
+                if status != Z_OK {
+                    throw ZlibError.message("zlib inflate failed with status \(status)")
+                }
+                if produced == 0 && stream.avail_in == 0 {
+                    throw ZlibError.message("Unexpected end of zlib input")
+                }
+            }
+        }
+    }
+}
+
+private final class ManualRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var capturedResponseStorage: HTTPURLResponse?
+
+    var capturedResponse: HTTPURLResponse? {
+        lock.withLock { capturedResponseStorage }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        lock.withLock { capturedResponseStorage = response }
+        completionHandler(nil)
+    }
+}
+
 // MARK: - Per-plugin serial JS worker
 
 private final class PluginWorker: @unchecked Sendable {
@@ -1222,9 +1390,54 @@ private final class PluginWorker: @unchecked Sendable {
         }
         ctx.setObject(randomUUIDBlock, forKeyedSubscript: "__laRandomUUID" as NSString)
 
+        // Zlib: RFC 1950 deflate / inflate backed by macOS libz
+        let zlibDeflateBlock: @convention(block) (String, Int, Int, Int, Int) -> String = {
+            base64Input, level, strategy, windowBits, memLevel in
+            guard let ctx = JSContext.current() else { return "" }
+            guard let input = Data(base64Encoded: base64Input) else {
+                ctx.exception = JSValue(newErrorFromMessage: "Invalid zlib deflate input bytes", in: ctx)
+                return ""
+            }
+            do {
+                let output = try ZlibHelper.deflate(
+                    input,
+                    level: Int32(level),
+                    strategy: Int32(strategy),
+                    windowBits: Int32(windowBits),
+                    memLevel: Int32(memLevel)
+                )
+                return output.base64EncodedString()
+            } catch {
+                ctx.exception = JSValue(newErrorFromMessage: error.localizedDescription, in: ctx)
+                return ""
+            }
+        }
+        ctx.setObject(zlibDeflateBlock, forKeyedSubscript: "__laZlibDeflate" as NSString)
+
+        let zlibInflateBlock: @convention(block) (String, Int, Int) -> String = {
+            base64Input, windowBits, maxOutputBytes in
+            guard let ctx = JSContext.current() else { return "" }
+            guard let input = Data(base64Encoded: base64Input) else {
+                ctx.exception = JSValue(newErrorFromMessage: "Invalid zlib inflate input bytes", in: ctx)
+                return ""
+            }
+            do {
+                let output = try ZlibHelper.inflate(
+                    input,
+                    windowBits: Int32(windowBits),
+                    maxOutputBytes: maxOutputBytes > 0 ? maxOutputBytes : ZlibHelper.defaultMaxOutputBytes
+                )
+                return output.base64EncodedString()
+            } catch {
+                ctx.exception = JSValue(newErrorFromMessage: error.localizedDescription, in: ctx)
+                return ""
+            }
+        }
+        ctx.setObject(zlibInflateBlock, forKeyedSubscript: "__laZlibInflate" as NSString)
+
         // Network: fetch backed by injectable URLSession
-        let fetchBlock: @convention(block) (String, String, JSValue, JSValue, JSValue, JSValue) -> Void = {
-            [weak self] urlString, method, headersValue, bodyBase64Value, resolve, reject in
+        let fetchBlock: @convention(block) (String, String, JSValue, JSValue, String, JSValue, JSValue) -> Void = {
+            [weak self] urlString, method, headersValue, bodyBase64Value, redirectMode, resolve, reject in
             guard let self, !self.isInvalidated else {
                 reject.call(withArguments: ["Plugin runtime is inactive"])
                 return
@@ -1256,6 +1469,8 @@ private final class PluginWorker: @unchecked Sendable {
                 request.httpBody = bodyData
             }
 
+            let isManualRedirect = redirectMode.lowercased() == "manual"
+            let manualRedirectDelegate = isManualRedirect ? ManualRedirectDelegate() : nil
             let taskID = self.allocateID()
             let task = self.urlSession.dataTask(with: request) { [weak self] data, response, error in
                 guard let self else { return }
@@ -1266,7 +1481,7 @@ private final class PluginWorker: @unchecked Sendable {
                         reject.call(withArguments: [error.localizedDescription])
                         return
                     }
-                    guard let http = response as? HTTPURLResponse else {
+                    guard let http = (response as? HTTPURLResponse) ?? manualRedirectDelegate?.capturedResponse else {
                         reject.call(withArguments: ["Non-HTTP response received"])
                         return
                     }
@@ -1285,25 +1500,86 @@ private final class PluginWorker: @unchecked Sendable {
                         return
                     }
                     var headersList: [[String]] = []
+                    var setCookies: [String] = []
                     for (rawKey, rawValue) in http.allHeaderFields {
                         let key = String(describing: rawKey)
-                        let value = String(describing: rawValue)
-                        headersList.append([key, value])
+                        if key.lowercased() == "set-cookie" {
+                            if let values = rawValue as? [String] {
+                                for value in values where !value.isEmpty {
+                                    setCookies.append(value)
+                                    headersList.append([key, value])
+                                }
+                            } else {
+                                let value = String(describing: rawValue)
+                                setCookies.append(contentsOf: Self.splitSetCookieHeader(value))
+                                headersList.append([key, value])
+                            }
+                        } else {
+                            let value = String(describing: rawValue)
+                            headersList.append([key, value])
+                        }
                     }
                     let payload: [String: Any] = [
                         "status": http.statusCode,
                         "statusText": HTTPURLResponse.localizedString(forStatusCode: http.statusCode),
                         "url": http.url?.absoluteString ?? url.absoluteString,
                         "headers": headersList,
+                        "setCookies": setCookies,
                         "bodyBase64": body.base64EncodedString()
                     ]
                     resolve.call(withArguments: [payload])
                 }
             }
+            if let manualRedirectDelegate {
+                task.delegate = manualRedirectDelegate
+            }
             self.tasks[taskID] = task
             task.resume()
         }
         ctx.setObject(fetchBlock, forKeyedSubscript: "__laFetch" as NSString)
+    }
+
+    static func splitSetCookieHeader(_ header: String) -> [String] {
+        var cookies: [String] = []
+        var currentStart = header.startIndex
+        var index = header.startIndex
+        while index < header.endIndex {
+            if header[index] == "," {
+                var next = header.index(after: index)
+                while next < header.endIndex, header[next] == " " || header[next] == "\t" {
+                    next = header.index(after: next)
+                }
+                if isStartOfCookiePair(header[next...]) {
+                    let segment = header[currentStart..<index].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !segment.isEmpty {
+                        cookies.append(segment)
+                    }
+                    currentStart = next
+                    index = next
+                    continue
+                }
+            }
+            index = header.index(after: index)
+        }
+        let tail = header[currentStart...].trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty {
+            cookies.append(tail)
+        }
+        return cookies
+    }
+
+    private static func isStartOfCookiePair(_ slice: Substring) -> Bool {
+        var seenChar = false
+        for ch in slice {
+            if ch == "=" {
+                return seenChar
+            }
+            if ch == ";" || ch == "," || ch.isWhitespace {
+                return false
+            }
+            seenChar = true
+        }
+        return false
     }
 
     private static func isLoopbackHost(_ host: String) -> Bool {
@@ -1370,6 +1646,16 @@ private final class PluginWorker: @unchecked Sendable {
       global.queueMicrotask = function(fn) {
         if (typeof fn !== 'function') throw new TypeError('queueMicrotask callback must be a function');
         Promise.resolve().then(fn);
+      };
+      global.process = {
+        nextTick: function(fn) {
+          if (typeof fn !== 'function') throw new TypeError('process.nextTick callback must be a function');
+          var args = Array.prototype.slice.call(arguments, 1);
+          Promise.resolve().then(function() { fn.apply(undefined, args); });
+        },
+        env: {},
+        platform: 'darwin',
+        versions: {}
       };
 
       // ---------- Base64 helpers ----------
@@ -1650,6 +1936,32 @@ private final class PluginWorker: @unchecked Sendable {
           this[o + 3] = (value >>> 24) & 0xff;
           return o + 4;
         }
+        readInt32BE(offset) {
+          var o = offset >>> 0;
+          return ((this[o] << 24) | (this[o + 1] << 16) | (this[o + 2] << 8) | this[o + 3]) | 0;
+        }
+        readInt32LE(offset) {
+          var o = offset >>> 0;
+          return (this[o] | (this[o + 1] << 8) | (this[o + 2] << 16) | (this[o + 3] << 24)) | 0;
+        }
+        writeInt32BE(value, offset) {
+          var o = offset >>> 0;
+          var v = value | 0;
+          this[o] = (v >>> 24) & 0xff;
+          this[o + 1] = (v >>> 16) & 0xff;
+          this[o + 2] = (v >>> 8) & 0xff;
+          this[o + 3] = v & 0xff;
+          return o + 4;
+        }
+        writeInt32LE(value, offset) {
+          var o = offset >>> 0;
+          var v = value | 0;
+          this[o] = v & 0xff;
+          this[o + 1] = (v >>> 8) & 0xff;
+          this[o + 2] = (v >>> 16) & 0xff;
+          this[o + 3] = (v >>> 24) & 0xff;
+          return o + 4;
+        }
         static from(value, encodingOrOffset, length) {
           if (typeof value === 'string') {
             var bytes = stringToBytes(value, encodingOrOffset || 'utf8');
@@ -1718,6 +2030,8 @@ private final class PluginWorker: @unchecked Sendable {
           return 0;
         }
       }
+      var BUFFER_K_MAX_LENGTH = 2147483647;
+      Buffer.kMaxLength = BUFFER_K_MAX_LENGTH;
       global.Buffer = Buffer;
 
       // ---------- atob / btoa ----------
@@ -2139,6 +2453,399 @@ private final class PluginWorker: @unchecked Sendable {
         randomUUID: function() { return global.__laRandomUUID(); }
       };
 
+      // ---------- events, util, stream, assert, zlib, fs stub ----------
+      function EventEmitter() {
+        this._events = Object.create(null);
+        this._maxListeners = 10;
+      }
+      EventEmitter.prototype._ensureEvents = function() {
+        if (!this._events) this._events = Object.create(null);
+        return this._events;
+      };
+      EventEmitter.prototype.setMaxListeners = function(n) {
+        this._maxListeners = n;
+        return this;
+      };
+      EventEmitter.prototype.getMaxListeners = function() {
+        return this._maxListeners === undefined ? 10 : this._maxListeners;
+      };
+      EventEmitter.prototype.addListener = function(type, listener) {
+        if (typeof listener !== 'function') throw new TypeError('The "listener" argument must be of type Function');
+        var events = this._ensureEvents();
+        if (!events[type]) events[type] = [];
+        events[type].push(listener);
+        return this;
+      };
+      EventEmitter.prototype.on = EventEmitter.prototype.addListener;
+      EventEmitter.prototype.once = function(type, listener) {
+        if (typeof listener !== 'function') throw new TypeError('The "listener" argument must be of type Function');
+        var self = this;
+        function wrapper() {
+          self.removeListener(type, wrapper);
+          return listener.apply(this, arguments);
+        }
+        wrapper.listener = listener;
+        return this.addListener(type, wrapper);
+      };
+      EventEmitter.prototype.removeListener = function(type, listener) {
+        var events = this._events;
+        if (!events || !events[type]) return this;
+        var list = events[type];
+        for (var i = list.length - 1; i >= 0; i--) {
+          if (list[i] === listener || list[i].listener === listener) {
+            list.splice(i, 1);
+            break;
+          }
+        }
+        if (list.length === 0) delete events[type];
+        return this;
+      };
+      EventEmitter.prototype.off = EventEmitter.prototype.removeListener;
+      EventEmitter.prototype.removeAllListeners = function(type) {
+        if (!this._events) return this;
+        if (arguments.length === 0) this._events = Object.create(null);
+        else delete this._events[type];
+        return this;
+      };
+      EventEmitter.prototype.listeners = function(type) {
+        return this._events && this._events[type] ? this._events[type].slice() : [];
+      };
+      EventEmitter.prototype.listenerCount = function(type) {
+        return this._events && this._events[type] ? this._events[type].length : 0;
+      };
+      EventEmitter.prototype.eventNames = function() {
+        return this._events ? Object.keys(this._events) : [];
+      };
+      EventEmitter.prototype.emit = function(type) {
+        var args = Array.prototype.slice.call(arguments, 1);
+        var events = this._events;
+        var list = events && events[type];
+        if (!list || list.length === 0) {
+          if (type === 'error') {
+            var err = args[0];
+            if (err instanceof Error) throw err;
+            throw new Error(err !== undefined ? String(err) : 'Unhandled error event');
+          }
+          return false;
+        }
+        var snapshot = list.slice();
+        for (var i = 0; i < snapshot.length; i++) {
+          snapshot[i].apply(this, args);
+        }
+        return true;
+      };
+      EventEmitter.EventEmitter = EventEmitter;
+      EventEmitter.default = EventEmitter;
+
+      var utilInspectCustom = Symbol.for('nodejs.util.inspect.custom');
+      function utilInspect(value) {
+        if (value && typeof value === 'object' && typeof value[utilInspectCustom] === 'function') {
+          try { return String(value[utilInspectCustom]()); } catch (_) {}
+        }
+        if (typeof value === 'string') return JSON.stringify(value);
+        if (value === null || value === undefined || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'symbol' || typeof value === 'bigint') {
+          return String(value);
+        }
+        if (typeof value === 'function') return '[Function' + (value.name ? ': ' + value.name : '') + ']';
+        if (Buffer.isBuffer(value)) return '<Buffer ' + value.toString('hex') + '>';
+        try { return JSON.stringify(value); } catch (_) { return String(value); }
+      }
+      utilInspect.custom = utilInspectCustom;
+
+      function utilInherits(ctor, superCtor) {
+        if (ctor === undefined || ctor === null) throw new TypeError('The constructor to "inherits" must not be null or undefined');
+        if (superCtor === undefined || superCtor === null) throw new TypeError('The super constructor to "inherits" must not be null or undefined');
+        if (superCtor.prototype === undefined) throw new TypeError('The super constructor to "inherits" must have a prototype');
+        ctor.super_ = superCtor;
+        ctor.prototype = Object.create(superCtor.prototype, {
+          constructor: { value: ctor, enumerable: false, writable: true, configurable: true }
+        });
+      }
+
+      function utilFormat(f) {
+        if (typeof f !== 'string') {
+          var parts = [];
+          for (var i = 0; i < arguments.length; i++) parts.push(utilInspect(arguments[i]));
+          return parts.join(' ');
+        }
+        var argIndex = 1;
+        var args = arguments;
+        var str = f.replace(/%[sdifj%]/g, function(match) {
+          if (match === '%%') return '%';
+          if (argIndex >= args.length) return match;
+          var val = args[argIndex++];
+          if (match === '%s') return String(val);
+          if (match === '%d' || match === '%f') return String(Number(val));
+          if (match === '%i') return String(parseInt(val, 10));
+          if (match === '%j') {
+            try { return JSON.stringify(val); } catch (_) { return '[Circular]'; }
+          }
+          return match;
+        });
+        while (argIndex < args.length) {
+          var extra = args[argIndex++];
+          str += ' ' + (typeof extra === 'string' ? extra : utilInspect(extra));
+        }
+        return str;
+      }
+
+      var utilModule = {
+        inherits: utilInherits,
+        inspect: utilInspect,
+        deprecate: function(fn) { return fn; },
+        format: utilFormat
+      };
+
+      function Stream() {
+        EventEmitter.call(this);
+      }
+      utilInherits(Stream, EventEmitter);
+      Stream.prototype.pipe = function(dest, options) {
+        var source = this;
+        function onData(chunk) {
+          if (dest && typeof dest.write === 'function') dest.write(chunk);
+        }
+        function onEnd() {
+          if (dest && typeof dest.end === 'function' && (!options || options.end !== false)) {
+            dest.end();
+          }
+        }
+        source.on('data', onData);
+        source.on('end', onEnd);
+        if (dest && typeof dest.emit === 'function') dest.emit('pipe', source);
+        return dest;
+      };
+      Stream.prototype.destroy = function(err) {
+        if (this.destroyed) return this;
+        this.destroyed = true;
+        if (err) this.emit('error', err);
+        this.emit('close');
+        return this;
+      };
+      function Readable() { Stream.call(this); this.readable = true; }
+      utilInherits(Readable, Stream);
+      function Writable() { Stream.call(this); this.writable = true; }
+      utilInherits(Writable, Stream);
+      function Duplex() { Stream.call(this); this.readable = true; this.writable = true; }
+      utilInherits(Duplex, Stream);
+      function Transform() { Duplex.call(this); }
+      utilInherits(Transform, Duplex);
+      function PassThrough() { Transform.call(this); }
+      utilInherits(PassThrough, Transform);
+      Stream.Stream = Stream;
+      Stream.Readable = Readable;
+      Stream.Writable = Writable;
+      Stream.Duplex = Duplex;
+      Stream.Transform = Transform;
+      Stream.PassThrough = PassThrough;
+
+      function assertModule(value, message) {
+        if (!value) {
+          throw (message instanceof Error ? message : new Error(message !== undefined ? String(message) : 'Assertion failed'));
+        }
+      }
+      assertModule.ok = assertModule;
+      assertModule.strictEqual = function(actual, expected, message) {
+        if (!Object.is(actual, expected)) {
+          throw (message instanceof Error ? message : new Error(message !== undefined ? String(message) : ('Expected ' + String(actual) + ' === ' + String(expected))));
+        }
+      };
+      assertModule.equal = function(actual, expected, message) {
+        if (actual != expected) {
+          throw (message instanceof Error ? message : new Error(message !== undefined ? String(message) : ('Expected ' + String(actual) + ' == ' + String(expected))));
+        }
+      };
+
+      var ZLIB_CONSTANTS = {
+        Z_NO_FLUSH: 0,
+        Z_PARTIAL_FLUSH: 1,
+        Z_SYNC_FLUSH: 2,
+        Z_FULL_FLUSH: 3,
+        Z_FINISH: 4,
+        Z_BLOCK: 5,
+        Z_TREES: 6,
+        Z_OK: 0,
+        Z_STREAM_END: 1,
+        Z_NEED_DICT: 2,
+        Z_MIN_CHUNK: 64,
+        Z_DEFAULT_CHUNK: 16384,
+        Z_DEFAULT_COMPRESSION: -1,
+        Z_NO_COMPRESSION: 0,
+        Z_BEST_SPEED: 1,
+        Z_BEST_COMPRESSION: 9,
+        Z_FILTERED: 1,
+        Z_HUFFMAN_ONLY: 2,
+        Z_RLE: 3,
+        Z_FIXED: 4,
+        Z_DEFAULT_STRATEGY: 0,
+        Z_DEFAULT_WINDOWBITS: 15,
+        Z_DEFAULT_MEMLEVEL: 8
+      };
+
+      function zlibDeflateSync(input, options) {
+        var opts = options || {};
+        var bytes = toUint8Array(input, 'utf8');
+        var level = opts.level != null ? (opts.level | 0) : ZLIB_CONSTANTS.Z_DEFAULT_COMPRESSION;
+        var strategy = opts.strategy != null ? (opts.strategy | 0) : ZLIB_CONSTANTS.Z_DEFAULT_STRATEGY;
+        var windowBits = opts.windowBits != null ? (opts.windowBits | 0) : ZLIB_CONSTANTS.Z_DEFAULT_WINDOWBITS;
+        var memLevel = opts.memLevel != null ? (opts.memLevel | 0) : ZLIB_CONSTANTS.Z_DEFAULT_MEMLEVEL;
+        var b64 = global.__laZlibDeflate(bytesToBase64(bytes), level, strategy, windowBits, memLevel);
+        return encodeCryptoOutput(b64);
+      }
+
+      function zlibInflateSync(input, options) {
+        var opts = options || {};
+        var bytes = toUint8Array(input, 'utf8');
+        var windowBits = opts.windowBits != null ? (opts.windowBits | 0) : ZLIB_CONSTANTS.Z_DEFAULT_WINDOWBITS;
+        var maxLen = opts.maxOutputLength != null
+          ? (opts.maxOutputLength | 0)
+          : (opts.maxLength != null ? (opts.maxLength | 0) : 67108864);
+        var b64 = global.__laZlibInflate(bytesToBase64(bytes), windowBits, maxLen);
+        return encodeCryptoOutput(b64);
+      }
+
+      function makeZlibStream(isDeflate, opts) {
+        Stream.call(this);
+        this._opts = opts || {};
+        this._chunks = [];
+        this._ended = false;
+        this._hadError = false;
+        this._isDeflate = isDeflate;
+        this._chunkSize = this._opts.chunkSize || ZLIB_CONSTANTS.Z_DEFAULT_CHUNK;
+        this._offset = 0;
+        this._outOffset = 0;
+        this._buffer = Buffer.allocUnsafe(this._chunkSize);
+        this._outBuffer = this._buffer;
+        this._maxLength = this._opts.maxLength != null ? this._opts.maxLength : BUFFER_K_MAX_LENGTH;
+        this._finishFlushFlag = this._opts.finishFlush != null ? this._opts.finishFlush : ZLIB_CONSTANTS.Z_FINISH;
+        this._syncPending = null;
+        this._syncPos = 0;
+        var self = this;
+        this._handle = {
+          writeSync: function(_flushFlag, chunk, inOff, availInBefore, outBuf, outOff, availOutBefore) {
+            try {
+              if (self._syncPending === null) {
+                var slice = chunk.subarray(inOff, inOff + availInBefore);
+                self._syncPending = self._isDeflate
+                  ? zlibDeflateSync(slice, self._opts)
+                  : zlibInflateSync(slice, self._opts);
+                self._syncPos = 0;
+              }
+              var remaining = self._syncPending.length - self._syncPos;
+              var copyLen = Math.min(remaining, availOutBefore);
+              if (copyLen > 0) {
+                outBuf.set(self._syncPending.subarray(self._syncPos, self._syncPos + copyLen), outOff);
+                self._syncPos += copyLen;
+              }
+              return [0, availOutBefore - copyLen];
+            } catch (err) {
+              self._hadError = true;
+              self.emit('error', err);
+              return [0, availOutBefore];
+            }
+          },
+          close: function() {
+            self._syncPending = null;
+            self._syncPos = 0;
+          }
+        };
+      }
+      utilInherits(makeZlibStream, Stream);
+      makeZlibStream.prototype.write = function(chunk, encoding, cb) {
+        if (typeof encoding === 'function') { cb = encoding; encoding = undefined; }
+        if (this._ended) {
+          var err = new Error('write after end');
+          this.emit('error', err);
+          if (typeof cb === 'function') cb(err);
+          return false;
+        }
+        if (chunk !== undefined && chunk !== null && chunk.length !== 0) {
+          this._chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding || 'utf8'));
+        }
+        if (typeof cb === 'function') cb();
+        return true;
+      };
+      makeZlibStream.prototype.end = function(chunk, encoding, cb) {
+        if (typeof chunk === 'function') { cb = chunk; chunk = undefined; encoding = undefined; }
+        else if (typeof encoding === 'function') { cb = encoding; encoding = undefined; }
+        if (this._ended) {
+          if (typeof cb === 'function') cb();
+          return this;
+        }
+        if (chunk !== undefined && chunk !== null) {
+          this.write(chunk, encoding);
+        }
+        this._ended = true;
+        try {
+          var input = this._chunks.length === 1 ? this._chunks[0] : Buffer.concat(this._chunks);
+          this._chunks = [];
+          var output = this._isDeflate
+            ? zlibDeflateSync(input, this._opts)
+            : zlibInflateSync(input, this._opts);
+          if (output.length > 0) this.emit('data', output);
+          this.emit('end');
+          this.emit('close');
+          if (typeof cb === 'function') cb();
+        } catch (err) {
+          this._hadError = true;
+          this.emit('error', err);
+          if (typeof cb === 'function') cb(err);
+        }
+        return this;
+      };
+      makeZlibStream.prototype.flush = function(_kind, cb) {
+        if (typeof _kind === 'function') cb = _kind;
+        if (typeof cb === 'function') cb();
+      };
+      makeZlibStream.prototype.close = function(cb) {
+        if (this._handle) {
+          this._handle.close();
+          this._handle = null;
+        }
+        this.emit('close');
+        if (typeof cb === 'function') cb();
+      };
+
+      function Deflate(opts) {
+        if (!(this instanceof Deflate)) return new Deflate(opts);
+        makeZlibStream.call(this, true, opts);
+      }
+      utilInherits(Deflate, makeZlibStream);
+
+      function Inflate(opts) {
+        if (!(this instanceof Inflate)) return new Inflate(opts);
+        makeZlibStream.call(this, false, opts);
+      }
+      utilInherits(Inflate, makeZlibStream);
+
+      var zlibModule = Object.assign({}, ZLIB_CONSTANTS, {
+        constants: ZLIB_CONSTANTS,
+        deflateSync: zlibDeflateSync,
+        inflateSync: zlibInflateSync,
+        Deflate: Deflate,
+        Inflate: Inflate,
+        createDeflate: function(opts) { return new Deflate(opts); },
+        createInflate: function(opts) { return new Inflate(opts); }
+      });
+
+      var fsBlockedError = function() {
+        throw new Error('File system access is disabled');
+      };
+      var fsStub = new Proxy(Object.freeze({}), {
+        get: function(_target, prop) {
+          if (typeof prop === 'symbol' || prop === '__esModule' || prop === 'then') {
+            return undefined;
+          }
+          return fsBlockedError;
+        },
+        set: function() {
+          throw new Error('File system access is disabled');
+        },
+        deleteProperty: function() {
+          throw new Error('File system access is disabled');
+        }
+      });
+
       // ---------- fetch ----------
       function normalizeHeaders(headers) {
         var pairs = [];
@@ -2165,7 +2872,7 @@ private final class PluginWorker: @unchecked Sendable {
         return pairs;
       }
 
-      function makeResponseHeaders(pairs) {
+      function makeResponseHeaders(pairs, setCookies) {
         var map = Object.create(null);
         for (var i = 0; i < pairs.length; i++) {
           var k = String(pairs[i][0]).toLowerCase();
@@ -2176,6 +2883,7 @@ private final class PluginWorker: @unchecked Sendable {
             map[k] = v;
           }
         }
+        var rawSetCookies = Array.isArray(setCookies) ? setCookies.slice() : [];
         var keys = Object.keys(map);
         return {
           get: function(name) {
@@ -2184,6 +2892,9 @@ private final class PluginWorker: @unchecked Sendable {
           },
           has: function(name) {
             return Object.prototype.hasOwnProperty.call(map, String(name).toLowerCase());
+          },
+          getSetCookie: function() {
+            return rawSetCookies.slice();
           },
           forEach: function(callback, thisArg) {
             for (var i = 0; i < keys.length; i++) {
@@ -2201,6 +2912,7 @@ private final class PluginWorker: @unchecked Sendable {
         init = init || {};
         var urlStr = (typeof input === 'string') ? input : (input && (input.url || input.href) ? String(input.url || input.href) : String(input));
         var method = init.method ? String(init.method).toUpperCase() : 'GET';
+        var redirectMode = init.redirect ? String(init.redirect).toLowerCase() : 'follow';
         var headerPairs = normalizeHeaders(init.headers);
         var hasContentType = headerPairs.some(function(p) { return p[0].toLowerCase() === 'content-type'; });
         var bodyB64 = null;
@@ -2213,9 +2925,9 @@ private final class PluginWorker: @unchecked Sendable {
           }
         }
         return new Promise(function(resolve, reject) {
-          global.__laFetch(urlStr, method, headerPairs, bodyB64, function(payload) {
+          global.__laFetch(urlStr, method, headerPairs, bodyB64, redirectMode, function(payload) {
             var bytes = payload.bodyBase64 ? base64ToBytes(payload.bodyBase64) : new Uint8Array(0);
-            var headers = makeResponseHeaders(payload.headers || []);
+            var headers = makeResponseHeaders(payload.headers || [], payload.setCookies || []);
             var consumed = false;
             function consume() {
               if (consumed) return Promise.reject(new TypeError('Body has already been consumed'));
@@ -2242,12 +2954,24 @@ private final class PluginWorker: @unchecked Sendable {
       var builtinModules = {
         crypto: cryptoModule,
         'node:crypto': cryptoModule,
-        buffer: { Buffer: Buffer },
-        'node:buffer': { Buffer: Buffer },
+        buffer: { Buffer: Buffer, kMaxLength: BUFFER_K_MAX_LENGTH },
+        'node:buffer': { Buffer: Buffer, kMaxLength: BUFFER_K_MAX_LENGTH },
         url: { URL: URL, URLSearchParams: URLSearchParams },
         'node:url': { URL: URL, URLSearchParams: URLSearchParams },
         querystring: querystringModule,
-        'node:querystring': querystringModule
+        'node:querystring': querystringModule,
+        events: EventEmitter,
+        'node:events': EventEmitter,
+        stream: Stream,
+        'node:stream': Stream,
+        util: utilModule,
+        'node:util': utilModule,
+        assert: assertModule,
+        'node:assert': assertModule,
+        zlib: zlibModule,
+        'node:zlib': zlibModule,
+        fs: fsStub,
+        'node:fs': fsStub
       };
 
       function requireModule(name) {

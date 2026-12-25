@@ -6,8 +6,8 @@ if (process.platform !== 'darwin') {
   throw new Error('@lyrics-adapter/macos-statusbar-native only supports macOS.');
 }
 
-if (!['arm64', 'x64'].includes(process.arch)) {
-  throw new Error(`Unsupported macOS architecture: ${process.arch}`);
+if (process.arch !== 'arm64') {
+  throw new Error(`Unsupported macOS architecture (arm64 only): ${process.arch}`);
 }
 
 const sourceBuild = path.join(

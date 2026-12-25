@@ -11,8 +11,8 @@ const FORCE_REBUILD = process.argv.includes('--from-source')
 const ALLOW_MISSING = process.argv.includes('--allow-missing');
 
 if (process.platform !== 'darwin') process.exit(0);
-if (!['arm64', 'x64'].includes(process.arch)) {
-  console.error(`[MacosStatusbarNative] Unsupported architecture: ${process.arch}`);
+if (process.arch !== 'arm64') {
+  console.error(`[MacosStatusbarNative] Unsupported macOS architecture (arm64 only): ${process.arch}`);
   process.exit(1);
 }
 

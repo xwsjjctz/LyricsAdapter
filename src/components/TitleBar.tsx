@@ -1,4 +1,4 @@
-import React, { memo, useState, useEffect } from 'react';
+import React, { memo, useState, useEffect, useId } from 'react';
 import { useWindowControls } from '../hooks/useWindowControls';
 import { nativePaletteOwnsKeyboard } from '../hooks/useNativePalette';
 import { nativeSettingsOwnsKeyboard } from '../services/nativeSettingsFocus';
@@ -39,45 +39,142 @@ const CollapseIcon = () => (
   </svg>
 );
 
-// macOS 27 traffic lights (sampled from the native red/yellow/green lights at
-// 2x) have a ~1px pale, hue-tinted specular rim along both the top and the
-// bottom edge, a saturated center band and a lifted lower half. Only the icon
-// rotates so the lighting stays anchored to the dot.
-const GLOSSY_RIM = 'rgba(196, 222, 255, 0.9)';
-const GLOSSY_RIM_FALLOFF = 'rgba(196, 222, 255, 0.45)';
+// Matches SwiftUI's FocusLight for macOS 27 traffic lights: translucent fill
+// plus polar top/bottom specular arcs that fade to zero along the left and
+// right sides. Only the icon rotates so the lighting stays anchored to the dot.
+const GLOSSY_INNER_RIM_STOPS: ReadonlyArray<readonly [string, number]> = [
+  ['0%', 0.43],
+  ['7%', 0.20],
+  ['15%', 0.07],
+  ['25%', 0],
+  ['75%', 0],
+  ['85%', 0.06],
+  ['93%', 0.18],
+  ['100%', 0.39],
+];
 
-const GLOSSY_FOCUSED_LIGHT: React.CSSProperties = {
-  backgroundColor: '#3b82f6',
-  backgroundImage: 'linear-gradient(180deg, #5d98f8 0%, #3b82f6 32%, #3b82f6 48%, #5a95f6 64%, #6299f5 100%)',
-  boxShadow: [
-    `inset 0 0.5px 0 ${GLOSSY_RIM}`,
-    `inset 0 1px 0 ${GLOSSY_RIM_FALLOFF}`,
-    `inset 0 -0.5px 0 ${GLOSSY_RIM}`,
-    `inset 0 -1px 0 ${GLOSSY_RIM_FALLOFF}`,
-  ].join(', '),
-};
+const GLOSSY_OUTER_RIM_STOPS: ReadonlyArray<readonly [string, number]> = [
+  ['0%', 0.90],
+  ['7%', 0.44],
+  ['15%', 0.16],
+  ['26%', 0.05],
+  ['36%', 0],
+  ['64%', 0],
+  ['74%', 0.04],
+  ['85%', 0.13],
+  ['93%', 0.39],
+  ['100%', 0.84],
+];
 
-// Unfocused native lights are translucent glass: a near-opaque neutral gray
-// rim (it does not pick up the backdrop hue) at top and bottom that tapers
-// along the sides, and a fill that is brighter in the upper third.
-const UNFOCUSED_RIM = 'rgba(186, 184, 184, 0.95)';
-const UNFOCUSED_RIM_FALLOFF = 'rgba(186, 184, 184, 0.45)';
+const GLOSSY_ACTIVE_FILL_STOPS: ReadonlyArray<readonly [string, string, number?]> = [
+  ['0%', '#5d98f8'],
+  ['32%', '#3b82f6'],
+  ['48%', '#3b82f6'],
+  ['64%', '#5a95f6'],
+  ['100%', '#6299f5'],
+];
 
-const GLOSSY_UNFOCUSED_LIGHT: React.CSSProperties = {
-  backgroundColor: 'rgba(255, 255, 255, 0.16)',
-  backgroundImage: 'linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.05) 30%, rgba(255, 255, 255, 0) 70%)',
-  boxShadow: [
-    `inset 0 0.5px 0 ${UNFOCUSED_RIM}`,
-    `inset 0 1px 0 ${UNFOCUSED_RIM_FALLOFF}`,
-    `inset 0 -0.5px 0 ${UNFOCUSED_RIM}`,
-    `inset 0 -1px 0 ${UNFOCUSED_RIM_FALLOFF}`,
-  ].join(', '),
-};
+const GLOSSY_INACTIVE_DARK_FILL_STOPS: ReadonlyArray<readonly [string, string, number?]> = [
+  ['30%', '#ffffff', 0.182],
+  ['72%', '#ffffff', 0.140],
+];
 
-function getFocusLightStyle(isWindowFocused: boolean, glossy: boolean): React.CSSProperties {
-  if (glossy) return isWindowFocused ? GLOSSY_FOCUSED_LIGHT : GLOSSY_UNFOCUSED_LIGHT;
-  return { backgroundColor: isWindowFocused ? '#3b82f6' : 'rgba(255, 255, 255, 0.15)' };
+const GLOSSY_INACTIVE_LIGHT_FILL_STOPS: ReadonlyArray<readonly [string, string, number?]> = [
+  ['30%', '#000000', 0.125],
+  ['72%', '#000000', 0.100],
+];
+
+function useSystemDarkMode(enabled: boolean): boolean {
+  const [isDark, setIsDark] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  });
+
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    setIsDark(media.matches);
+    const onChange = (event: MediaQueryListEvent) => setIsDark(event.matches);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, [enabled]);
+
+  return isDark;
 }
+
+interface MacFocusLightProps {
+  size: number;
+  active: boolean;
+  dark: boolean;
+  glossy: boolean;
+}
+
+const MacFocusLight: React.FC<MacFocusLightProps> = memo(({ size, active, dark, glossy }) => {
+  const uid = useId().replace(/:/g, '');
+  if (!glossy) {
+    return (
+      <span
+        aria-hidden="true"
+        className="absolute inset-0 rounded-full pointer-events-none"
+        style={{
+          backgroundColor: active
+            ? '#3b82f6'
+            : dark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.12)',
+        }}
+      />
+    );
+  }
+
+  const r = size / 2;
+  const clipId = `${uid}-clip`;
+  const fillId = `${uid}-fill`;
+  const innerRimId = `${uid}-inner`;
+  const outerRimId = `${uid}-outer`;
+  const fillStops = active
+    ? GLOSSY_ACTIVE_FILL_STOPS
+    : dark ? GLOSSY_INACTIVE_DARK_FILL_STOPS : GLOSSY_INACTIVE_LIGHT_FILL_STOPS;
+  const rimColor = active
+    ? 'rgb(196, 222, 255)'
+    : dark ? 'rgb(186, 184, 184)' : '#ffffff';
+
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      className="absolute inset-0 pointer-events-none"
+    >
+      <defs>
+        <clipPath id={clipId}>
+          <circle cx={r} cy={r} r={r} />
+        </clipPath>
+        <linearGradient id={fillId} x1="0" y1="0" x2="0" y2={size} gradientUnits="userSpaceOnUse">
+          {fillStops.map(([offset, color, opacity]) => (
+            <stop key={offset} offset={offset} stopColor={color} stopOpacity={opacity ?? 1} />
+          ))}
+        </linearGradient>
+        <linearGradient id={innerRimId} x1="0" y1="0" x2="0" y2={size} gradientUnits="userSpaceOnUse">
+          {GLOSSY_INNER_RIM_STOPS.map(([offset, opacity]) => (
+            <stop key={offset} offset={offset} stopColor={rimColor} stopOpacity={opacity} />
+          ))}
+        </linearGradient>
+        <linearGradient id={outerRimId} x1="0" y1="0" x2="0" y2={size} gradientUnits="userSpaceOnUse">
+          {GLOSSY_OUTER_RIM_STOPS.map(([offset, opacity]) => (
+            <stop key={offset} offset={offset} stopColor={rimColor} stopOpacity={opacity} />
+          ))}
+        </linearGradient>
+      </defs>
+      <g clipPath={`url(#${clipId})`}>
+        <rect width={size} height={size} fill={`url(#${fillId})`} />
+        <circle cx={r} cy={r} r={r - 0.5} fill="none" stroke={`url(#${innerRimId})`} strokeWidth={1} />
+        <circle cx={r} cy={r} r={r - 0.25} fill="none" stroke={`url(#${outerRimId})`} strokeWidth={0.5} />
+      </g>
+    </svg>
+  );
+});
+
+MacFocusLight.displayName = 'MacFocusLight';
 
 interface TitleBarProps {
   isFocusMode?: boolean;
@@ -108,6 +205,7 @@ const TitleBar: React.FC<TitleBarProps> = memo(({ isFocusMode, onToggleFocusMode
   const isMacOS = platform === 'darwin';
   const isWindows = platform === 'win32';
   const isLinux = platform === 'linux';
+  const isSystemDark = useSystemDarkMode(isMacOS);
   useWindowsChromeAppearance(isWindows, !!isFocusMode);
 
   // 如果不在桌面环境，不显示标题栏
@@ -136,16 +234,21 @@ const TitleBar: React.FC<TitleBarProps> = memo(({ isFocusMode, onToggleFocusMode
             aria-label={isFocusMode ? t('titleBar.exitFocusMode') : t('titleBar.enterFocusMode')}
           >
             <div
-              className="titlebar-focus-dot__light rounded-full flex items-center justify-center"
+              className="titlebar-focus-dot__light relative rounded-full flex items-center justify-center"
               style={{
                 width: layout.dotSize,
                 height: layout.dotSize,
-                ...getFocusLightStyle(isWindowFocused, layout.glossy),
               }}
             >
+              <MacFocusLight
+                size={layout.dotSize}
+                active={isWindowFocused}
+                dark={isSystemDark}
+                glossy={layout.glossy}
+              />
               {isWindowFocused && (
                 <span
-                  className="titlebar-focus-dot__glyph material-symbols-rounded"
+                  className="titlebar-focus-dot__glyph relative z-[1] material-symbols-rounded"
                   style={{
                     color: layout.glossy ? 'rgba(0, 32, 96, 0.75)' : 'black',
                     fontSize: 12,

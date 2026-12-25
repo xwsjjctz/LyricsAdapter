@@ -178,9 +178,9 @@ actor Artwork {
         cache.object(forKey: cacheKey(track, pixels))
     }
 
-    static func bundled(_ name: String) -> URL? {
+    static func bundled(_ name: String, ext: String = "webp") -> URL? {
         let bundle = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main : Bundle.module
-        return bundle.url(forResource: name, withExtension: "webp", subdirectory: "Covers")
+        return bundle.url(forResource: name, withExtension: ext, subdirectory: "Covers")
     }
 
     private func thumbnail(_ source: CGImageSource?, pixels: Int) -> CGImage? {

@@ -7,6 +7,7 @@ struct PlayerWindow: View {
     @State private var dragging = false
     @State private var keyboard: Any?
     @State private var controls = FocusControlsIdle()
+    @State private var showStartup = true
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
     var body: some View {
@@ -63,6 +64,9 @@ struct PlayerWindow: View {
                 if let choice = player.cycleChoice {
                     Color.black.opacity(0.28).onTapGesture { player.cycleChoice = nil }
                     ShelfSwitcher(choice: choice, size: size)
+                }
+                if showStartup {
+                    StartupSplash(size: size) { showStartup = false }
                 }
             }
             .onChange(of: player.focus ? portrait : nil, initial: true) {
@@ -125,7 +129,7 @@ struct PlayerWindow: View {
             }
             return false
         }
-        guard !player.recordingShortcut,
+        guard !showStartup, !player.recordingShortcut,
               event.window?.isMainWindow == true, !(event.window is NSPanel),
               event.window?.attachedSheet == nil else { return false }
         if event.keyCode == 53 {
@@ -397,4 +401,82 @@ private struct WindowDragArea: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: DragView, context: Context) {}
+}
+
+/// Mirrors Electron's startup splash (`startup.css` + `startupScreen.ts`):
+/// soft gradient illustration + rounded app icon held briefly, then the icon
+/// scales to 1.85× while fading out ahead of the backdrop.
+private struct StartupSplash: View {
+    let size: CGSize
+    let onFinish: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var revealBackdrop = false
+    @State private var revealIcon = false
+    @State private var backgroundImage: NSImage? = Artwork.bundled("wall-background", ext: "jpg")
+        .flatMap(NSImage.init(contentsOf:))
+    @State private var iconImage: NSImage? = Artwork.bundled("default")
+        .flatMap(NSImage.init(contentsOf:))
+
+    var body: some View {
+        let iconSize = min(112, max(88, min(size.width, size.height) * 0.12))
+        let iconShape = RoundedRectangle(cornerRadius: iconSize * 0.23, style: .continuous)
+        ZStack {
+            ZStack {
+                LinearGradient(
+                    stops: [
+                        .init(color: Color(red: 1, green: 197/255, blue: 209/255), location: 0),
+                        .init(color: Color(red: 209/255, green: 166/255, blue: 243/255), location: 0.55),
+                        .init(color: Color(red: 124/255, green: 198/255, blue: 252/255), location: 1)
+                    ],
+                    startPoint: UnitPoint(x: 0.21, y: 0),
+                    endPoint: UnitPoint(x: 0.79, y: 1)
+                )
+                if let backgroundImage {
+                    Image(nsImage: backgroundImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: size.width, height: size.height)
+                        .clipped()
+                }
+            }
+            .opacity(revealBackdrop ? 0 : 1)
+
+            Group {
+                if let iconImage {
+                    Image(nsImage: iconImage)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Color(red: 209/255, green: 166/255, blue: 243/255)
+                }
+            }
+            .frame(width: iconSize, height: iconSize)
+            .clipShape(iconShape)
+            .shadow(color: Color(red: 94/255, green: 62/255, blue: 145/255).opacity(0.20), radius: 24, x: 0, y: 18)
+            .shadow(color: Color(red: 94/255, green: 62/255, blue: 145/255).opacity(0.08), radius: 3, x: 0, y: 2)
+            .scaleEffect(revealIcon && !reduceMotion ? 1.85 : 1)
+            .opacity(revealIcon ? 0 : 1)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .allowsHitTesting(!revealIcon)
+        .accessibilityLabel("LyricsAdapter")
+        .task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            if reduceMotion {
+                onFinish()
+                return
+            }
+            withAnimation(.timingCurve(0.2, 0.7, 0.3, 1, duration: 0.56)) {
+                revealIcon = true
+            }
+            withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.493).delay(0.067)) {
+                revealBackdrop = true
+            }
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            onFinish()
+        }
+    }
 }

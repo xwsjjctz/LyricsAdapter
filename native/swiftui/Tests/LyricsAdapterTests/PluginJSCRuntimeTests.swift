@@ -8,19 +8,33 @@ import XCTest
 private final class MockPluginURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var handlerStorage: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+    private static var redirectHandlerStorage: ((URLRequest) -> (HTTPURLResponse, URLRequest)?)?
 
     static func setHandler(_ handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?) {
         lock.withLock { handlerStorage = handler }
+    }
+
+    static func setRedirectHandler(_ handler: ((URLRequest) -> (HTTPURLResponse, URLRequest)?)?) {
+        lock.withLock { redirectHandlerStorage = handler }
     }
 
     private static func currentHandler() -> ((URLRequest) throws -> (HTTPURLResponse, Data))? {
         lock.withLock { handlerStorage }
     }
 
+    private static func currentRedirectHandler() -> ((URLRequest) -> (HTTPURLResponse, URLRequest)?)? {
+        lock.withLock { redirectHandlerStorage }
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        if let redirect = Self.currentRedirectHandler()?(request) {
+            client?.urlProtocol(self, wasRedirectedTo: redirect.1, redirectResponse: redirect.0)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         guard let handler = Self.currentHandler() else {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return
@@ -66,6 +80,7 @@ final class PluginJSCRuntimeTests: XCTestCase {
 
     override func tearDownWithError() throws {
         MockPluginURLProtocol.setHandler(nil)
+        MockPluginURLProtocol.setRedirectHandler(nil)
         try? files.removeItem(at: root)
     }
 
@@ -572,7 +587,7 @@ final class PluginJSCRuntimeTests: XCTestCase {
     // MARK: - Sandbox restrictions, caching, invalidation, timeout & incompatible plugins
 
     func testBlockedModulesThrowError() async throws {
-        for mod in ["fs", "node:fs", "child_process", "net", "os", "vm"] {
+        for mod in ["child_process", "net", "os", "vm"] {
             let badCode = """
             require('\(mod)');
             exports.createPlugin = () => ({});
@@ -585,6 +600,317 @@ final class PluginJSCRuntimeTests: XCTestCase {
                 XCTAssertEqual(error as? PluginError, .failed)
             }
         }
+
+        // fs / node:fs can be required at module load (for qrcode/png.js),
+        // but calling any method on the stub immediately throws.
+        for mod in ["fs", "node:fs"] {
+            let fsCode = #"""
+            const fs = require('\#(mod)');
+            exports.createPlugin = () => ({
+              provider: {
+                id: 'fs-stub-test',
+                requiresCookie() { return false; },
+                async searchMusic() { return []; },
+                async getRecommendedSongs() { return []; },
+                async getMusicUrl() { return null; },
+                async getLyrics() { return null; },
+                async getPlaylists() { return []; },
+                async getPlaylistSongs() { return []; }
+              },
+              async validateCookie() { return { valid: true }; },
+              async invoke(action) {
+                if (action === 'read') { fs.readFileSync('/etc/passwd'); }
+                if (action === 'write') { fs.writeFileSync('/tmp/x', 'y'); }
+                if (action === 'stream') { fs.createWriteStream('/tmp/x'); }
+                return 'unexpected';
+              },
+              streamHeaders() { return {}; }
+            });
+            """#
+            for action in ["read", "write", "stream"] {
+                do {
+                    _ = try await callJSON(pluginID: "fs-stub-test", code: fsCode, method: "invoke", args: [action, []])
+                    XCTFail("Expected \(mod).\(action) to throw")
+                } catch {
+                    XCTAssertEqual(error as? PluginError, .failed)
+                }
+            }
+        }
+    }
+
+    func testZlibAndNodeShimsRoundtrip() async throws {
+        let code = #"""
+        const zlib = require('zlib');
+        const nodeZlib = require('node:zlib');
+        const EventEmitter = require('events');
+        const Stream = require('stream');
+        const util = require('util');
+        const assert = require('assert');
+        const { Buffer: NodeBuffer, kMaxLength } = require('node:buffer');
+
+        function CustomStream() {
+          Stream.call(this);
+        }
+        util.inherits(CustomStream, Stream);
+
+        exports.createPlugin = () => ({
+          provider: {
+            id: 'zlib-shim-src',
+            requiresCookie() { return false; },
+            async searchMusic() { return []; },
+            async getRecommendedSongs() { return []; },
+            async getMusicUrl() { return null; },
+            async getLyrics() { return null; },
+            async getPlaylists() { return []; },
+            async getPlaylistSongs() { return []; }
+          },
+          async validateCookie() { return { valid: true }; },
+          async invoke() {
+            assert(kMaxLength === 2147483647, 'kMaxLength mismatch');
+            assert.ok(NodeBuffer === Buffer, 'Buffer identity');
+            assert.strictEqual(zlib, nodeZlib, 'zlib alias');
+            assert.equal(zlib.Z_FINISH, 4, 'Z_FINISH');
+            assert.equal(zlib.Z_MIN_CHUNK, 64, 'Z_MIN_CHUNK');
+
+            // Signed 32-bit BE/LE buffer methods used by pngjs CRC chunks
+            const crcBuf = Buffer.alloc(4);
+            crcBuf.writeInt32BE(-123456789, 0);
+            assert.strictEqual(crcBuf.readInt32BE(0), -123456789);
+
+            // Sync deflate / inflate roundtrip (UTF-8, empty, and >32KB compressible data)
+            const sample = 'Hello QRC 歌词 🎵 '.repeat(3000);
+            const deflated = zlib.deflateSync(Buffer.from(sample, 'utf8'), { level: 9, strategy: 3 });
+            const inflated = nodeZlib.inflateSync(deflated).toString('utf8');
+            const emptyRoundtrip = zlib.inflateSync(zlib.deflateSync(Buffer.alloc(0))).length;
+
+            // Stream createDeflate + createInflate + pipe roundtrip
+            const streamResult = await new Promise((resolve, reject) => {
+              const deflater = zlib.createDeflate({ level: 6 });
+              const inflater = zlib.createInflate();
+              const chunks = [];
+              deflater.on('error', reject);
+              inflater.on('error', reject);
+              inflater.on('data', (chunk) => chunks.push(chunk));
+              inflater.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+              deflater.pipe(inflater);
+              process.nextTick(() => {
+                deflater.write(Buffer.from('part-1-', 'utf8'));
+                deflater.end(Buffer.from('part-2-歌词', 'utf8'));
+              });
+            });
+
+            // EventEmitter on/once/off/listeners
+            const ee = new EventEmitter();
+            let count = 0;
+            const inc = (n) => { count += n; };
+            ee.on('tick', inc);
+            ee.once('tick', (n) => { count += n * 10; });
+            ee.emit('tick', 2);
+            ee.emit('tick', 3);
+            ee.off('tick', inc);
+            ee.emit('tick', 5);
+
+            // Stream inheritance & util.inspect.custom & util.format
+            const cs = new CustomStream();
+            const isStream = cs instanceof Stream && cs instanceof EventEmitter;
+            const formatted = util.format('%s=%d', 'n', 42);
+            const hasCustomInspect = typeof util.inspect.custom === 'symbol';
+
+            return {
+              compressedSmaller: deflated.length < Buffer.byteLength(sample, 'utf8'),
+              syncMatch: inflated === sample,
+              emptyRoundtrip,
+              streamResult,
+              count,
+              isStream,
+              formatted,
+              hasCustomInspect
+            };
+          },
+          streamHeaders() { return {}; }
+        });
+        """#
+
+        let resultData = try await callJSON(pluginID: "zlib-shim-src", code: code, method: "invoke", args: ["run", []])
+        let res = try JSONSerialization.jsonObject(with: resultData) as? [String: Any]
+        XCTAssertEqual(res?["compressedSmaller"] as? Bool, true)
+        XCTAssertEqual(res?["syncMatch"] as? Bool, true)
+        XCTAssertEqual(res?["emptyRoundtrip"] as? Int, 0)
+        XCTAssertEqual(res?["streamResult"] as? String, "part-1-part-2-歌词")
+        XCTAssertEqual(res?["count"] as? Int, 25)
+        XCTAssertEqual(res?["isStream"] as? Bool, true)
+        XCTAssertEqual(res?["formatted"] as? String, "n=42")
+        XCTAssertEqual(res?["hasCustomInspect"] as? Bool, true)
+    }
+
+    func testFetchGetSetCookieAndManualRedirect() async throws {
+        let combinedSetCookie = [
+            "MUSIC_U=abc123; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly",
+            "__csrf=xyz789; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+            "token=val==; Domain=.mock.invalid; Path=/"
+        ].joined(separator: ", ")
+
+        MockPluginURLProtocol.setRedirectHandler { request in
+            guard request.url?.path == "/start" else { return nil }
+            let nextURL = URL(string: "https://auth.mock.invalid/done")!
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 302,
+                httpVersion: "HTTP/1.1",
+                headerFields: [
+                    "Location": nextURL.absoluteString,
+                    "Set-Cookie": combinedSetCookie
+                ]
+            )!
+            return (response, URLRequest(url: nextURL))
+        }
+
+        MockPluginURLProtocol.setHandler { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: [
+                    "Content-Type": "text/plain",
+                    "Set-Cookie": combinedSetCookie
+                ]
+            )!
+            return (response, Data("followed".utf8))
+        }
+
+        let code = #"""
+        exports.createPlugin = () => ({
+          provider: {
+            id: 'cookie-redirect-src',
+            requiresCookie() { return false; },
+            async searchMusic() { return []; },
+            async getRecommendedSongs() { return []; },
+            async getMusicUrl() { return null; },
+            async getLyrics() { return null; },
+            async getPlaylists() { return []; },
+            async getPlaylistSongs() { return []; }
+          },
+          async validateCookie() { return { valid: true }; },
+          async invoke() {
+            const manual = await fetch('https://auth.mock.invalid/start', { redirect: 'manual' });
+            const followed = await fetch('https://auth.mock.invalid/start');
+            return {
+              manualStatus: manual.status,
+              manualLocation: manual.headers.get('location'),
+              manualCookies: manual.headers.getSetCookie(),
+              followedStatus: followed.status,
+              followedBody: await followed.text(),
+              followedCookies: followed.headers.getSetCookie()
+            };
+          },
+          streamHeaders() { return {}; }
+        });
+        """#
+
+        let data = try await callJSON(pluginID: "cookie-redirect-src", code: code, method: "invoke", args: ["run", []])
+        let res = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let expectedCookies = [
+            "MUSIC_U=abc123; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly",
+            "__csrf=xyz789; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+            "token=val==; Domain=.mock.invalid; Path=/"
+        ]
+        XCTAssertEqual(res?["manualStatus"] as? Int, 302)
+        XCTAssertEqual(res?["manualLocation"] as? String, "https://auth.mock.invalid/done")
+        XCTAssertEqual(res?["manualCookies"] as? [String], expectedCookies)
+        XCTAssertEqual(res?["followedStatus"] as? Int, 200)
+        XCTAssertEqual(res?["followedBody"] as? String, "followed")
+        XCTAssertEqual(res?["followedCookies"] as? [String], expectedCookies)
+    }
+
+    func testRealNetEaseQRCreateSmoke() async throws {
+        let pluginURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // LyricsAdapterTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // swiftui
+            .deletingLastPathComponent() // native
+            .deletingLastPathComponent() // repo root
+            .appending(path: "dist-music-plugins/netease/index.cjs")
+        guard files.fileExists(atPath: pluginURL.path) else {
+            throw XCTSkip("dist-music-plugins/netease/index.cjs not built")
+        }
+        let pluginData = try Data(contentsOf: pluginURL)
+        let resultData = try await runtime.call(
+            pluginID: "netease",
+            main: "index.cjs",
+            code: pluginData,
+            codeDigest: digest(pluginData),
+            method: "invoke",
+            args: ["netease-qr-create", ["test-key"]],
+            timeout: 10
+        )
+        let result = try JSONSerialization.jsonObject(with: resultData) as? [String: Any]
+        XCTAssertEqual(result?["success"] as? Bool, true)
+        let qrcode = try XCTUnwrap(result?["qrcode"] as? String)
+        let prefix = "data:image/png;base64,"
+        XCTAssertTrue(qrcode.hasPrefix(prefix), "Expected PNG data URL, got: \(qrcode.prefix(64))")
+        let pngData = try XCTUnwrap(Data(base64Encoded: String(qrcode.dropFirst(prefix.count))))
+        XCTAssertGreaterThan(pngData.count, 8)
+        XCTAssertEqual(Array(pngData.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    }
+
+    func testRealQQQRStartSmoke() async throws {
+        let pluginURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // LyricsAdapterTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // swiftui
+            .deletingLastPathComponent() // native
+            .deletingLastPathComponent() // repo root
+            .appending(path: "dist-music-plugins/qq/index.cjs")
+        guard files.fileExists(atPath: pluginURL.path) else {
+            throw XCTSkip("dist-music-plugins/qq/index.cjs not built")
+        }
+
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D])
+        MockPluginURLProtocol.setHandler { request in
+            let url = request.url!
+            if url.path.contains("xlogin") {
+                let response = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: [
+                        "Content-Type": "text/html",
+                        "Set-Cookie": "pt_login_sig=sig-test; Path=/; Domain=.ptlogin2.qq.com"
+                    ]
+                )!
+                return (response, Data("<html></html>".utf8))
+            }
+            if url.path.contains("ptqrshow") {
+                let response = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: [
+                        "Content-Type": "image/png",
+                        "Set-Cookie": "qrsig=qrsig-test-value; Path=/; Domain=.ptlogin2.qq.com"
+                    ]
+                )!
+                return (response, fakePNG)
+            }
+            let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: nil)!
+            return (response, Data())
+        }
+
+        let pluginData = try Data(contentsOf: pluginURL)
+        let resultData = try await runtime.call(
+            pluginID: "qq",
+            main: "index.cjs",
+            code: pluginData,
+            codeDigest: digest(pluginData),
+            method: "invoke",
+            args: ["qq-login-qr-start", []],
+            timeout: 10
+        )
+        let result = try JSONSerialization.jsonObject(with: resultData) as? [String: Any]
+        let token = try XCTUnwrap(result?["token"] as? String)
+        XCTAssertFalse(token.isEmpty)
+        let qrcode = try XCTUnwrap(result?["qrcode"] as? String)
+        XCTAssertEqual(qrcode, "data:image/png;base64,\(fakePNG.base64EncodedString())")
     }
 
     func testCachingAndInvalidate() async throws {
