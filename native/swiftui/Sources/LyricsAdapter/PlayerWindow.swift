@@ -177,34 +177,121 @@ struct PlayerWindow: View {
 
 private struct TitleRegion: View {
     @Environment(Player.self) private var player
+    @Environment(\.appearsActive) private var active
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var hovering = false
-    @State private var light = CGRect(x: 74, y: 11, width: 14, height: 14)
+    @FocusState private var focused: Bool
+    @State private var light = CGRect.zero
 
     var body: some View {
         WindowDragArea(light: $light)
             .frame(height: 36)
             .overlay(alignment: .topLeading) {
-                Button {
-                    player.panel = nil
-                    player.focus.toggle()
-                } label: {
-                    Circle().fill(.blue.gradient)
-                        .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 0.7))
-                        .overlay {
-                            if hovering {
-                                Image(systemName: "chevron.down").font(.system(size: 9, weight: .heavy))
-                                    .foregroundStyle(.black.opacity(0.65))
-                                    .rotationEffect(.degrees(player.focus ? 180 : 0))
+                if !light.isEmpty {
+                    Button {
+                        player.panel = nil
+                        player.focus.toggle()
+                    } label: {
+                        FocusLight(active: active, dark: player.focus || colorScheme == .dark)
+                            .frame(width: light.width, height: light.height)
+                            .overlay {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 7, weight: .bold))
+                                    .foregroundStyle(Color(red: 0, green: 32/255, blue: 96/255).opacity(0.75))
+                                    .rotationEffect(.degrees(player.focus ? 0 : 180))
+                                    .animation(reduced ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.25),
+                                               value: player.focus)
+                                    .opacity((hovering || focused) && active ? 1 : 0)
+                                    .animation(reduced ? nil : .easeOut(duration: 0.12), value: hovering || focused)
                             }
-                        }
-                        .frame(width: light.width, height: light.height)
-                        .frame(width: 22, height: 22).contentShape(Rectangle())
+                            .frame(width: 22, height: 22).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).focused($focused).focusEffectDisabled()
+                    .disabled(player.current == nil)
+                    .accessibilityLabel(player.focus ? "退出专注模式" : "进入专注模式")
+                    .onHover { hovering = $0 }
+                    .onDisappear { hovering = false }
+                    .offset(x: light.midX - 11, y: light.midY - 11)
                 }
-                .buttonStyle(.plain).focusable(false)
-                .offset(x: light.midX - 11, y: light.midY - 11)
-                .accessibilityLabel(player.focus ? "退出专注模式" : "进入专注模式")
-                .onHover { hovering = $0 }
             }
+    }
+}
+
+/// Matches macOS 27 traffic lights: translucent fill plus polar top/bottom
+/// specular arcs that fade to zero along the left and right sides.
+private struct FocusLight: View {
+    let active: Bool
+    let dark: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let bounds = CGRect(origin: .zero, size: size)
+            let disc = Path(ellipseIn: bounds)
+            let blue = Color(red: 59/255, green: 130/255, blue: 246/255)
+            context.clip(to: disc)
+            guard #available(macOS 27, *) else {
+                let inactive = dark ? Color.white.opacity(0.15) : Color.black.opacity(0.12)
+                context.fill(Path(bounds), with: .color(active ? blue : inactive))
+                return
+            }
+            let end = CGPoint(x: 0, y: size.height)
+            let gradient: Gradient
+            let rim: Color
+            if active {
+                gradient = Gradient(stops: [
+                    .init(color: Color(red: 93/255, green: 152/255, blue: 248/255), location: 0),
+                    .init(color: blue, location: 0.32),
+                    .init(color: blue, location: 0.48),
+                    .init(color: Color(red: 90/255, green: 149/255, blue: 246/255), location: 0.64),
+                    .init(color: Color(red: 98/255, green: 153/255, blue: 245/255), location: 1)
+                ])
+                rim = Color(red: 196/255, green: 222/255, blue: 1)
+            } else if dark {
+                gradient = Gradient(stops: [
+                    .init(color: .white.opacity(0.182), location: 0.30),
+                    .init(color: .white.opacity(0.140), location: 0.72)
+                ])
+                rim = Color(red: 186/255, green: 184/255, blue: 184/255)
+            } else {
+                gradient = Gradient(stops: [
+                    .init(color: .black.opacity(0.125), location: 0.30),
+                    .init(color: .black.opacity(0.100), location: 0.72)
+                ])
+                rim = .white
+            }
+            context.fill(Path(bounds), with: .linearGradient(gradient, startPoint: .zero, endPoint: end))
+
+            // Two inset strokes shaded with a polar vertical gradient reproduce
+            // the native 2px top/bottom highlight falloff without brightening
+            // the left or right sides.
+            let innerRim = Gradient(stops: [
+                .init(color: rim.opacity(0.43), location: 0.00),
+                .init(color: rim.opacity(0.20), location: 0.07),
+                .init(color: rim.opacity(0.07), location: 0.15),
+                .init(color: rim.opacity(0.00), location: 0.25),
+                .init(color: rim.opacity(0.00), location: 0.75),
+                .init(color: rim.opacity(0.06), location: 0.85),
+                .init(color: rim.opacity(0.18), location: 0.93),
+                .init(color: rim.opacity(0.39), location: 1.00)
+            ])
+            let outerRim = Gradient(stops: [
+                .init(color: rim.opacity(0.90), location: 0.00),
+                .init(color: rim.opacity(0.44), location: 0.07),
+                .init(color: rim.opacity(0.16), location: 0.15),
+                .init(color: rim.opacity(0.05), location: 0.26),
+                .init(color: rim.opacity(0.00), location: 0.36),
+                .init(color: rim.opacity(0.00), location: 0.64),
+                .init(color: rim.opacity(0.04), location: 0.74),
+                .init(color: rim.opacity(0.13), location: 0.85),
+                .init(color: rim.opacity(0.39), location: 0.93),
+                .init(color: rim.opacity(0.84), location: 1.00)
+            ])
+            context.stroke(Path(ellipseIn: bounds.insetBy(dx: 0.5, dy: 0.5)),
+                           with: .linearGradient(innerRim, startPoint: .zero, endPoint: end), lineWidth: 1.0)
+            context.stroke(Path(ellipseIn: bounds.insetBy(dx: 0.25, dy: 0.25)),
+                           with: .linearGradient(outerRim, startPoint: .zero, endPoint: end), lineWidth: 0.5)
+        }
     }
 }
 
@@ -218,12 +305,31 @@ private struct WindowDragArea: NSViewRepresentable {
             super.viewDidMoveToWindow()
             window?.titlebarAppearsTransparent = true
             window?.titleVisibility = .hidden
+            let center = NotificationCenter.default
+            for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
+                         NSWindow.didChangeScreenNotification] {
+                center.removeObserver(self, name: name, object: nil)
+                if let window {
+                    center.addObserver(self, selector: #selector(refresh(_:)), name: name, object: window)
+                }
+            }
+            if window != nil { scheduleAlignment() }
+        }
+
+        @objc private func refresh(_ notification: Notification) { scheduleAlignment() }
+
+        private func scheduleAlignment() {
             DispatchQueue.main.async { [weak self] in self?.align() }
         }
 
         func align() {
-            guard let zoom = window?.standardWindowButton(.zoomButton),
-                  let mini = window?.standardWindowButton(.miniaturizeButton) else { return }
+            guard let window else { return }
+            guard !window.styleMask.contains(.fullScreen),
+                  let zoom = window.standardWindowButton(.zoomButton),
+                  let mini = window.standardWindowButton(.miniaturizeButton) else {
+                aligned?(.zero)
+                return
+            }
             let a = convert(zoom.bounds, from: zoom)
             let b = convert(mini.bounds, from: mini)
             // The classic traffic lights paint a 12 pt disc in a 14×16
@@ -242,7 +348,7 @@ private struct WindowDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> DragView {
         let view = DragView()
         view.aligned = { rect in
-            if rect.midX > 50 && (6...30).contains(rect.midY) && !rect.isEmpty { light = rect }
+            if rect.isEmpty || (rect.midX > 50 && (6...30).contains(rect.midY)) { light = rect }
         }
         return view
     }
