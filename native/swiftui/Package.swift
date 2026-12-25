@@ -11,9 +11,23 @@ let libraries: [Target.Dependency] = [
     .product(name: "MelismaBackground", package: "melismakit")
 ]
 
+// With Swift Build, the linker can record the deployment target as the SDK
+// version too. AppKit then renders pre-26 controls even on a current Mac.
+// Keep the deployment target independent of the SDK used for this build.
+let minimumMacOS = "15.0"
+let appLink: [LinkerSetting] = {
+    guard let root = ProcessInfo.processInfo.environment["SDKROOT"],
+          let data = try? Data(contentsOf: URL(fileURLWithPath: root).appendingPathComponent("SDKSettings.json")),
+          let sdk = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let version = sdk["Version"] as? String, Int(version.prefix(while: \.isNumber)) ?? 0 >= 26,
+          version.allSatisfy({ $0.isNumber || $0 == "." }) else { return [] }
+    return [.unsafeFlags(["-Xlinker", "-platform_version", "-Xlinker", "macos",
+                          "-Xlinker", minimumMacOS, "-Xlinker", version], .when(platforms: [.macOS]))]
+}()
+
 let package = Package(
     name: "LyricsAdapter",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS(minimumMacOS)],
     dependencies: bundled ? [
         .package(path: "Vendor/GRDB.swift"),
         .package(path: "Vendor/melismakit")
@@ -22,7 +36,8 @@ let package = Package(
         .package(url: "https://github.com/kmgcc/melismakit.git", exact: "1.2.0")
     ],
     targets: [
-        .executableTarget(name: "LyricsAdapter", dependencies: libraries, resources: [.copy("Covers")]),
+        .executableTarget(name: "LyricsAdapter", dependencies: libraries, resources: [.copy("Covers")],
+                          linkerSettings: appLink),
         .testTarget(name: "LyricsAdapterTests", dependencies: ["LyricsAdapter"] + libraries)
     ],
     swiftLanguageModes: [.v5]

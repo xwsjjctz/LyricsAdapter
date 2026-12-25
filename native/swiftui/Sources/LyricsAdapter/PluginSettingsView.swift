@@ -13,41 +13,40 @@ public struct PluginSettingsView: View {
     public init() {}
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("音乐源插件", systemImage: "puzzlepiece.extension").font(.headline)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("已安装插件").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 Spacer()
-                Button("从本地安装…", action: choosePackage)
+                Button("安装本地插件", action: choosePackage).controlSize(.small)
             }
-            Text("支持 API v1 的匿名搜索、歌词和音频地址解析，需本机 Node.js。暂不支持登录、歌单、翻译和在线更新。")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             if let message {
-                Text(message).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                Text(message).font(.system(size: 11)).foregroundStyle(.red).textSelection(.enabled)
             } else if installed.isEmpty && !busy {
-                Text("尚未安装插件").foregroundStyle(.secondary)
+                Text("暂无已安装插件。匿名搜索、歌词和音源解析需要本机 Node.js。")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             ForEach(installed) { plugin in
-                Divider()
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: plugin.name).lineLimit(2)
-                        Text(verbatim: "\(plugin.id)  \(plugin.version)").font(.caption).foregroundStyle(.secondary)
-                        if let reason = plugin.unavailableReason {
-                            Text(reason).font(.caption).foregroundStyle(.secondary)
+                SettingsCard {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: "\(plugin.name) · \(plugin.version)").lineLimit(2)
+                            if let reason = plugin.unavailableReason {
+                                Text(reason).font(.system(size: 11)).foregroundStyle(.secondary)
+                            } else if !plugin.enabled {
+                                Text("已禁用").font(.system(size: 11)).foregroundStyle(.secondary)
+                            }
                         }
-                    }
-                    Spacer()
-                    Toggle("启用", isOn: Binding(get: { plugin.enabled }, set: { enabled in
-                        perform { try await service.setEnabled(enabled, for: plugin.id) }
-                    }))
-                    .toggleStyle(.switch)
-                    .disabled(!plugin.enabled && plugin.unavailableReason != nil)
-                    .accessibilityLabel("启用 \(plugin.name)")
-                    Button("卸载", role: .destructive) {
-                        if Self.confirm("卸载音乐源插件？", detail: "\(plugin.name)（\(plugin.id)）", action: "卸载") {
-                            perform { try await service.uninstall(plugin.id) }
-                        }
+                        Spacer(minLength: 0)
+                        Button("卸载", role: .destructive) {
+                            if Self.confirm("卸载音乐源插件？", detail: "\(plugin.name)（\(plugin.id)）", action: "卸载") {
+                                perform { try await service.uninstall(plugin.id) }
+                            }
+                        }.controlSize(.small)
+                        Toggle("启用 \(plugin.name)", isOn: Binding(get: { plugin.enabled }, set: { enabled in
+                            perform { try await service.setEnabled(enabled, for: plugin.id) }
+                        }))
+                        .labelsHidden().toggleStyle(.switch)
+                        .disabled(!plugin.enabled && plugin.unavailableReason != nil)
                     }
                 }
             }

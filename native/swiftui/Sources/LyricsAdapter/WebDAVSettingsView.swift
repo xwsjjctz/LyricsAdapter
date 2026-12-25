@@ -9,6 +9,9 @@ final class WebDAVSettings {
     var server = ""
     var username = ""
     var password = ""
+    private var savedServer = ""
+    private var savedUsername = ""
+    var hasDraft: Bool { server != savedServer || username != savedUsername || !password.isEmpty }
     private(set) var message = ""
     private(set) var scanning = false
     private(set) var operation: Task<Void, Never>?
@@ -31,6 +34,7 @@ final class WebDAVSettings {
                     try await store.clear()
                     try Task.checkCancellation()
                     server = ""; username = ""; password = ""
+                    savedServer = ""; savedUsername = ""
                     message = "已清除 WebDAV 连接。"
                     onConnect([])
                     return
@@ -46,6 +50,7 @@ final class WebDAVSettings {
                 if action == .connect { try await store.save(account) }
                 try Task.checkCancellation()
                 server = account.root.absoluteString; username = account.username; password = ""
+                savedServer = server; savedUsername = username
                 message = "已连接，找到 \(songs.count) 首歌曲。"
                 onConnect(songs)
             } catch {
@@ -56,40 +61,57 @@ final class WebDAVSettings {
 }
 
 struct WebDAVSettingsView: View {
+    let settings: WebDAVSettings
     let onConnect: ([WebDAVSong]) -> Void
-    @State private var settings = WebDAVSettings()
+    @State private var confirmClear = false
 
     var body: some View {
         @Bindable var form = settings
         VStack(alignment: .leading, spacing: 10) {
-            Label("WebDAV", systemImage: "cloud").font(.headline)
-            Text("只读扫描 MP3 和 FLAC。连接信息仅保存在本机钥匙串。")
-                .font(.caption).foregroundStyle(.secondary)
-            Group {
-                TextField("服务器地址", text: $form.server, prompt: Text(verbatim: "服务器地址（https://webdav.123pan.cn/webdav）"))
-                TextField("用户名", text: $form.username)
-                SecureField("密码", text: $form.password)
-            }
-            .disabled(settings.operation != nil)
-            HStack {
-                if let operation = settings.operation {
-                    ProgressView().controlSize(.small)
-                    if settings.scanning {
-                        Text("正在扫描…")
-                        Button("取消") { operation.cancel() }
-                    } else { Text("正在访问钥匙串…") }
-                } else {
-                    Button("连接并保存") { settings.start(.connect, onConnect: onConnect) }
-                        .buttonStyle(.borderedProminent)
-                    Button("使用已存连接") { settings.start(.reconnect, onConnect: onConnect) }
-                    Button("清除连接", role: .destructive) { settings.start(.clear, onConnect: onConnect) }
+            SettingsCard {
+                HStack {
+                    Text("云端来源")
+                    Spacer()
+                    Text("WebDAV").foregroundStyle(.secondary)
                 }
+                field("服务器地址") {
+                    TextField("服务器地址", text: $form.server, prompt: Text(verbatim: "https://webdav.123pan.cn/webdav"))
+                }
+                field("账号") { TextField("账号", text: $form.username) }
+                field("应用密码") { SecureField("应用密码", text: $form.password) }
+                HStack(spacing: 8) {
+                    if let operation = settings.operation {
+                        ProgressView().controlSize(.small)
+                        if settings.scanning {
+                            Text("正在扫描…")
+                            Button("取消") { operation.cancel() }
+                        } else { Text("正在访问钥匙串…") }
+                    } else {
+                        Button("清除连接", role: .destructive) { confirmClear = true }
+                        Spacer(minLength: 0)
+                        Button("使用已存连接") { settings.start(.reconnect, onConnect: onConnect) }
+                        Button("测试并保存") { settings.start(.connect, onConnect: onConnect) }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+                .controlSize(.small)
             }
-            if !settings.message.isEmpty { Text(settings.message).font(.callout) }
+            Text(settings.message.isEmpty ? "只读扫描 MP3 和 FLAC。连接信息仅保存在本机钥匙串。" : settings.message)
+                .font(.system(size: 11)).foregroundStyle(.secondary)
         }
+        .confirmationDialog("清除 WebDAV 连接？", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("清除连接", role: .destructive) { settings.start(.clear, onConnect: onConnect) }
+        } message: { Text("将从本机钥匙串移除已保存的连接，不会删除云端文件。") }
         .onDisappear {
             settings.operation?.cancel()
             settings.password = ""
+        }
+    }
+
+    private func field(_ label: String, @ViewBuilder input: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label)
+            input().textFieldStyle(.roundedBorder).labelsHidden().disabled(settings.operation != nil)
         }
     }
 }

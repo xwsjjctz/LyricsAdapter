@@ -130,6 +130,19 @@ struct Catalog {
         }
     }
 
+    /// Match the entire previous row, not its old index or path alone: the
+    /// user may have removed, reordered or re-imported it while reading tags.
+    mutating func applyMetadata(_ changes: [Track: Track]) -> [Track] {
+        var updated: [Track] = []
+        for index in local.indices {
+            guard let track = changes[local[index]], track.id == local[index].id else { continue }
+            local[index] = track
+            lookup[track.id] = track
+            updated.append(track)
+        }
+        return updated
+    }
+
     mutating func removeLocal(_ ids: Set<Track.ID>) {
         let removed = Set(local.lazy.map(\.id)).intersection(ids)
         local.removeAll { removed.contains($0.id) }

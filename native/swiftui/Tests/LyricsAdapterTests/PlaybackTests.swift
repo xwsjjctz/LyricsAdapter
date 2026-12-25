@@ -84,7 +84,7 @@ final class PlaybackTests: XCTestCase {
 
         var lyricCount = 0, wordCount = 0, artworkCount = 0, qrcCount = 0
         var chosen: Track?
-        var decoded = 0, mappedLines = 0
+        var decoded = 0, mappedLines = 0, completeMetadata = 0
         let config = MelismaFocus.configuration(layout: FocusLayout(size: CGSize(width: 1200, height: 800)),
                                                preferences: player.preferences, reduceMotion: false)
         for song in player.local {
@@ -98,10 +98,15 @@ final class PlaybackTests: XCTestCase {
             let captions = await CaptionFile.load(for: song)
             let lines = captions.timeline(duration: song.duration)
             if !lines.isEmpty { lyricCount += 1 }
+            let metadata = await AudioTagEditor.fields(at: song.url)
+            if let title = metadata["TITLE"] { XCTAssertTrue(title == song.title) }
+            if let artist = metadata["ARTIST"] { XCTAssertTrue(artist == song.artist) }
+            if let album = metadata["ALBUM"] { XCTAssertTrue(album == song.album) }
+            if metadata["TITLE"] != nil && metadata["ARTIST"] != nil && metadata["ALBUM"] != nil {
+                completeMetadata += 1
+            }
             if song.url.pathExtension.lowercased() == "flac" {
-                let metadata = FLACTags.fields(at: song.url)
                 if metadata["QRC"] != nil { qrcCount += 1 }
-                if let title = metadata["TITLE"] { XCTAssertTrue(title == song.title) }
                 if FLACTags.picture(at: song.url) != nil { artworkCount += 1 }
             }
             if lines.contains(where: { !$0.words.isEmpty }) {
@@ -124,6 +129,13 @@ final class PlaybackTests: XCTestCase {
         }
         print("Local scan: \(files.count) audio, \(artworkCount) FLAC pictures, \(lyricCount) lyrics, \(qrcCount) QRC tags, \(wordCount) word-synced, \(mappedLines) mapped lines, \(decoded) decoded at start.")
         XCTAssertEqual(decoded, files.count)
+        let placeholders = player.local.map {
+            Track(url: $0.url, title: $0.url.deletingPathExtension().lastPathComponent, artist: "未知歌手",
+                  album: "", duration: $0.duration)
+        }
+        let repaired = await Importer.metadataRepairs(in: placeholders)
+        XCTAssertTrue(placeholders.map { repaired[$0] ?? $0 } == player.local)
+        print("Local labels: \(completeMetadata) complete tag sets, \(repaired.count) restored from placeholders.")
         let track = try XCTUnwrap(chosen ?? player.local.first)
         player.play(track)
         try await waitUntil { player.playing && player.clock.time > 0.05 && !player.captionSource.isEmpty }

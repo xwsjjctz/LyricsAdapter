@@ -16,7 +16,7 @@ enum FLACTags {
 
     /// Keep candidates separate so the caller can try usable QRC, then YRC, then line lyrics.
     /// Only timestamped COMMENT/DESCRIPTION values are candidates for the final fallback.
-    static func fields(at url: URL) -> [String: String] {
+    static func fields(at url: URL, includeLyrics: Bool = true) -> [String: String] {
         read(at: url, blockType: 4) { blocks in
             guard var comments = blocks.first, comments.count <= maxCommentBytes else { return nil }
             let vendorLength = try comments.uint32(littleEndian: true)
@@ -32,7 +32,7 @@ enum FLACTags {
                 let prefix = try entry.take(min(length, 32)).data()
                 guard let split = prefix.firstIndex(of: 0x3D),
                       let key = String(data: prefix[..<split], encoding: .ascii)?.uppercased(),
-                      keys.contains(key) else { continue }
+                      keys.contains(key), includeLyrics || key == "TITLE" || key == "ARTIST" || key == "ALBUM" else { continue }
                 var bytes = prefix[(split + 1)...]
                 guard bytes.count + entry.count <= maxFieldBytes else { continue }
                 if entry.count > 0 { bytes.append(try entry.data()) }

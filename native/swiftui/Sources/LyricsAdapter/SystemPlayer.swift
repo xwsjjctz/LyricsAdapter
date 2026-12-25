@@ -41,10 +41,7 @@ import MediaPlayer
         var info = center.nowPlayingInfo ?? [:]
         if published != track.id {
             published = track.id
-            info = [MPMediaItemPropertyTitle: track.title,
-                    MPMediaItemPropertyArtist: track.artist,
-                    MPMediaItemPropertyAlbumTitle: track.album,
-                    MPMediaItemPropertyPlaybackDuration: track.duration]
+            info = [:]
             artworkTask?.cancel()
             artworkTask = Task { [weak self] in
                 guard let cg = await Artwork.shared.image(for: track),
@@ -56,6 +53,10 @@ import MediaPlayer
                 center.nowPlayingInfo = updated
             }
         }
+        // A background tag repair can update labels without changing the audio or artwork.
+        info[MPMediaItemPropertyTitle] = track.title
+        info[MPMediaItemPropertyArtist] = track.artist
+        info[MPMediaItemPropertyAlbumTitle] = track.album
         info[MPMediaItemPropertyPlaybackDuration] = track.duration > 0 ? track.duration : nil
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
         info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0

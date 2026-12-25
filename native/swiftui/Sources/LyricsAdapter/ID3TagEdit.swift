@@ -86,7 +86,7 @@ extension AudioTagEditor.Source {
         throw Failure.unsupported
     }
 
-    func mp3Fields() throws -> [String: String] {
+    func mp3Fields(includeLyrics: Bool = true) throws -> [String: String] {
         guard let tag = try id3Header() else {
             // ID3v1-only files: read the fixed-width Latin-1 fields. On export a
             // Unicode ID3v2.3 tag takes precedence; the old trailer stays intact.
@@ -104,7 +104,8 @@ extension AudioTagEditor.Source {
         let keys = Dictionary(uniqueKeysWithValues: tag.names.map { ($1, $0) })
         var fields: [String: String] = [:]
         try frames(in: tag) { id, range, flags in
-            guard var key = keys[id], range.count <= 2 * 1024 * 1024 + tag.headerSize,
+            guard var key = keys[id], includeLyrics || (key != "TXXX" && key != "USLT"),
+                  range.count <= 2 * 1024 * 1024 + tag.headerSize,
                   flags & (tag.version == 4 ? 0xfc : 0xff) == 0 else { return }
             var body = try bytes(range.lowerBound + tag.headerSize, range.count - tag.headerSize)
             if flags & 1 != 0 { body = body.dropFirst(4) } // ID3v2.4 data length indicator

@@ -40,6 +40,7 @@ struct PlaybackSurface: View {
                 }
                 if motion.entering || moving {
                     FocusView(track: track, frame: frame, controlsVisible: controlsVisible)
+                        .environment(\.colorScheme, .dark)
                         .frame(width: size.width, height: size.height)
                         .offset(y: frame.drawerY)
                         .allowsHitTesting(player.focus)
@@ -60,6 +61,7 @@ struct PlaybackSurface: View {
                     }
                     if controlsVisible {
                         FocusController(portrait: layout.portrait, scale: layout.scale, hold: hold)
+                            .environment(\.colorScheme, .dark)
                             .onHover { hold(.hover, $0) }
                             .opacity(frame.controlsOpacity)
                             .transition(.opacity)
@@ -164,8 +166,8 @@ private struct FocusView: View {
         return ZStack(alignment: .topLeading) {
             if frame.glass && frame.progress < frame.handoff + 0.05 {
                 let glass = frame.rect(from: layout.bar, to: screen, at: min(frame.aperture, frame.reach))
-                RoundedRectangle(cornerRadius: 22).fill(.regularMaterial)
-                    .frame(width: glass.width, height: glass.height)
+                Color.clear.frame(width: glass.width, height: glass.height)
+                    .playerGlass(radius: 22, style: .playback)
                     .position(x: glass.midX, y: glass.midY)
                     .opacity(frame.fade(0, 0.14) * (1 - frame.fade(frame.handoff, frame.handoff + 0.05)))
             }

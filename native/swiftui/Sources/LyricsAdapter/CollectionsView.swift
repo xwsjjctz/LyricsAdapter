@@ -5,7 +5,10 @@ import SwiftUI
 
 struct CollectionSidebar: View {
     @Environment(Player.self) private var player
-    let width: CGFloat
+    @Environment(\.libraryColors) private var colors
+    @State private var hovered: Shelf?
+    let layout: LibraryListLayout
+    private var width: CGFloat { layout.window.width }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -22,9 +25,11 @@ struct CollectionSidebar: View {
             .onChange(of: player.shelf, initial: true) { proxy.scrollTo(player.shelf) }
         }
         .scrollIndicators(.never)
-        .padding(.top, 36).padding(.bottom, 102)
-        .frame(width: min(232, max(160, width * 0.19)))
-        .background(.white.opacity(0.03))
+        .padding(.top, layout.titleBar).padding(.bottom, 102)
+        .frame(width: layout.sidebar)
+        .foregroundStyle(colors.title)
+        .background(colors.title.opacity(0.03))
+        .overlay(alignment: .trailing) { colors.divider.frame(width: 1) }
     }
 
     private func section(_ title: String, shelves: [Shelf]) -> some View {
@@ -38,30 +43,35 @@ struct CollectionSidebar: View {
                 } label: {
                     HStack(spacing: 10) {
                         Group {
-                            if let track = songs.first { Cover(track: track) }
+                            if let track = songs.first { Cover(track: track, pixels: 128) }
                             else { Image(systemName: "music.note").frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(.white.opacity(0.07)) }
+                                .foregroundStyle(colors.muted).background(colors.hover) }
                         }
                         .frame(width: edge, height: edge).clipShape(.rect(cornerRadius: 6))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(player.catalog.title(shelf))
                                 .font(.system(size: 14, weight: active ? .semibold : .medium))
-                            Text("\(songs.count) 首").font(.system(size: 12)).foregroundStyle(.secondary)
+                            Text("\(songs.count) 首").font(.system(size: 12)).monospacedDigit().foregroundStyle(colors.secondary)
                         }
                         .lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 8).padding(.vertical, 7)
-                    .background(.white.opacity(active ? 0.13 : 0), in: .rect(cornerRadius: 8))
+                    .background(active ? colors.sidebarSelection : hovered == shelf ? colors.hover : .clear,
+                                in: .rect(cornerRadius: 8))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).focusable(false)
                 .accessibilityAddTraits(active ? .isSelected : [])
+                .onHover { inside in
+                    if inside { hovered = shelf }
+                    else if hovered == shelf { hovered = nil }
+                }
                 .id(shelf)
             }
         } header: {
             Text(title).font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary).padding(.horizontal, 8)
+                .foregroundStyle(colors.secondary).padding(.horizontal, 8).padding(.bottom, 4)
         }
     }
 }
@@ -69,68 +79,47 @@ struct CollectionSidebar: View {
 struct CollectionHeading: View {
     @Environment(Player.self) private var player
     let songs: [Track]
-    let size: CGSize
-    private var landscape: Bool { size.width > size.height }
+    @Environment(\.libraryColors) private var colors
+    let layout: LibraryListLayout
+    var entering = false
+    private var landscape: Bool { layout.landscape }
+    private var size: CGSize { layout.window }
 
     var body: some View {
-        if landscape {
-            let edge = min(88, max(52, min(size.width * 0.076, size.height * 0.11)))
-            HStack(spacing: 20) {
-                details
-                Spacer(minLength: 0)
-                if songs.count >= 4 {
-                    HStack(spacing: -edge * 0.30) {
-                        ForEach(0..<4, id: \.self) { index in
-                            Cover(track: songs[index]).frame(width: edge, height: edge)
-                                .clipShape(.rect(cornerRadius: 7))
-                                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.15)))
-                                .shadow(color: .black.opacity(0.25), radius: 7, y: 5)
-                                .rotationEffect(.degrees([-9.0, -3, 4, 10][index]))
-                                .offset(y: index == 1 || index == 2 ? -edge * 0.05 : 0)
-                        }
-                    }
-                    .padding(.trailing, 6)
-                } else if let first = songs.first {
-                    Cover(track: first).frame(width: edge, height: edge).clipShape(.rect(cornerRadius: 12))
-                }
+        let wide = layout.widePortrait
+        let edge = landscape ? layout.sleeve
+            : wide ? layout.portraitHeader - 48 : min(220, max(112, layout.pane * 0.26))
+        let gap = landscape ? 20 : min(32, max(16, layout.pane * 0.04))
+        let stack = wide ? AnyLayout(VStackLayout(alignment: .leading, spacing: 32))
+            : AnyLayout(HStackLayout(alignment: landscape ? .center : .bottom, spacing: gap))
+        stack {
+            if landscape { heading; Spacer(minLength: 0) }
+            if !songs.isEmpty {
+                let covers = Array(songs.prefix(songs.count >= 4 ? 4 : 1))
+                CollectionArtwork(tracks: covers, landscape: landscape)
+                    .id(covers.map(\.id)).zIndex(1)
+                    .frame(width: landscape && covers.count == 4 ? edge * 3.1 : edge, height: edge)
+                    .padding(.trailing, landscape ? 6 : 0)
             }
-            .padding(.top, min(22, max(10, size.height * 0.02)))
-            .padding(.bottom, min(30, max(14, size.height * 0.03)))
-            .padding(.horizontal, 16)
-        } else {
-            let edge = min(220, max(112, size.width * 0.26))
-            HStack(alignment: .bottom, spacing: min(32, max(16, size.width * 0.04))) {
-                if let first = songs.first {
-                    Group {
-                        if songs.count >= 4 {
-                            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                                ForEach(0..<2, id: \.self) { row in
-                                    GridRow {
-                                        ForEach(0..<2, id: \.self) { col in
-                                            Cover(track: songs[row * 2 + col]).frame(width: edge / 2, height: edge / 2)
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            Cover(track: first)
-                        }
-                    }
-                    .frame(width: edge, height: edge).clipShape(.rect(cornerRadius: 12))
-                    .shadow(color: .black.opacity(0.3), radius: 15, y: 10)
-                }
-                details
-                Spacer(minLength: 0)
+            if !landscape {
+                heading.padding(.bottom, 4)
+                if !wide { Spacer(minLength: 0) }
             }
-            .padding(.top, 20).padding(.bottom, 24).padding(.horizontal, 16)
         }
+        .padding(.top, landscape ? min(22, max(10, size.height * 0.02)) : 20)
+        .padding(.bottom, landscape ? min(30, max(14, size.height * 0.03)) : 24)
+        .padding(.horizontal, wide ? 24 : LibraryListLayout.gutter + LibraryListLayout.rowPadding)
+    }
+
+    private var heading: some View {
+        details.modifier(BannerEntrance(landscape: landscape, title: true, incoming: entering))
     }
 
     private var details: some View {
         let title = player.catalog.title(player.shelf)
-        let label = Text(title).font(.system(size: landscape
-            ? min(34, max(22, min(size.width * 0.032, size.height * 0.046)))
-            : min(32, max(24, size.width * 0.0675)), weight: .bold)).lineLimit(2)
+        let label = Text(title).font(.system(size: layout.titleSize, weight: .bold))
+            .tracking(landscape ? -0.025 * layout.titleSize : 0).foregroundStyle(colors.title)
+            .lineLimit(layout.widePortrait ? 3 : 2)
         return VStack(alignment: .leading, spacing: 6) {
             if landscape { label }
             else {
@@ -144,14 +133,20 @@ struct CollectionHeading: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 6) { label; Image(systemName: "chevron.down") }
+                    HStack(spacing: 6) {
+                        label
+                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(colors.secondary).frame(width: 22)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).focusable(false)
                 .accessibilityLabel("\(title)，切换音乐来源")
             }
             if !songs.isEmpty {
-                Text(duration.isEmpty ? "\(songs.count) 首歌曲" : "\(songs.count) 首歌曲 · \(duration)")
-                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                let length = duration
+                Text(length.isEmpty ? "\(songs.count) 首歌曲" : "\(songs.count) 首歌曲 · \(length)")
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(colors.secondary)
             }
         }
     }
@@ -159,8 +154,7 @@ struct CollectionHeading: View {
     private var duration: String {
         guard songs.allSatisfy({ $0.duration > 0 }) else { return "" }
         let total = songs.reduce(0) { $0 + $1.duration }
-        guard total.isFinite, total / 60 < Double(Int.max) else { return "—" }
-        guard total.isFinite, total >= 0, total < Double(Int.max) else { return "" }
+        guard total.isFinite, total >= 0, total / 60 < Double(Int.max) else { return "" }
         let minutes = max(1, Int((total / 60).rounded()))
         return minutes < 60 ? "\(minutes) 分钟" : "\(minutes / 60) 小时 \(minutes % 60) 分钟"
     }
@@ -208,23 +202,76 @@ struct SelectionBar: View {
 struct ShelfSwitcher: View {
     @Environment(Player.self) private var player
     let choice: Shelf
+    let size: CGSize
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 8) {
-                ForEach(player.catalog.shelves, id: \.self) { shelf in
-                    VStack(spacing: 6) {
-                        Image(systemName: shelf.playlistID == nil ? "internaldrive" : "music.note.list")
-                            .font(.title)
-                        Text(player.catalog.title(shelf)).lineLimit(1)
-                        Text("\(player.catalog.tracks(shelf).count) 首").font(.caption).foregroundStyle(.secondary)
+        let shelves = player.catalog.shelves
+        let edge = min(size.width, size.height)
+        let item = min(144, max(96, edge * 0.16))
+        let artwork = min(96, max(56, edge * 0.12)).rounded()
+        let pad = min(12, max(8, edge * 0.015)).rounded()
+        let font = min(14, max(12, edge * 0.018)).rounded()
+        let width = min(860, CGFloat(min(5, shelves.count)) * (item + 8) + 18,
+                        size.width - 2 * min(20, max(12, size.width * 0.03))).rounded(.down)
+        // The panel width was rounded down. Allow for that last fractional point.
+        let columns = min(5, max(1, Int((width - 17) / (item + 8))))
+        let rows = (shelves.count + columns - 1) / columns
+        let height = 2 * pad + artwork + 12 + ceil(font * 1.25) + 6 + 14
+        return VStack(spacing: 10) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+                        ForEach(shelves, id: \.self) { shelf in
+                            let songs = player.catalog.tracks(shelf)
+                            let selected = choice == shelf
+                            VStack(spacing: 0) {
+                                Group {
+                                    if let first = songs.first {
+                                        Cover(track: first, pixels: 256)
+                                    } else {
+                                        Image(systemName: symbol(shelf)).font(.system(size: artwork * 0.44))
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                            .background(Color.primary.opacity(0.09))
+                                    }
+                                }
+                                .frame(width: artwork, height: artwork).clipShape(.rect(cornerRadius: 16))
+                                Text(player.catalog.title(shelf)).font(.system(size: font, weight: .semibold))
+                                    .padding(.top, 12)
+                                Text("\(songs.count) 首").font(.system(size: 11)).foregroundStyle(.secondary)
+                                    .padding(.top, 6)
+                            }
+                            .lineLimit(1).padding(.horizontal, 6).frame(maxWidth: .infinity).frame(height: height)
+                            .background(Color.primary.opacity(selected ? 0.14 : 0), in: .rect(cornerRadius: 20))
+                            .overlay { if selected { RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.22)) } }
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                player.cycleChoice = nil
+                                player.browse(shelf)
+                            }
+                            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                            .id(shelf)
+                        }
                     }
-                    .frame(width: 104, height: 90)
-                    .background(.white.opacity(choice == shelf ? 0.17 : 0), in: .rect(cornerRadius: 12))
                 }
+                .scrollIndicators(.never)
+                .frame(height: min(size.height - 184, CGFloat(rows) * (height + 8) - 8))
+                .onChange(of: choice, initial: true) { proxy.scrollTo(choice) }
+                .onChange(of: columns) { proxy.scrollTo(choice) }
             }
-            Text("松开 ⌘ 确认 · Shift 反向 · Esc 取消").font(.caption).foregroundStyle(.secondary)
+            Text("松开 ⌘ 确认 · Shift 反向 · Esc 取消").font(.system(size: 11)).foregroundStyle(.secondary)
         }
-        .padding(16).playerGlass(radius: 22)
+        .padding(.horizontal, 13).padding(.top, 16).padding(.bottom, 10)
+        .frame(width: width)
+        .playerGlass(radius: 28, style: .switcher)
+        .padding(.top, 20).padding(.bottom, 112)
+    }
+
+    private func symbol(_ shelf: Shelf) -> String {
+        switch shelf {
+        case .source(.local): "internaldrive"
+        case .source(.cloud): "cloud"
+        case .source(.online): "network"
+        default: "music.note.list"
+        }
     }
 }

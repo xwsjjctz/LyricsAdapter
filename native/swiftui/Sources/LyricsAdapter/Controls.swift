@@ -8,42 +8,36 @@ extension TimeInterval {
     }
 }
 
-extension View {
-    @ViewBuilder func playerGlass(radius: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            self.glassEffect(.regular.tint(Color.black.opacity(0.30)), in: shape)
-        } else {
-            self.background(.regularMaterial, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.16)))
-        }
-        #else
-        self.background(.regularMaterial, in: shape)
-            .overlay(shape.strokeBorder(.white.opacity(0.16)))
-        #endif
-    }
-}
-
 struct IconButton: View {
     let symbol: String
     let label: String
     var size: CGFloat = 16
     var side: CGFloat = 32
+    var symbolBox: CGFloat?
     let action: () -> Void
-    @State private var hovering = false
-
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size, weight: .medium))
-                .frame(width: side, height: side)
-                .background(.white.opacity(hovering ? 0.16 : 0), in: Circle())
-                .contentShape(Rectangle())
+            Group {
+                if let symbolBox { PortraitSymbol(name: symbol, size: symbolBox) }
+                else { Image(systemName: symbol).font(.system(size: size, weight: .semibold)) }
+            }
+            .frame(width: side, height: side).contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusable(false)
         .accessibilityLabel(label)
-        .onHover { hovering = $0 }
+    }
+}
+
+/// PlaybackSymbols() paints SF Symbols into 80 of 96 pixels in the web
+/// controls. Preserve the same optical padding without rasterizing them.
+private struct PortraitSymbol: View {
+    let name: String
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: name).resizable().scaledToFit().fontWeight(.semibold)
+            .frame(width: size * 5 / 6, height: size * 5 / 6)
+            .frame(width: size, height: size)
     }
 }
 
@@ -55,7 +49,7 @@ struct ControlBar: View {
     var body: some View {
         let compact = width < 560
         let full = width >= 680
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
             Button {
                 player.focus = true
             } label: {
@@ -63,23 +57,86 @@ struct ControlBar: View {
                     Cover(track: track, pixels: 128)
                         .clipShape(.rect(cornerRadius: 12))
                         .frame(width: 44, height: 44)
-                    TrackLabel(track: track)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    PlaybackLabel(track: track).id(track)
                 }
                 .contentShape(Rectangle())
             }
-            .frame(maxWidth: compact ? .infinity : 168)
+            .frame(maxWidth: compact ? .infinity : 172)
             .buttonStyle(.plain).focusable(false)
-            .accessibilityLabel("进入专注模式：\(track.title)")
-            Transport()
-            if !compact { SeekBar() }
-            if full { VolumeButton(); ModeButton() }
+            .accessibilityLabel("进入专注模式：\(track.title)，\(track.artist)")
+            Transport(compact: compact).padding(.leading, compact ? 10 : 6)
+            if !compact { SeekBar().padding(.leading, 4) }
+            if full { VolumeButton().padding(.leading, 4); ModeButton() }
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 14).padding(.trailing, full ? 12 : 14)
+        .offset(y: -0.5)
         .frame(width: min(720, width - 40), height: 72)
-        .playerGlass(radius: 22)
-        .shadow(color: .black.opacity(0.24), radius: 16, y: 6)
+        .playerGlass(radius: 22, style: .playback)
         .padding(.bottom, 14)
+    }
+}
+
+/// LAMarqueeGroup timing from playerControlbar.mm. Use two copies of each
+/// overflowing line and animate their offset, not the playback clock or list.
+private struct PlaybackLabel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
+    @State private var titleWidth: CGFloat = 0
+    @State private var artistWidth: CGFloat = 0
+    @State private var moving = false
+    let track: Track
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let title = distance(titleWidth, in: width)
+            let artist = distance(artistWidth, in: width)
+            VStack(alignment: .leading, spacing: 4) {
+                line(track.title, width: $titleWidth, distance: title)
+                    .font(.system(size: 12.5, weight: .semibold)).frame(height: 18)
+                line(track.artist, width: $artistWidth, distance: artist)
+                    .font(.system(size: 10.5)).foregroundStyle(.secondary).frame(height: 16)
+            }
+            .task(id: [title, artist]) {
+                moving = false
+                let longest = max(title, artist)
+                guard longest > 0 else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled else { return }
+                    moving = true
+                    try? await Task.sleep(for: .seconds(travel(longest)))
+                    if !Task.isCancelled { moving = false }
+                }
+            }
+        }
+        .frame(height: 38)
+        .background { MelismaVisibility(visible: $visible).allowsHitTesting(false) }
+        .allowsHitTesting(false)
+    }
+
+    private func distance(_ text: CGFloat, in width: CGFloat) -> CGFloat {
+        visible && !reduceMotion && text > width + 1 ? ceil(text) + 32 : 0
+    }
+
+    private func travel(_ distance: CGFloat) -> Double { max(5, distance / 28) }
+
+    @ViewBuilder private func line(_ value: String, width: Binding<CGFloat>, distance: CGFloat) -> some View {
+        // Don't measure an unbounded strip for a malformed multi-megabyte tag.
+        if !visible || reduceMotion || value.utf8.count > 4096 {
+            Text(verbatim: value).lineLimit(1)
+        } else {
+            let text = Text(verbatim: value).lineLimit(1).fixedSize()
+            text
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width.wrappedValue = $0 }
+                .overlay(alignment: .leading) {
+                    if distance > 0 { text.offset(x: distance).accessibilityHidden(true) }
+                }
+                .offset(x: moving ? -distance : 0)
+                .animation(moving ? .linear(duration: travel(distance)) : nil, value: moving)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipped()
+        }
     }
 }
 
@@ -107,76 +164,78 @@ struct FocusController: View {
         if portrait {
             VStack(spacing: 12) {
                 SeekBar(portrait: true)
-                HStack {
-                    Spacer()
-                    IconButton(symbol: "backward.fill", label: "上一首", size: 32, side: 48) { player.step(-1) }
-                    Spacer()
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    IconButton(symbol: "backward.fill", label: "上一首", side: 44, symbolBox: 42) { player.step(-1) }
+                    Spacer(minLength: 0)
                     IconButton(symbol: player.playing ? "pause.fill" : "play.fill",
-                               label: player.playing ? "暂停" : "播放", size: 46, side: 64) { player.toggle() }
-                    Spacer()
-                    IconButton(symbol: "forward.fill", label: "下一首", size: 32, side: 48) { player.step(1) }
-                    Spacer()
+                               label: player.playing ? "暂停" : "播放", side: 58, symbolBox: 58) { player.toggle() }
+                    Spacer(minLength: 0)
+                    IconButton(symbol: "forward.fill", label: "下一首", side: 44, symbolBox: 42) { player.step(1) }
+                    Spacer(minLength: 0)
                 }
                 .frame(maxHeight: .infinity)
                 HStack(spacing: 8) {
                     mute
-                    volume
-                    Image(systemName: "speaker.wave.3.fill")
-                    ModeButton()
+                    PortraitSlider(value: volumeValue, continuous: true, set: player.setVolume)
+                        .accessibilityLabel("音量").accessibilityValue("\(Int((volumeValue * 100).rounded()))%")
+                        .accessibilityAdjustableAction { player.setVolume(volumeValue + ($0 == .increment ? 0.01 : -0.01)) }
+                        .focusable(interactions: .activate).focused($volumeFocused)
+                    PortraitSymbol(name: "speaker.wave.2.fill", size: 28).accessibilityHidden(true)
+                    ModeButton(portrait: true)
                 }.frame(height: 44)
             }
+            .foregroundStyle(.white)
             .frame(maxWidth: 480).frame(height: 210)
             .padding(.horizontal, 20).padding(.bottom, 24)
         } else {
-            VStack(spacing: 4) {
-                HStack(spacing: 0) {
-                    ModeButton()
-                    Spacer()
-                    Transport(large: true)
-                    Spacer()
-                    mute
-                    volume.frame(width: 68).padding(.leading, 10)
-                }
-                SeekBar()
+            // focusGlass.mm uses unflipped AppKit coordinates; y=74 in
+            // AppKit is 22 points below the top of this 350 x 96 panel.
+            ZStack(alignment: .topLeading) {
+                SeekBar(focus: true, hold: hold).frame(width: 326, height: 18).position(x: 175, y: 22)
+                ModeButton(focus: true).position(x: 32, y: 64)
+                Transport(large: true).position(x: 138, y: 64)
+                mute.position(x: 240, y: 64)
+                FocusSlider(value: volumeValue, continuous: true, label: "音量", hold: hold, set: player.setVolume)
+                    .frame(width: 68, height: 20).position(x: 300, y: 64)
+                    .focused($volumeFocused)
             }
-            .padding(.horizontal, 16).frame(width: 350, height: 96)
-            .playerGlass(radius: 24)
+            .frame(width: 350, height: 96)
+            .playerGlass(radius: 24, style: .focus)
             .scaleEffect(scale, anchor: .bottom)
             .padding(.bottom, 24 * scale)
         }
     }
 
+    private var volumeValue: Double { player.preferences.muted ? 0 : player.preferences.volume }
+
     private var mute: some View {
-        let silent = player.preferences.muted || player.preferences.volume == 0
-        return IconButton(symbol: silent ? "speaker.slash.fill" : "speaker.wave.1.fill",
-                          label: silent ? "取消静音" : "静音", size: portrait ? 19 : 15, side: portrait ? 44 : 32) {
+        let silent = volumeValue == 0
+        return IconButton(symbol: silent ? "speaker.slash.fill" : portrait ? "speaker.wave.1.fill" : "speaker.wave.2.fill",
+                          label: silent ? "取消静音" : "静音", size: 17, side: portrait ? 44 : 32,
+                          symbolBox: portrait ? 26 : nil) {
             player.preferences.muted.toggle()
         }
-    }
-
-    private var volume: some View {
-        Slider(value: Binding(get: { player.preferences.muted ? 0 : player.preferences.volume },
-                              set: { player.setVolume($0) }), in: 0...1)
-            .controlSize(portrait ? .regular : .small).tint(.white).accessibilityLabel("音量")
-            .focused($volumeFocused)
     }
 }
 
 private struct Transport: View {
     @Environment(Player.self) private var player
     var large = false
+    var compact = false
 
     var body: some View {
-        HStack(spacing: large ? 10 : 1) {
-            IconButton(symbol: "backward.end.fill", label: "上一首", size: large ? 19 : 16) {
+        HStack(spacing: large ? 8 : 2) {
+            IconButton(symbol: "backward.end.fill", label: "上一首", size: large ? 17 : 16,
+                       side: large ? 36 : compact ? 32 : 30) {
                 player.step(-1)
             }
             IconButton(symbol: player.playing ? "pause.fill" : "play.fill",
                        label: player.playing ? "暂停" : "播放",
-                       size: large ? 26 : 20, side: large ? 44 : 38) {
+                       size: large ? 23 : 20, side: large ? 44 : 38) {
                 player.toggle()
             }
-            IconButton(symbol: "forward.end.fill", label: "下一首", size: large ? 19 : 16) {
+            IconButton(symbol: "forward.end.fill", label: "下一首", size: large ? 17 : 16, side: large ? 36 : 32) {
                 player.step(1)
             }
         }
@@ -186,19 +245,25 @@ private struct Transport: View {
 private struct ModeButton: View {
     @Environment(Player.self) private var player
 
+    var portrait = false
+    var focus = false
+
     var body: some View {
         let mode = player.preferences.mode
-        IconButton(symbol: mode.symbol, label: "\(mode.rawValue)，切换到\(mode.next.rawValue)", size: 15) {
+        IconButton(symbol: mode.symbol, label: "\(mode.rawValue)，切换到\(mode.next.rawValue)",
+                   size: focus ? 17 : 15, side: portrait ? 44 : 32, symbolBox: portrait ? 26 : nil) {
             player.preferences.mode = mode.next
         }
-        .foregroundStyle(mode == .order ? Color.white : .pink)
+        .foregroundStyle(portrait ? Color.white : mode == .order ? Color(nsColor: .secondaryLabelColor) : Color.accentColor)
     }
 }
 
 private struct SeekBar: View {
     @Environment(Player.self) private var player
     var portrait = false
-    @State private var preview: Double?
+    var focus = false
+    var hold: (FocusControlsIdle.Hold, Bool) -> Void = { _, _ in }
+    @GestureState private var preview: Double?
 
     var body: some View {
         let total = max(0.01, player.current?.duration ?? 0)
@@ -206,20 +271,30 @@ private struct SeekBar: View {
         Group {
             if portrait {
                 VStack(spacing: 0) {
-                    track(time: time, total: total).frame(height: 44)
+                    PortraitSlider(value: time / total, preview: $preview, span: total) { player.seek($0 * total) }
+                        .id(player.current?.id)
                     HStack {
                         Text(time.timestamp)
                         Spacer()
                         Text("−" + (total - time).timestamp)
                     }
-                    .font(.system(size: 12)).frame(height: 18)
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.55)).frame(height: 18)
                 }
+            } else if focus {
+                HStack(spacing: 4) {
+                    Text(time.timestamp).frame(width: 40)
+                    FocusSlider(value: time / total, continuous: false, label: "播放进度", hold: hold) {
+                        player.seek($0 * total)
+                    }
+                    .id(player.current?.id)
+                    Text(total.timestamp).frame(width: 40)
+                }.font(.system(size: 10, weight: .medium))
             } else {
-                HStack(spacing: 5) {
-                    Text(time.timestamp).frame(width: 38)
-                    track(time: time, total: total).frame(height: 26)
-                    Text(total.timestamp).frame(width: 38)
-                }.font(.system(size: 10.5))
+                HStack(spacing: 0) {
+                    Text(time.timestamp).frame(width: 36).padding(.trailing, 2)
+                    track(time: time, total: total).frame(height: 24)
+                    Text(total.timestamp).frame(width: 38).padding(.leading, 4)
+                }.font(.system(size: 10, weight: .medium))
             }
         }
         .monospacedDigit().foregroundStyle(.secondary)
@@ -236,23 +311,21 @@ private struct SeekBar: View {
         GeometryReader { geo in
             let width = geo.size.width
             let progress = max(0, min(time / total, 1))
-            let height: CGFloat = portrait ? (preview == nil ? 5 : 10) : 4
+            let height: CGFloat = 4
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.18)).frame(height: height)
-                Capsule().fill(portrait ? Color.white.opacity(0.85) : Color.accentColor)
+                Capsule().fill(Color.primary.opacity(0.18)).frame(height: height)
+                Capsule().fill(Color.accentColor)
                     .frame(width: progress * width, height: height)
-                if !portrait {
-                    Capsule().fill(.white).frame(width: 16, height: 12)
-                        .offset(x: progress * max(0, width - 16))
-                }
+                Capsule().fill(.white).frame(width: 16, height: 12)
+                    .shadow(color: .black.opacity(0.24), radius: 1, y: 0.5)
+                    .offset(x: progress * max(0, width - 16))
             }
             .frame(height: geo.size.height).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { point in preview = total * max(0, min(point.location.x / max(1, width), 1)) }
-                .onEnded { _ in
-                    if let preview { player.seek(preview) }
-                    preview = nil
-                })
+                .updating($preview) { point, value, _ in
+                    value = total * max(0, min(point.location.x / max(1, width), 1))
+                }
+                .onEnded { point in player.seek(total * max(0, min(point.location.x / max(1, width), 1))) })
         }
     }
 }
@@ -261,6 +334,8 @@ private struct VolumeButton: View {
     @Environment(Player.self) private var player
     @State private var expanded = false
     @State private var hiding: Task<Void, Never>?
+    @GestureState private var dragging = false
+    @State private var inside = false
 
     var body: some View {
         let value = player.preferences.muted ? 0 : player.preferences.volume
@@ -272,36 +347,39 @@ private struct VolumeButton: View {
         .overlay(alignment: .bottom) {
             if expanded {
                 VStack(spacing: 6) {
-                    ZStack(alignment: .bottom) {
-                        Capsule().fill(.white.opacity(0.16))
-                        Capsule().fill(.white.opacity(0.88)).frame(height: value * 108)
-                    }
-                    .frame(width: 24, height: 108)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { point in
-                        player.setVolume(1 - point.location.y / 108)
-                    })
-                    Text("\(Int(value * 100))%").font(.caption2).monospacedDigit()
+                    VolumeCapsule(value: value)
+                        .frame(width: 24, height: 108)
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .updating($dragging) { _, active, _ in active = true }
+                            .onChanged { point in player.setVolume(1 - point.location.y / 108) })
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("音量")
+                        .accessibilityValue("\(Int((value * 100).rounded()))%")
+                        .accessibilityAdjustableAction { player.setVolume(value + ($0 == .increment ? 0.01 : -0.01)) }
+                    Text("\(Int((value * 100).rounded()))%").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary).monospacedDigit()
                 }
                 .frame(width: 44, height: 149)
-                .playerGlass(radius: 22)
+                .playerGlass(radius: 22, style: .playback)
                 .padding(.bottom, 60)
                 .contentShape(Rectangle())
                 .onHover(perform: hover)
-                .accessibilityLabel("音量")
             }
         }
+        .onChange(of: dragging) { if !dragging && !inside { hover(false) } }
         .onDisappear { hiding?.cancel() }
     }
 
     private func hover(_ inside: Bool) {
+        self.inside = inside
         hiding?.cancel()
         if inside {
             expanded = true
         } else {
             hiding = Task {
                 try? await Task.sleep(for: .milliseconds(500))
-                if !Task.isCancelled { expanded = false }
+                if !Task.isCancelled && !dragging { expanded = false }
             }
         }
     }

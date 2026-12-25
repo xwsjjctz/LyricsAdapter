@@ -154,33 +154,29 @@ struct NativeUpdatesView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("软件更新", systemImage: "arrow.triangle.2.circlepath").font(.headline)
-                if let updates {
-                    Text("SwiftUI \(updates.currentVersion) · \(updates.architecture.rawValue)")
-                        .font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                if updates == nil {
+                    Text("开发模式下不可用")
+                } else if pending != nil {
+                    Text("正在检查更新…")
+                } else {
+                    switch result {
+                    case .none: Text("软件更新")
+                    case .success(.none): Text("已是最新版本")
+                    case .success(.some(let update)):
+                        Text("发现新版本 v\(update.version)")
+                        Text(update.assetName).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                        Link("在 GitHub 查看发布页", destination: update.releaseURL)
+                    case .failure:
+                        Text("更新失败")
+                        Text("无法获取 GitHub 发布信息，请检查网络或稍后重试。").font(.system(size: 11))
+                    }
                 }
-                Spacer()
-                if pending != nil { ProgressView().controlSize(.small) }
-                Button("检查更新", action: check).disabled(updates == nil || pending != nil)
-            }
-            if updates == nil {
-                Text("无法读取版本号，请从应用包运行。").foregroundStyle(.secondary)
-            } else if pending == nil {
-                switch result {
-                case .none:
-                    Text("手动检查 GitHub 发布的原生版本，不会自动下载或安装。").foregroundStyle(.secondary)
-                case .success(.none):
-                    Text("未找到适用于此 Mac 的更高版本 SwiftUI 安装包。").foregroundStyle(.secondary)
-                case .success(.some(let update)):
-                    Text("发现 SwiftUI \(update.version)，请在发布页选择原生安装包：")
-                    Text(update.assetName).font(.callout.monospaced()).textSelection(.enabled)
-                    Link("在 GitHub 查看发布页", destination: update.releaseURL)
-                case .failure:
-                    Text("无法获取 GitHub 发布信息，请检查网络或稍后重试。").foregroundStyle(.secondary)
-                }
-            }
+            }.foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            if pending != nil { ProgressView().controlSize(.small) }
+            Button("检查更新", action: check).controlSize(.small).disabled(updates == nil || pending != nil)
         }
         .onDisappear {
             pending?.cancel()

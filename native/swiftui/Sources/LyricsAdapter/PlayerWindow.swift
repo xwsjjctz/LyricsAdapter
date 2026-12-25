@@ -14,7 +14,11 @@ struct PlayerWindow: View {
             let size = geo.size
             let portrait = size.width <= size.height
             ZStack {
-                Color(red: 0.08, green: 0.075, blue: 0.12)
+                if player.preferences.lightAppearance == true {
+                    Color(red: 1, green: 248/255, blue: 252/255)
+                } else {
+                    Color(red: 21/255, green: 18/255, blue: 29/255)
+                }
                 LibraryView(size: size)
                     .allowsHitTesting(!player.focus && player.panel == nil)
                     .accessibilityHidden(player.focus || player.panel != nil)
@@ -56,7 +60,10 @@ struct PlayerWindow: View {
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .transition(.opacity.combined(with: .offset(y: 8)))
                 }
-                if let choice = player.cycleChoice { ShelfSwitcher(choice: choice).allowsHitTesting(false) }
+                if let choice = player.cycleChoice {
+                    Color.black.opacity(0.28).onTapGesture { player.cycleChoice = nil }
+                    ShelfSwitcher(choice: choice, size: size)
+                }
             }
             .onChange(of: player.focus ? portrait : nil, initial: true) {
                 controls.activate(player.focus, portrait: portrait, at: now)
@@ -171,11 +178,10 @@ struct PlayerWindow: View {
 private struct TitleRegion: View {
     @Environment(Player.self) private var player
     @State private var hovering = false
-    @State private var focusX: CGFloat = 81
-    @State private var focusY: CGFloat = 18
+    @State private var light = CGRect(x: 74, y: 11, width: 14, height: 14)
 
     var body: some View {
-        WindowDragArea(x: $focusX, y: $focusY)
+        WindowDragArea(light: $light)
             .frame(height: 36)
             .overlay(alignment: .topLeading) {
                 Button {
@@ -191,11 +197,11 @@ private struct TitleRegion: View {
                                     .rotationEffect(.degrees(player.focus ? 180 : 0))
                             }
                         }
-                        .frame(width: 14, height: 14)
-                        .padding(4).contentShape(Rectangle())
+                        .frame(width: light.width, height: light.height)
+                        .frame(width: 22, height: 22).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).focusable(false)
-                .offset(x: focusX - 11, y: focusY - 11)
+                .offset(x: light.midX - 11, y: light.midY - 11)
                 .accessibilityLabel(player.focus ? "退出专注模式" : "进入专注模式")
                 .onHover { hovering = $0 }
             }
@@ -204,11 +210,10 @@ private struct TitleRegion: View {
 
 /// Align the fourth light with the real zoom button, including OS inset changes.
 private struct WindowDragArea: NSViewRepresentable {
-    @Binding var x: CGFloat
-    @Binding var y: CGFloat
+    @Binding var light: CGRect
 
     final class DragView: NSView {
-        var aligned: ((CGFloat, CGFloat) -> Void)?
+        var aligned: ((CGRect) -> Void)?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             window?.titlebarAppearsTransparent = true
@@ -221,7 +226,11 @@ private struct WindowDragArea: NSViewRepresentable {
                   let mini = window?.standardWindowButton(.miniaturizeButton) else { return }
             let a = convert(zoom.bounds, from: zoom)
             let b = convert(mini.bounds, from: mini)
-            aligned?(a.midX + a.midX - b.midX, bounds.height - a.midY)
+            // The classic traffic lights paint a 12 pt disc in a 14×16
+            // button. The current glass buttons fill a 14×14 square.
+            let diameter = a.height > a.width ? a.width - 2 : a.width
+            aligned?(CGRect(x: a.midX + a.midX - b.midX - diameter / 2,
+                            y: bounds.height - a.midY - diameter / 2, width: diameter, height: diameter))
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -232,8 +241,8 @@ private struct WindowDragArea: NSViewRepresentable {
 
     func makeNSView(context: Context) -> DragView {
         let view = DragView()
-        view.aligned = { px, py in
-            if px > 50 && (6...30).contains(py) { x = px; y = py }
+        view.aligned = { rect in
+            if rect.midX > 50 && (6...30).contains(rect.midY) && !rect.isEmpty { light = rect }
         }
         return view
     }

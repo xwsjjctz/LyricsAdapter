@@ -109,8 +109,18 @@ final class LibraryStore {
         }
     }
 
-    func save(_ session: Session, catalogChanged: Bool) throws {
-        try queue.write { try Self.write(session, catalogChanged: catalogChanged, in: $0) }
+    func save(_ session: Session, catalogChanged: Bool, metadataUpdates: [Track] = []) throws {
+        try queue.write { db in
+            if !catalogChanged, !metadataUpdates.isEmpty {
+                let update = try db.makeStatement(sql: """
+                    UPDATE track SET title = ?, artist = ?, album = ? WHERE id = ?
+                    """)
+                for track in metadataUpdates {
+                    try update.execute(arguments: [track.title, track.artist, track.album, track.id])
+                }
+            }
+            try Self.write(session, catalogChanged: catalogChanged, in: db)
+        }
     }
 
     private static func write(_ session: Session, catalogChanged: Bool, in db: Database) throws {

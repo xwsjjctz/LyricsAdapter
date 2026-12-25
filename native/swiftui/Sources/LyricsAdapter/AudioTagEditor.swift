@@ -6,14 +6,14 @@ import Foundation
 
 enum AudioTagEditor {
     /// Same keys as FLACTags. Leave QRC, YRC and line lyrics separate for CaptionFile.
-    static func fields(at url: URL) async -> [String: String] {
-        guard local(url), !Task.isCancelled else { return [:] }
+    static func fields(at url: URL, includeLyrics: Bool = true) async -> [String: String] {
+        guard isLocalFile(url), !Task.isCancelled else { return [:] }
         switch url.pathExtension.lowercased() {
-        case "flac": return FLACTags.fields(at: url)
+        case "flac": return FLACTags.fields(at: url, includeLyrics: includeLyrics)
         case "mp3":
             guard let input = try? Source(url) else { return [:] }
             defer { try? input.file.close() }
-            return (try? input.mp3Fields()) ?? [:]
+            return (try? input.mp3Fields(includeLyrics: includeLyrics)) ?? [:]
         default: return [:]
         }
     }
@@ -23,7 +23,7 @@ enum AudioTagEditor {
                            title: String, artist: String, album: String) async throws {
         try Task.checkCancellation()
         let format = source.pathExtension.lowercased()
-        guard local(source), local(destination), source.standardizedFileURL != destination.standardizedFileURL,
+        guard isLocalFile(source), isLocalFile(destination), source.standardizedFileURL != destination.standardizedFileURL,
               format == "mp3" || format == "flac", destination.pathExtension.lowercased() == format else {
             throw Failure.invalidPath
         }
@@ -37,7 +37,7 @@ enum AudioTagEditor {
         try input.publish(changes, to: destination)
     }
 
-    private static func local(_ url: URL) -> Bool {
+    static func isLocalFile(_ url: URL) -> Bool {
         url.isFileURL && !url.hasDirectoryPath && (url.host == nil || url.host == "" || url.host == "localhost")
             && !url.path.utf8.contains(0) && !url.lastPathComponent.contains("/")
     }

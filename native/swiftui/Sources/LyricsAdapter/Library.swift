@@ -99,22 +99,60 @@ enum Importer {
         let asset = AVURLAsset(url: url)
         guard let duration = try? await asset.load(.duration).seconds,
               duration.isFinite, duration > 0 else { return nil }
-        if formats.contains(url.pathExtension.lowercased()) {
-            let fields = await AudioTagEditor.fields(at: url)
-            if let title = fields["TITLE"], !title.isEmpty {
-                return Track(url: url, title: title, artist: fields["ARTIST"] ?? "未知歌手",
-                             album: fields["ALBUM"] ?? "", duration: duration)
+        let fallback = Track(url: url, title: url.deletingPathExtension().lastPathComponent,
+                             artist: "未知歌手", album: "", duration: duration)
+        return await fillingMetadata(of: fallback, asset: asset)
+    }
+
+    /// A restored library may predate native tag reading. Only probe incomplete
+    /// local rows, serially off the main actor. No folder scan, artwork or lyrics.
+    static func metadataRepairs(in tracks: [Track]) async -> [Track: Track] {
+        var changes: [Track: Track] = [:]
+        for track in tracks {
+            if Task.isCancelled { break }
+            guard AudioTagEditor.isLocalFile(track.url),
+                  formats.contains(track.url.pathExtension.lowercased()) else { continue }
+            let updated = await fillingMetadata(of: track)
+            if updated != track { changes[track] = updated }
+        }
+        return changes
+    }
+
+    private static func fillingMetadata(of track: Track, asset: AVURLAsset? = nil) async -> Track {
+        let url = track.url
+        let artistLabel = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let albumLabel = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+        let missingArtist = ["", "未知歌手", "未知艺术家", "Unknown Artist"].contains(artistLabel)
+        let missingAlbum = ["", "未知专辑", "Unknown Album"].contains(albumLabel)
+        // A title equal to the filename is also common on fully tagged files.
+        // Only treat it as a legacy fallback when another label is missing.
+        let missingTitle = track.title.allSatisfy(\.isWhitespace)
+            || ((missingArtist || missingAlbum) && track.title == url.deletingPathExtension().lastPathComponent)
+        guard missingArtist || missingAlbum || missingTitle else { return track }
+        if asset == nil {
+            guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  info.isRegularFile == true, info.isSymbolicLink != true else { return track }
+        }
+
+        // Do not lose artist/album when TITLE is absent, or skip the system
+        // fallback for missing fields just because a title was present.
+        let fields = await AudioTagEditor.fields(at: url, includeLyrics: false)
+        var title = missingTitle ? fields["TITLE"] : track.title
+        var artist = missingArtist ? fields["ARTIST"] : track.artist
+        var album = missingAlbum ? fields["ALBUM"] : track.album
+        if !Task.isCancelled, title == nil || artist == nil || album == nil {
+            let tags = (try? await (asset ?? AVURLAsset(url: url)).load(.commonMetadata)) ?? []
+            func string(_ key: AVMetadataKey) async -> String? {
+                guard let tag = tags.first(where: { $0.commonKey == key }),
+                      let text = try? await tag.load(.stringValue), !text.allSatisfy(\.isWhitespace) else { return nil }
+                return text
             }
+            if title == nil { title = await string(.commonKeyTitle) }
+            if artist == nil { artist = await string(.commonKeyArtist) }
+            if album == nil { album = await string(.commonKeyAlbumName) }
         }
-        let tags = (try? await asset.load(.commonMetadata)) ?? []
-        func string(_ key: AVMetadataKey, _ fallback: String) async -> String {
-            guard let tag = tags.first(where: { $0.commonKey == key }),
-                  let text = try? await tag.load(.stringValue), !text.isEmpty else { return fallback }
-            return text
-        }
-        return await Track(url: url, title: string(.commonKeyTitle, url.deletingPathExtension().lastPathComponent),
-                           artist: string(.commonKeyArtist, "未知歌手"), album: string(.commonKeyAlbumName, ""),
-                           duration: duration)
+        return Track(url: url, title: title ?? track.title, artist: artist ?? track.artist,
+                     album: album ?? track.album, duration: track.duration)
     }
 }
 
@@ -189,6 +227,7 @@ actor Artwork {
 struct Cover: View {
     let track: Track
     var pixels = 896
+    var poster = false
     @State private var painted: (id: Track.ID, image: CGImage)?
 
     var body: some View {
@@ -198,9 +237,12 @@ struct Cover: View {
             let displayed = painted?.id == track.id ? painted?.image : nil
             if let artwork = displayed ?? Artwork.shared.cached(track, pixels: pixels)
                 ?? Artwork.shared.cached(track, pixels: 512) ?? Artwork.shared.cached(track, pixels: 128) {
-                Image(decorative: artwork, scale: 1)
-                    .resizable().scaledToFill()
-                    .frame(width: geo.size.width, height: geo.size.height)
+                let image = Image(decorative: artwork, scale: 1).resizable().scaledToFill()
+                if poster {
+                    image.modifier(PosterCrop(id: track.id, box: geo.size, image: CGSize(width: artwork.width, height: artwork.height)))
+                } else {
+                    image.frame(width: geo.size.width, height: geo.size.height)
+                }
             } else {
                 Color(white: 0.12)
             }

@@ -216,16 +216,7 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(retry.clock.time, 19)
     }
 
-    @MainActor
-    func testEmptyProfileImportsAndProgressDoesNotRewriteCatalog() async throws {
-        let folder = try workspace()
-        let db = folder.appending(path: "library.sqlite")
-        let player = Player(databaseURL: db)
-        XCTAssertNil(player.message)
-        XCTAssertNil(player.current)
-        XCTAssertTrue(player.local.isEmpty)
-
-        // An isolated silent fixture exercises the real scan and import path.
+    private func silentFLAC(in folder: URL) throws -> URL {
         let url = folder.appending(path: "silence.flac")
         do {
             let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatFLAC,
@@ -235,6 +226,104 @@ final class LibraryStoreTests: XCTestCase {
             buffer.floatChannelData?[0].initialize(repeating: 0, count: Int(buffer.frameLength))
             try file.write(from: buffer)
         }
+        return url
+    }
+
+    @MainActor
+    func testRestoredFilenameAndUnknownArtistAreRepairedWithoutRewritingTheLibrary() async throws {
+        let folder = try workspace()
+        let db = folder.appending(path: "library.sqlite")
+        let json = folder.appending(path: "session.json")
+        let source = try silentFLAC(in: folder)
+        let url = folder.appending(path: "A - B.flac")
+        try await AudioTagEditor.exportCopy(of: source, to: url, title: "曲名", artist: "歌手", album: "唱片")
+        let original = try Data(contentsOf: url)
+        let missing = Track(url: folder.appending(path: "gone.flac"), title: "gone", artist: "未知歌手",
+                            album: "", duration: 90)
+        let stale = Track(url: url, title: "A - B", artist: "未知歌手", album: "", duration: 1)
+        let list = Playlist(id: UUID(), name: "旧歌单", ids: [stale.id, missing.id])
+        let profile = Session(local: [missing, stale], library: .local, activeID: stale.id, time: 0.25,
+                              preferences: Preferences(muted: true, list: true), playlists: [list])
+        let bytes = try JSONEncoder().encode(profile)
+        try bytes.write(to: json)
+        let store = try LibraryStore(databaseURL: db, sessionURL: json, previousURL: nil)
+        let queue = try DatabaseQueue(path: db.path)
+        try await queue.write { db in
+            try db.execute(sql: "CREATE TRIGGER noDelete BEFORE DELETE ON track BEGIN SELECT RAISE(ABORT, 'rewrite'); END")
+        }
+        let player = Player(databaseURL: db)
+        defer { player.terminate() }
+        player.browse(.playlist(list.id))
+        for _ in 0..<500 {
+            if player.current?.artist == "歌手" { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let repaired = Track(url: url, title: "曲名", artist: "歌手", album: "唱片", duration: 1)
+        XCTAssertNil(player.message)
+        XCTAssertEqual(player.current, repaired)
+        XCTAssertEqual(player.tracks, [repaired, missing])
+        XCTAssertEqual(player.local, [missing, repaired])
+        XCTAssertFalse(player.playing)
+        XCTAssertEqual(player.clock.time, 0.25)
+        XCTAssertEqual(try store.read().local, [missing, repaired])
+        XCTAssertEqual(try Data(contentsOf: json), bytes)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        let reopened = Player(databaseURL: db)
+        defer { reopened.terminate() }
+        XCTAssertEqual(reopened.current, repaired)
+        XCTAssertEqual(reopened.clock.time, 0.25)
+        XCTAssertFalse(reopened.playing)
+        XCTAssertEqual(reopened.tracks, [repaired, missing])
+    }
+
+    func testRepairIgnoresCompleteRowsAndNonLocalFiles() async throws {
+        let folder = try workspace()
+        let source = try silentFLAC(in: folder)
+        let url = folder.appending(path: "filename.flac")
+        try await AudioTagEditor.exportCopy(of: source, to: url, title: "标签标题", artist: "歌手", album: "唱片")
+        let link = folder.appending(path: "alias.flac")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        let complete = Track(url: url, title: "filename", artist: "已有歌手", album: "已有专辑", duration: 1)
+        let remote = try XCTUnwrap(URL(string: "lyricsadapter-cloud://track/item.flac"))
+        let excluded = [link, remote].map { Track(url: $0, title: "", artist: "未知歌手", album: "", duration: 1) }
+        let unchanged = await Importer.metadataRepairs(in: [complete] + excluded)
+        XCTAssertTrue(unchanged.isEmpty)
+        let incomplete = Track(url: url, title: "  ", artist: "已有歌手", album: "已有专辑", duration: 1)
+        let updated = await Importer.metadataRepairs(in: [incomplete])
+        XCTAssertEqual(updated[incomplete], Track(url: url, title: "标签标题", artist: "已有歌手",
+                                                  album: "已有专辑", duration: 1))
+    }
+
+    func testMissingTitleDoesNotDiscardArtistAndRepairPreservesKnownLabels() async throws {
+        let folder = try workspace()
+        let source = try silentFLAC(in: folder)
+        let url = folder.appending(path: "filename.flac")
+        try await AudioTagEditor.exportCopy(of: source, to: url, title: "", artist: "歌手", album: "唱片")
+        let imported = await Importer.track(at: url)
+        XCTAssertEqual(imported?.title, "filename")
+        XCTAssertEqual(imported?.artist, "歌手")
+        XCTAssertEqual(imported?.album, "唱片")
+        let original = Track(url: url, title: "手动标题", artist: "手动歌手", album: "  ", duration: 1)
+        let changes = await Importer.metadataRepairs(in: [original])
+        XCTAssertEqual(changes[original], Track(url: url, title: "手动标题", artist: "手动歌手", album: "唱片", duration: 1))
+        var catalog = Catalog(local: [original])
+        catalog.removeLocal([original.id])
+        let replacement = Track(url: url, title: "新文件", artist: "新歌手", album: "", duration: 2)
+        catalog.append([replacement])
+        XCTAssertTrue(catalog.applyMetadata(changes).isEmpty)
+        XCTAssertEqual(catalog.local, [replacement])
+    }
+
+    @MainActor
+    func testEmptyProfileImportsAndProgressDoesNotRewriteCatalog() async throws {
+        let folder = try workspace()
+        let db = folder.appending(path: "library.sqlite")
+        let player = Player(databaseURL: db)
+        XCTAssertNil(player.message)
+        XCTAssertNil(player.current)
+        XCTAssertTrue(player.local.isEmpty)
+
+        let url = try silentFLAC(in: folder)
         player.add([url])
         for _ in 0..<500 {
             if player.importStatus == nil { break }

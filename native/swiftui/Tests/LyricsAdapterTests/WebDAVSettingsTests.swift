@@ -33,6 +33,7 @@ final class WebDAVSettingsTests: XCTestCase {
         var results: [[String]] = []
         let callback: ([WebDAVSong]) -> Void = { results.append($0.map(\.id)) }
         XCTAssertEqual(store.reads, 0)
+        XCTAssertFalse(form.hasDraft)
         form.server = "https://dav.invalid/partial"
         form.username = "reader"; form.password = "p:w"
         form.start(.connect, onConnect: callback)
@@ -40,6 +41,7 @@ final class WebDAVSettingsTests: XCTestCase {
         XCTAssertTrue(results.isEmpty)
         XCTAssertNil(store.saved)
         XCTAssertEqual(form.message, WebDAVError.http(403).localizedDescription)
+        XCTAssertTrue(form.hasDraft)
 
         store.locked = true
         form.server = "https://dav.invalid/dav"
@@ -53,14 +55,19 @@ final class WebDAVSettingsTests: XCTestCase {
         XCTAssertEqual(results.map(\.count), [3])
         XCTAssertEqual(store.saved?.root.absoluteString, "https://dav.invalid/dav/")
         XCTAssertEqual(form.password, "")
-
+        XCTAssertFalse(form.hasDraft)
+        form.password = "new"
+        XCTAssertTrue(form.hasDraft)
+        form.password = ""
         form.server = "https://other.invalid/"
+        XCTAssertTrue(form.hasDraft)
         form.start(.reconnect, onConnect: callback)
         await form.operation?.value
         XCTAssertEqual(store.reads, 1)
         XCTAssertEqual(results.map(\.count), [3, 3])
         XCTAssertEqual(results.first, results.last)
         XCTAssertEqual(form.server, "https://dav.invalid/dav/")
+        XCTAssertFalse(form.hasDraft)
 
         store.locked = true
         form.start(.clear, onConnect: callback)
@@ -73,6 +80,7 @@ final class WebDAVSettingsTests: XCTestCase {
         XCTAssertEqual(results.map(\.count), [3, 3, 0])
         XCTAssertNil(store.saved)
         XCTAssertTrue(form.server.isEmpty && form.username.isEmpty && form.password.isEmpty)
+        XCTAssertFalse(form.hasDraft)
     }
 
     @MainActor

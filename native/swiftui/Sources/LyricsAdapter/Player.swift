@@ -39,6 +39,7 @@ struct Preferences: Codable {
     var flowingBackdrop: Bool?
     var backdropOpacity: Double?
     var glassExpansion: Bool?
+    var lightAppearance: Bool?
 }
 
 /// Optional additions keep the original 0.1 session readable. Never replace an
@@ -151,6 +152,8 @@ enum Panel { case music, commands, settings, credits, online }
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var captions: Task<Void, Never>?
+    @ObservationIgnored private var metadataTask: Task<Void, Never>?
+    @ObservationIgnored private var removedDuringRepair = Set<Track.ID>()
     @ObservationIgnored private var playWhenReady = false
 
     var local: [Track] { catalog.local }
@@ -211,7 +214,35 @@ enum Panel { case music, commands, settings, credits, online }
             message = "无法读取原有曲库或会话，已保留文件。本次更改不会保存，请退出后检查存档。"
         }
         systemPlayer.connect(to: self)
-        if let current { load(current, at: clock.time, autoplay: false) }
+        if let current {
+            load(current, at: clock.time, autoplay: false)
+            metadataTask = Task(priority: .utility) { [weak self, restored = local] in
+                var repairs = await Importer.metadataRepairs(in: restored)
+                guard let self else { return }
+                defer {
+                    metadataTask = nil
+                    removedDuringRepair.removeAll()
+                }
+                guard !Task.isCancelled, !repairs.isEmpty else { return }
+                // A removed URL may already have been re-imported with identical
+                // placeholders but different file contents.
+                if !removedDuringRepair.isEmpty {
+                    repairs = repairs.filter { !self.removedDuringRepair.contains($0.key.id) }
+                }
+                let updated = catalog.applyMetadata(repairs)
+                guard !updated.isEmpty else { return }
+                // Updating displayed labels must not restart audio, lyrics, or the playback clock.
+                if let current = self.current, let replacement = repairs[current] {
+                    self.current = replacement
+                    syncSystem()
+                }
+                if let snapshot = localResume, let replacement = repairs[snapshot.track] {
+                    localResume?.track = replacement
+                }
+                reconcile()
+                save(metadataUpdates: updated)
+            }
+        }
     }
 
     // Only local ids and times are written to the local session database.
@@ -363,7 +394,7 @@ enum Panel { case music, commands, settings, credits, online }
         message = "无法播放此曲目，请检查连接或刷新音乐来源。"
     }
 
-    func save() {
+    func save(metadataUpdates: [Track] = []) {
         guard store != nil || snapshotURL != nil else { return }
         let remote = current?.url.isFileURL == false
         let session = Session(local: local, library: .local, activeID: (remote ? localResume?.track.id : current?.id) ?? "",
@@ -373,7 +404,7 @@ enum Panel { case music, commands, settings, credits, online }
                               filters: filters.filter { !$0.key.isRemote }, captions: captionChoices)
         do {
             if let store {
-                try store.save(session, catalogChanged: catalogChanged)
+                try store.save(session, catalogChanged: catalogChanged, metadataUpdates: metadataUpdates)
             } else if let snapshotURL {
                 try FileManager.default.createDirectory(at: snapshotURL.deletingLastPathComponent(),
                                                         withIntermediateDirectories: true)
@@ -381,6 +412,7 @@ enum Panel { case music, commands, settings, credits, online }
             }
             catalogChanged = false
         } catch {
+            if !metadataUpdates.isEmpty { catalogChanged = true } // Retry the repaired catalog on the next save.
             message = "无法保存曲库或播放进度，请检查应用支持目录的写入权限。"
         }
     }
@@ -481,6 +513,7 @@ enum Panel { case music, commands, settings, credits, online }
     }
 
     func terminate() {
+        metadataTask?.cancel()
         if playing { pause() } else { save() }
         loading?.cancel()
         captions?.cancel()
@@ -579,6 +612,7 @@ enum Panel { case music, commands, settings, credits, online }
             }
         }
         if let snapshot = localResume, ids.contains(snapshot.track.id) { localResume = nil }
+        if metadataTask != nil { removedDuringRepair.formUnion(ids) }
         catalog.removeLocal(ids)
         catalogChanged = true
         for id in ids { captionChoices.removeValue(forKey: id) }

@@ -8,7 +8,7 @@ struct LyricsAdapterApp: App {
         Window("LyricsAdapter", id: "player") {
             PlayerWindow()
                 .environment(player)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(player.preferences.lightAppearance == true ? .light : .dark)
                 .frame(minWidth: 360, minHeight: 600)
                 .onAppear {
                     if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
