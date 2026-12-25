@@ -49,6 +49,8 @@ struct LibraryView: View {
                     .accessibilityHidden(page != requested)
                     .transition(.identity)
             }
+            LocateCurrentButton(page: requested, viewport: viewport(requested), width: size.width)
+                .zIndex(2)
         }
         .clipped()
         .coordinateSpace(name: "library")
@@ -602,6 +604,83 @@ private struct PulseRing: View {
         Rectangle().strokeBorder(tint.opacity(0.65 + clock.level * 0.35), lineWidth: 3)
             .shadow(color: tint.opacity(0.6), radius: 8 + clock.level * 22)
             .allowsHitTesting(false)
+    }
+}
+
+// Isolated so reading live scroll metrics only re-evaluates this button.
+private struct LocateCurrentButton: View {
+    @Environment(Player.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let page: BrowserPage
+    let viewport: LibraryViewport
+    let width: CGFloat
+
+    private var shouldShow: Bool {
+        guard let current = player.current else { return false }
+        if player.browser != player.active { return true }
+        let songs = player.catalog.tracks(page.route)
+        guard let index = songs.firstIndex(where: { $0.id == current.id }) else { return true }
+        let metrics = viewport.metrics
+        guard metrics.height > 0 else { return false }
+
+        let itemTop: CGFloat
+        let itemBottom: CGFloat
+        if page.list {
+            itemTop = CGFloat(index) * LibraryListLayout.rowHeight
+            itemBottom = itemTop + LibraryListLayout.rowHeight
+        } else {
+            let columns = WallBand.columns(for: width)
+            let unit = width / CGFloat(columns)
+            let bands = viewport.bands(songs.count, columns: columns)
+            var y = 0
+            var bounds: (CGFloat, CGFloat)?
+            for band in bands {
+                let local = index - band.id
+                if band.slots.indices.contains(local) {
+                    let slot = band.slots[local]
+                    let top = CGFloat(y + slot.y) * unit
+                    bounds = (top, top + CGFloat(slot.h) * unit)
+                    break
+                }
+                y += band.height
+            }
+            guard let bounds else { return true }
+            itemTop = bounds.0
+            itemBottom = bounds.1
+        }
+
+        let bottomObstruction: CGFloat = player.selecting ? 144 : 86
+        let visibleTop = metrics.offset
+        let visibleBottom = metrics.offset + max(0, metrics.height - bottomObstruction)
+        let isVisible = itemBottom >= visibleTop && itemTop <= visibleBottom
+        return !isVisible
+    }
+
+    var body: some View {
+        let show = shouldShow
+        Group {
+            if show {
+                Button {
+                    player.locate()
+                } label: {
+                    Image(systemName: "location.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 38, height: 38)
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .playerGlass(radius: 12, style: .playback)
+                .accessibilityLabel(L10n.string("menu.locateCurrent", language: player.language))
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .padding(.trailing, 24)
+        .padding(.bottom, player.selecting ? 168 : 110)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: show)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: player.selecting)
     }
 }
 

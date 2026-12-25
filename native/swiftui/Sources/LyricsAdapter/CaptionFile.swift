@@ -25,6 +25,10 @@ struct CaptionFile {
     }
 
     private static func words(_ fields: [String: String]) -> CaptionFile? {
+        if let ttml = fields["TTML"] {
+            let lines = TTML.parse(ttml)
+            if !lines.isEmpty { return CaptionFile(source: "TTML", lines: lines) }
+        }
         for key in ["QRC", "YRC"] {
             guard let value = fields[key] else { continue }
             let lines = Lyrics.wordLines(value, qrc: key == "QRC")

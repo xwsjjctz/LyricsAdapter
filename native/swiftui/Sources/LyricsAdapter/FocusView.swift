@@ -9,7 +9,7 @@ extension FocusLayout {
     }
 }
 
-/// Only the 520ms / 600ms transition needs a display timeline. The library
+/// Only the 450ms / 600ms transition needs a display timeline. The library
 /// stays outside this subtree, and rapid toggles reverse the existing flight.
 struct PlaybackSurface: View {
     @Environment(Player.self) private var player

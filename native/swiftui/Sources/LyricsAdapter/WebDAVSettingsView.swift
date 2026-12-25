@@ -6,13 +6,21 @@ import SwiftUI
 final class WebDAVSettings {
     enum Action { case connect, reconnect, clear }
 
+    private enum Status: Equatable {
+        case none
+        case cleared
+        case connected(Int)
+        case error(WebDAVError)
+    }
+
     var server = ""
     var username = ""
     var password = ""
     private var savedServer = ""
     private var savedUsername = ""
     var hasDraft: Bool { server != savedServer || username != savedUsername || !password.isEmpty }
-    private(set) var message = ""
+    private var status: Status = .none
+    var message: String { statusMessage(for: L10n.currentLanguageSnapshot()) }
     private(set) var scanning = false
     private(set) var operation: Task<Void, Never>?
     private let store: any WebDAVCredentialStore
@@ -23,9 +31,36 @@ final class WebDAVSettings {
         self.client = client
     }
 
+    func statusMessage(for language: AppLanguage) -> String {
+        switch status {
+        case .none: ""
+        case .cleared: L10n.string("cloud.webdav.cleared", language: language)
+        case .connected(let count): L10n.format("cloud.webdav.connectedCount", language: language, count)
+        case .error(let error): Self.localizedError(error, language: language)
+        }
+    }
+
+    private static func localizedError(_ error: WebDAVError, language: AppLanguage) -> String {
+        switch error {
+        case .address: L10n.string("cloud.webdav.error.address", language: language)
+        case .insecure: L10n.string("cloud.webdav.error.insecure", language: language)
+        case .credentials: L10n.string("cloud.webdav.error.credentials", language: language)
+        case .redirect: L10n.string("cloud.webdav.error.redirect", language: language)
+        case .invalidListing: L10n.string("cloud.webdav.error.invalidListing", language: language)
+        case .limit: L10n.string("cloud.webdav.error.limit", language: language)
+        case .network: L10n.string("cloud.webdav.error.network", language: language)
+        case .timeout: L10n.string("cloud.webdav.error.timeout", language: language)
+        case .keychain: L10n.string("cloud.webdav.error.keychain", language: language)
+        case .notSaved: L10n.string("cloud.webdav.error.notSaved", language: language)
+        case .http(401), .http(403): L10n.string("cloud.webdav.error.auth", language: language)
+        case .http(404): L10n.string("cloud.webdav.error.notFound", language: language)
+        case .http(let status): L10n.format("cloud.webdav.error.http", language: language, status)
+        }
+    }
+
     func start(_ action: Action, onConnect: @escaping ([WebDAVSong]) -> Void) {
         guard operation == nil else { return }
-        message = ""
+        status = .none
         operation = Task {
             defer { scanning = false; operation = nil }
             do {
@@ -35,7 +70,7 @@ final class WebDAVSettings {
                     try Task.checkCancellation()
                     server = ""; username = ""; password = ""
                     savedServer = ""; savedUsername = ""
-                    message = "已清除 WebDAV 连接。"
+                    status = .cleared
                     onConnect([])
                     return
                 }
@@ -51,10 +86,10 @@ final class WebDAVSettings {
                 try Task.checkCancellation()
                 server = account.root.absoluteString; username = account.username; password = ""
                 savedServer = server; savedUsername = username
-                message = "已连接，找到 \(songs.count) 首歌曲。"
+                status = .connected(songs.count)
                 onConnect(songs)
             } catch {
-                if !Task.isCancelled { message = ((error as? WebDAVError) ?? .network).localizedDescription }
+                if !Task.isCancelled { status = .error((error as? WebDAVError) ?? .network) }
             }
         }
     }
@@ -62,46 +97,64 @@ final class WebDAVSettings {
 
 struct WebDAVSettingsView: View {
     let settings: WebDAVSettings
+    var language: AppLanguage = .system
     let onConnect: ([WebDAVSong]) -> Void
     @State private var confirmClear = false
 
+    private var effectiveLanguage: AppLanguage {
+        language == .system ? L10n.currentLanguageSnapshot() : language
+    }
+
+    private func tr(_ key: String) -> String {
+        L10n.string(key, language: effectiveLanguage)
+    }
+
     var body: some View {
         @Bindable var form = settings
+        let statusMessage = settings.statusMessage(for: effectiveLanguage)
         VStack(alignment: .leading, spacing: 10) {
             SettingsCard {
                 HStack {
-                    Text("云端来源")
+                    Text(tr("cloud.sourceTitle"))
                     Spacer()
-                    Text("WebDAV").foregroundStyle(.secondary)
+                    Text(verbatim: "WebDAV").foregroundStyle(.secondary)
                 }
-                field("服务器地址") {
-                    TextField("服务器地址", text: $form.server, prompt: Text(verbatim: "https://webdav.123pan.cn/webdav"))
+                field(tr("cloud.serverAddress")) {
+                    TextField(
+                        tr("cloud.serverAddress"),
+                        text: $form.server,
+                        prompt: Text(verbatim: "https://webdav.123pan.cn/webdav")
+                    )
                 }
-                field("账号") { TextField("账号", text: $form.username) }
-                field("应用密码") { SecureField("应用密码", text: $form.password) }
+                field(tr("cloud.username")) { TextField(tr("cloud.username"), text: $form.username) }
+                field(tr("cloud.appPassword")) { SecureField(tr("cloud.appPassword"), text: $form.password) }
                 HStack(spacing: 8) {
                     if let operation = settings.operation {
                         ProgressView().controlSize(.small)
                         if settings.scanning {
-                            Text("正在扫描…")
-                            Button("取消") { operation.cancel() }
-                        } else { Text("正在访问钥匙串…") }
+                            Text(tr("cloud.webdav.scanning"))
+                            Button(tr("common.cancel")) { operation.cancel() }
+                        } else { Text(tr("cloud.webdav.accessingKeychain")) }
                     } else {
-                        Button("清除连接", role: .destructive) { confirmClear = true }
+                        Button(tr("cloud.clearConnection"), role: .destructive) { confirmClear = true }
                         Spacer(minLength: 0)
-                        Button("使用已存连接") { settings.start(.reconnect, onConnect: onConnect) }
-                        Button("测试并保存") { settings.start(.connect, onConnect: onConnect) }
+                        Button(tr("cloud.useSavedConnection")) { settings.start(.reconnect, onConnect: onConnect) }
+                        Button(tr("cloud.testAndSave")) { settings.start(.connect, onConnect: onConnect) }
                             .buttonStyle(.borderedProminent)
                     }
                 }
                 .controlSize(.small)
             }
-            Text(settings.message.isEmpty ? "只读扫描 MP3 和 FLAC。连接信息仅保存在本机钥匙串。" : settings.message)
+            Text(statusMessage.isEmpty ? tr("cloud.webdavFootnote") : statusMessage)
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }
-        .confirmationDialog("清除 WebDAV 连接？", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("清除连接", role: .destructive) { settings.start(.clear, onConnect: onConnect) }
-        } message: { Text("将从本机钥匙串移除已保存的连接，不会删除云端文件。") }
+        .confirmationDialog(
+            tr("cloud.webdav.confirmClearTitle"),
+            isPresented: $confirmClear,
+            titleVisibility: .visible
+        ) {
+            Button(tr("cloud.clearConnection"), role: .destructive) { settings.start(.clear, onConnect: onConnect) }
+        } message: { Text(tr("cloud.webdav.confirmClearMessage")) }
         .onDisappear {
             settings.operation?.cancel()
             settings.password = ""

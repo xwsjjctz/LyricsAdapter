@@ -89,7 +89,7 @@ final class MelismaFocusTests: XCTestCase {
         clock.seekGeneration += 1
         let seek = MelismaSample(clock: clock, playing: true, advanceMS: 180)
         XCTAssertTrue(seek.needsSeek(from: tick))
-        XCTAssertTrue(MelismaSample(clock: clock, playing: false, advanceMS: 180).needsSeek(from: seek))
+        XCTAssertFalse(MelismaSample(clock: clock, playing: false, advanceMS: 180).needsSeek(from: seek))
         XCTAssertTrue(MelismaSample(clock: clock, playing: true, advanceMS: 120).needsSeek(from: seek))
         clock.captionTime = -0.25
         let intro = MelismaSample(clock: clock, playing: true, advanceMS: -250)

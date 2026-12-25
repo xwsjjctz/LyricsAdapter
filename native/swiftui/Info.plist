@@ -15,7 +15,16 @@
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>CFBundleDevelopmentRegion</key>
-    <string>zh_CN</string>
+    <string>zh-Hans</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>zh-Hans</string>
+        <string>en</string>
+    </array>
+    <key>SUFeedURL</key>
+    <string>https://github.com/xwsjjctz/LyricsAdapter/releases/latest/download/appcast.xml</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
     <key>NSHumanReadableCopyright</key>
     <string>Based on LyricsAdapter by xwsjjctz and contributors · GPLv3 · MelismaKit: AGPLv3 · GRDB: MIT · App icon: CC BY 4.0</string>
     <key>CFBundleIconFile</key>

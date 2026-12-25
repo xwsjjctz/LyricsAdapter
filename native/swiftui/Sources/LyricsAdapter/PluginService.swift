@@ -5,11 +5,34 @@ import Foundation
 public struct PluginInfo: Identifiable, Sendable {
     public let id, name, version: String
     public let enabled: Bool
+    public let requiresCookie: Bool
+    public let hasCookie: Bool
     public let capabilities: [String]
     public let unavailableReason: String?
+    public let isPlatform: Bool
+    public let isMusicSource: Bool
+    public let supportsQRLogin: Bool
+    public let configurationFields: [PluginConfigField]
     public var canSearch: Bool { enabled && unavailableReason == nil && capabilities.contains("search") }
     public var canStream: Bool { enabled && unavailableReason == nil && capabilities.contains("stream") }
     public var canFetchLyrics: Bool { enabled && unavailableReason == nil && capabilities.contains("lyrics") }
+}
+
+public struct PluginQRStartResult: Sendable {
+    public let qrcodeDataURL: String
+    public let sessionKey: String
+}
+
+public struct PluginQRPollResult: Sendable {
+    public let status: String
+    public let message: String?
+    public let cookie: String?
+    public let credentialJSON: String?
+}
+
+private struct PluginActionError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
 }
 
 public enum PluginQuality: String, Codable, Sendable {
@@ -44,8 +67,9 @@ public struct PluginStream: Decodable, Sendable {
     public let quality: PluginQuality
     public let headers: [String: String]
 
-    fileprivate var valid: Bool {
-        let allowed = ["referer", "user-agent", "origin", "accept", "accept-language"]
+    fileprivate func isValid(allowCookie: Bool) -> Bool {
+        var allowed = ["referer", "user-agent", "origin", "accept", "accept-language"]
+        if allowCookie { allowed.append("cookie") }
         return validPluginURL(url) && !bitrate.isEmpty &&
             Set(headers.keys.map { $0.lowercased() }).count == headers.count &&
             headers.allSatisfy { key, value in
@@ -58,6 +82,11 @@ public struct PluginStream: Decodable, Sendable {
 /// Raw CaptionFile fields. A provider returning null has no lyrics for this song.
 public struct PluginLyrics: Sendable {
     public let fields: [String: String]
+}
+
+public struct PluginCookieValidation: Decodable, Sendable {
+    public let valid: Bool
+    public let message: String?
 }
 
 private struct OnlineLyricsResult: Decodable {
@@ -74,16 +103,24 @@ struct PluginPreview: Sendable {
 public actor PluginService {
     public static let shared = PluginService()
     private let store: PluginStore
-    private let node: URL?
+    private let secretStorage: any PluginSecretStorage
+    private let settingsStorage: PluginSettingsStorage
+    private let runtime: PluginJSCRuntime
     private let timeout: TimeInterval
-    // A new stream must not fail just because the previous song's cancelled
-    // lyrics request is still exiting. Keep the global process cap.
-    private var running: [UUID: (plugin: String, process: PluginProcess)] = [:]
+    private var activeCalls = 0
 
     init(directory: URL = .applicationSupportDirectory.appending(path: "LyricsAdapterSwiftUI/Plugins"),
-         node: URL? = PluginProcess.node, timeout: TimeInterval = 30) {
+         secretStorage: any PluginSecretStorage = KeychainPluginSecrets(),
+         urlSession: URLSession = PluginJSCRuntime.makeDefaultSession(),
+         timeout: TimeInterval = 30) {
         store = PluginStore(directory: directory)
-        self.node = node
+        self.secretStorage = secretStorage
+        settingsStorage = PluginSettingsStorage(pluginsDirectory: directory)
+        runtime = PluginJSCRuntime(
+            pluginsDirectory: directory,
+            secretStorage: secretStorage,
+            urlSession: urlSession
+        )
         self.timeout = timeout
     }
 
@@ -91,13 +128,22 @@ public actor PluginService {
         try store.approvals().map { id, approval in
             do {
                 let manifest = try store.load(id, approved: approval).manifest
-                let blocked = manifest.blocked ?? (node == nil ? PluginError.noNode : nil)
+                let blocked = manifest.blocked
+                let hasCookie = !secretStorage.readSecret(pluginID: id, name: "cookie").isEmpty
+                let isMusicSource = !manifest.isPlatform || manifest.providerTypes.contains("music.source")
                 return PluginInfo(id: id, name: manifest.name, version: manifest.version, enabled: approval.enabled,
-                                  capabilities: manifest.capabilities, unavailableReason: blocked?.localizedDescription)
+                                  requiresCookie: manifest.requiresCookie, hasCookie: hasCookie,
+                                  capabilities: manifest.capabilities, unavailableReason: blocked?.localizedDescription,
+                                  isPlatform: manifest.isPlatform, isMusicSource: isMusicSource,
+                                  supportsQRLogin: id == "qq" || id == "netease",
+                                  configurationFields: manifest.configurationFields)
             } catch {
                 // Never fall back to unknown code; keep damaged installations removable.
-                return PluginInfo(id: id, name: id, version: "", enabled: false, capabilities: [],
-                                  unavailableReason: error.localizedDescription)
+                return PluginInfo(id: id, name: id, version: "", enabled: false,
+                                  requiresCookie: false, hasCookie: false, capabilities: [],
+                                  unavailableReason: error.localizedDescription,
+                                  isPlatform: false, isMusicSource: false,
+                                  supportsQRLogin: false, configurationFields: [])
             }
         }.sorted { $0.id < $1.id }
     }
@@ -111,24 +157,314 @@ public actor PluginService {
         guard await confirm(preview) else { return }
         try Task.checkCancellation()
         try store.install(package, replacing: previous)
-        stop(id)
+        await runtime.invalidate(pluginID: id)
     }
 
-    func setEnabled(_ enabled: Bool, for id: String) throws {
-        if enabled && node == nil { throw PluginError.noNode }
-        if !enabled { stop(id) }
+    func setEnabled(_ enabled: Bool, for id: String) async throws {
+        if !enabled { await runtime.invalidate(pluginID: id) }
         try store.setEnabled(enabled, for: id)
     }
 
-    func uninstall(_ id: String) throws {
-        stop(id)
+    func uninstall(_ id: String) async throws {
+        await runtime.invalidate(pluginID: id)
+        secretStorage.writeSecrets(pluginID: id, entries: ["cookie": ""])
         try store.uninstall(id)
     }
 
-    private func stop(_ id: String) {
-        for (token, request) in running where request.plugin == id {
-            running.removeValue(forKey: token)?.process.stop()
+    public func readCookie(pluginID: String) -> String {
+        secretStorage.readSecret(pluginID: pluginID, name: "cookie")
+    }
+
+    public func validateCookie(pluginID: String, cookie: String) async throws -> PluginCookieValidation {
+        try await call(pluginID, method: "validateCookie", args: [cookie], requiresCapability: false)
+    }
+
+    public func saveCookie(pluginID: String, cookie: String) async {
+        let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
+        var entries = ["cookie": trimmed]
+        if pluginID == "qq" && trimmed != secretStorage.readSecret(pluginID: pluginID, name: "cookie") {
+            entries["credential"] = ""
         }
+        secretStorage.writeSecrets(pluginID: pluginID, entries: entries)
+        await runtime.invalidate(pluginID: pluginID)
+    }
+
+    public func invoke(pluginID: String, action: String, args: [Any] = []) async throws -> [String: Any] {
+        guard let approval = try store.approvals()[pluginID] else { throw PluginError.unavailable }
+        guard approval.enabled else { throw PluginError.disabled }
+        guard activeCalls < 4 else { throw PluginError.busy }
+        let (manifest, code) = try store.load(pluginID, approved: approval)
+        if let blocked = manifest.blocked { throw blocked }
+        try Task.checkCancellation()
+        activeCalls += 1
+        defer { activeCalls -= 1 }
+        let data = try await runtime.call(
+            pluginID: pluginID,
+            main: manifest.main,
+            code: code,
+            codeDigest: approval.codeDigest,
+            method: "invoke",
+            args: [action, args],
+            timeout: timeout,
+            manifest: manifest
+        )
+        try Task.checkCancellation()
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw PluginError.invalidResult
+        }
+        return object
+    }
+
+    public func startQRLogin(pluginID: String) async throws -> PluginQRStartResult {
+        switch pluginID {
+        case "qq":
+            let result = try await invoke(pluginID: pluginID, action: "qq-login-qr-start")
+            guard result["success"] as? Bool == true,
+                  let token = result["token"] as? String, !token.isEmpty,
+                  let qrcode = result["qrcode"] as? String, !qrcode.isEmpty else {
+                let message = (result["error"] as? String) ?? "获取 QQ 二维码失败"
+                throw PluginActionError(message: message)
+            }
+            return PluginQRStartResult(qrcodeDataURL: qrcode, sessionKey: token)
+
+        case "netease":
+            let keyResult = try await invoke(pluginID: pluginID, action: "netease-qr-key")
+            guard keyResult["success"] as? Bool == true,
+                  let unikey = keyResult["unikey"] as? String, !unikey.isEmpty else {
+                let message = (keyResult["error"] as? String) ?? "获取网易云二维码失败"
+                throw PluginActionError(message: message)
+            }
+            let qrResult = try await invoke(pluginID: pluginID, action: "netease-qr-create", args: [unikey])
+            guard qrResult["success"] as? Bool == true,
+                  let qrcode = qrResult["qrcode"] as? String, !qrcode.isEmpty else {
+                let message = (qrResult["error"] as? String) ?? "渲染网易云二维码失败"
+                throw PluginActionError(message: message)
+            }
+            return PluginQRStartResult(qrcodeDataURL: qrcode, sessionKey: unikey)
+
+        default:
+            throw PluginError.unsupported
+        }
+    }
+
+    public func pollQRLogin(pluginID: String, sessionKey: String) async throws -> PluginQRPollResult {
+        switch pluginID {
+        case "qq":
+            let result = try await invoke(pluginID: pluginID, action: "qq-login-qr-poll", args: [sessionKey])
+            guard result["success"] as? Bool == true,
+                  let rawStatus = result["status"] as? String else {
+                let message = (result["error"] as? String) ?? (result["msg"] as? String)
+                return PluginQRPollResult(status: "error", message: message, cookie: nil, credentialJSON: nil)
+            }
+            let msg = result["msg"] as? String
+            var status: String
+            switch rawStatus {
+            case "waiting", "confirming", "done", "expired":
+                status = rawStatus
+            case "error":
+                if let msg, msg.range(of: #"invalid|token"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                    status = "expired"
+                } else {
+                    status = "error"
+                }
+            default:
+                status = "error"
+            }
+            let rawCookie = (result["cookie"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cookie = (rawCookie?.isEmpty == false) ? rawCookie : nil
+            let credentialJSON: String? = {
+                guard let credential = result["credential"] else { return nil }
+                if let string = credential as? String {
+                    return string.isEmpty ? nil : string
+                }
+                guard JSONSerialization.isValidJSONObject(credential),
+                      let data = try? JSONSerialization.data(withJSONObject: credential) else {
+                    return nil
+                }
+                return String(data: data, encoding: .utf8)
+            }()
+            if status == "done", let cookie {
+                var entries = ["cookie": cookie]
+                entries["credential"] = credentialJSON ?? ""
+                secretStorage.writeSecrets(pluginID: pluginID, entries: entries)
+                await runtime.invalidate(pluginID: pluginID)
+            }
+            return PluginQRPollResult(status: status, message: msg, cookie: cookie, credentialJSON: credentialJSON)
+
+        case "netease":
+            let result = try await invoke(pluginID: pluginID, action: "netease-qr-check", args: [sessionKey])
+            guard result["success"] as? Bool == true else {
+                let message = (result["error"] as? String) ?? (result["message"] as? String)
+                return PluginQRPollResult(status: "error", message: message, cookie: nil, credentialJSON: nil)
+            }
+            let code = (result["code"] as? Int) ?? (result["code"] as? NSNumber)?.intValue
+            let message = (result["message"] as? String) ?? (result["error"] as? String)
+            let rawCookie = (result["cookie"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cookie = (rawCookie?.isEmpty == false) ? rawCookie : nil
+            switch code {
+            case 800:
+                return PluginQRPollResult(status: "expired", message: message, cookie: nil, credentialJSON: nil)
+            case 801:
+                return PluginQRPollResult(status: "waiting", message: message, cookie: nil, credentialJSON: nil)
+            case 802:
+                return PluginQRPollResult(status: "confirming", message: message, cookie: nil, credentialJSON: nil)
+            case 803:
+                if let cookie {
+                    secretStorage.writeSecrets(pluginID: pluginID, entries: ["cookie": cookie])
+                    await runtime.invalidate(pluginID: pluginID)
+                }
+                return PluginQRPollResult(status: "done", message: message, cookie: cookie, credentialJSON: nil)
+            default:
+                return PluginQRPollResult(status: "error", message: message, cookie: nil, credentialJSON: nil)
+            }
+
+        default:
+            throw PluginError.unsupported
+        }
+    }
+
+    public func configurationValues(pluginID: String) -> [String: String] {
+        guard let approval = try? store.approvals()[pluginID],
+              let (manifest, _) = try? store.load(pluginID, approved: approval) else {
+            return [:]
+        }
+        var result: [String: String] = [:]
+        for field in manifest.configurationFields where field.format != "secret" {
+            let stored = settingsStorage.readSetting(pluginID: pluginID, key: "configuration:\(field.key)")
+            if let stored, let decoded = Self.decodeConfigJSON(stored, field: field) {
+                result[field.key] = decoded
+            } else if let defaultValue = Self.defaultConfigString(for: field) {
+                result[field.key] = defaultValue
+            }
+        }
+        return result
+    }
+
+    public func hasSecretConfiguration(pluginID: String, key: String) -> Bool {
+        !secretStorage.readSecret(pluginID: pluginID, name: key).isEmpty
+    }
+
+    public func saveConfiguration(pluginID: String, values: [String: String], secrets: [String: String]) async throws {
+        guard let approval = try store.approvals()[pluginID] else { throw PluginError.unavailable }
+        let (manifest, _) = try store.load(pluginID, approved: approval)
+        let fieldMap = Dictionary(uniqueKeysWithValues: manifest.configurationFields.map { ($0.key, $0) })
+
+        var encodedSettings: [(String, String)] = []
+        for (key, rawValue) in values {
+            guard let field = fieldMap[key], field.format != "secret" else { continue }
+            let json = try Self.encodeConfigJSON(rawValue, field: field)
+            encodedSettings.append(("configuration:\(key)", json))
+        }
+
+        var secretEntries: [String: String] = [:]
+        for (key, value) in secrets {
+            guard let field = fieldMap[key], field.format == "secret" else { continue }
+            guard value.utf16.count <= 65_536 else { throw PluginError.invalidRequest }
+            secretEntries[key] = value
+        }
+
+        for (settingKey, json) in encodedSettings {
+            settingsStorage.writeSetting(pluginID: pluginID, key: settingKey, value: json)
+        }
+        if !secretEntries.isEmpty {
+            secretStorage.writeSecrets(pluginID: pluginID, entries: secretEntries)
+        }
+        await runtime.invalidate(pluginID: pluginID)
+    }
+
+    private static func defaultConfigString(for field: PluginConfigField) -> String? {
+        switch field.type {
+        case "boolean":
+            return (field.defaultBool ?? false) ? "true" : "false"
+        case "number":
+            return field.defaultNumber.map(formatConfigNumber)
+        default:
+            return field.defaultString ?? ""
+        }
+    }
+
+    private static func decodeConfigJSON(_ rawJSON: String, field: PluginConfigField) -> String? {
+        guard let data = rawJSON.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+            return nil
+        }
+        switch field.type {
+        case "string":
+            guard let value = object as? String else { return nil }
+            if let options = field.enumStrings, !options.contains(value) { return nil }
+            return value
+        case "boolean":
+            guard let number = object as? NSNumber,
+                  CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+            return number.boolValue ? "true" : "false"
+        case "number":
+            guard let number = object as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            let doubleValue = number.doubleValue
+            guard doubleValue.isFinite else { return nil }
+            if let options = field.enumNumbers, !options.contains(doubleValue) { return nil }
+            return formatConfigNumber(doubleValue)
+        default:
+            return nil
+        }
+    }
+
+    private static func encodeConfigJSON(_ rawValue: String, field: PluginConfigField) throws -> String {
+        switch field.type {
+        case "string":
+            guard rawValue.utf16.count <= 16_384 else { throw PluginError.invalidRequest }
+            if let options = field.enumStrings, !options.contains(rawValue) {
+                throw PluginError.invalidRequest
+            }
+            if field.format == "endpoint", !rawValue.isEmpty {
+                guard Self.isValidEndpointURL(rawValue) else {
+                    throw PluginActionError(message: "端点地址无效，请使用 HTTPS 地址或本机 localhost HTTP 地址。")
+                }
+            }
+            let data = try JSONEncoder().encode(rawValue)
+            guard let json = String(data: data, encoding: .utf8) else { throw PluginError.invalidRequest }
+            return json
+        case "boolean":
+            switch rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true": return "true"
+            case "false": return "false"
+            default: throw PluginError.invalidRequest
+            }
+        case "number":
+            let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let doubleValue = Double(trimmed), doubleValue.isFinite else {
+                throw PluginActionError(message: "「\(field.title)」需要输入有效的数字。")
+            }
+            if let options = field.enumNumbers, !options.contains(doubleValue) {
+                throw PluginError.invalidRequest
+            }
+            if doubleValue.truncatingRemainder(dividingBy: 1) == 0, abs(doubleValue) <= 9_007_199_254_740_992 {
+                return String(Int64(doubleValue))
+            }
+            let data = try JSONEncoder().encode(doubleValue)
+            guard let json = String(data: data, encoding: .utf8) else { throw PluginError.invalidRequest }
+            return json
+        default:
+            throw PluginError.invalidRequest
+        }
+    }
+
+    private static func isValidEndpointURL(_ value: String) -> Bool {
+        guard let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(), !host.isEmpty,
+              url.user == nil, url.password == nil else {
+            return false
+        }
+        if scheme == "https" { return true }
+        return scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]")
+    }
+
+    private static func formatConfigNumber(_ value: Double) -> String {
+        if value.isFinite, value.truncatingRemainder(dividingBy: 1) == 0, abs(value) <= 9_007_199_254_740_992 {
+            return String(Int64(value))
+        }
+        return String(value)
     }
 
     public func search(pluginID: String, query: String, limit: Int = 20) async throws -> [PluginSong] {
@@ -148,8 +484,9 @@ public actor PluginService {
         }
         var args = [songmid, quality.rawValue]
         if let mediaMid { args.append(mediaMid) }
-        let stream: PluginStream = try await call(pluginID, method: "stream", args: args)
-        guard stream.valid else { throw PluginError.invalidResult }
+        let (manifest, stream): (PluginManifest, PluginStream) = try await callWithManifest(pluginID, method: "stream", args: args)
+        let hasCookie = !secretStorage.readSecret(pluginID: pluginID, name: "cookie").isEmpty
+        guard stream.isValid(allowCookie: manifest.requiresCookie || hasCookie) else { throw PluginError.invalidResult }
         return stream
     }
 
@@ -166,28 +503,38 @@ public actor PluginService {
         return PluginLyrics(fields: fields)
     }
 
-    private func call<T: Decodable>(_ id: String, method: String, args: [Any]) async throws -> T {
+    private func call<T: Decodable>(_ id: String, method: String, args: [Any],
+                                    requiresCapability: Bool = true) async throws -> T {
+        let (_, value): (PluginManifest, T) = try await callWithManifest(id, method: method, args: args,
+                                                                         requiresCapability: requiresCapability)
+        return value
+    }
+
+    private func callWithManifest<T: Decodable>(_ id: String, method: String, args: [Any],
+                                                requiresCapability: Bool = true) async throws -> (PluginManifest, T) {
         guard let approval = try store.approvals()[id] else { throw PluginError.unavailable }
         guard approval.enabled else { throw PluginError.disabled }
-        guard running.count < 4 else { throw PluginError.busy }
+        guard activeCalls < 4 else { throw PluginError.busy }
         let (manifest, code) = try store.load(id, approved: approval)
         if let blocked = manifest.blocked { throw blocked }
-        guard manifest.capabilities.contains(method) else { throw PluginError.unsupported }
-        guard let node else { throw PluginError.noNode }
-        var request = try JSONSerialization.data(withJSONObject: [
-            "id": id, "main": manifest.main, "method": method, "args": args
-        ])
-        request.append(10)
-        request.append(code)
+        if requiresCapability {
+            guard manifest.capabilities.contains(method) else { throw PluginError.unsupported }
+        }
         try Task.checkCancellation()
-        let process = try PluginProcess(node: node)
-        let token = UUID()
-        running[token] = (id, process)
-        defer { running.removeValue(forKey: token) }
-        let data = try await process.response(to: request, timeout: timeout)
+        activeCalls += 1
+        defer { activeCalls -= 1 }
+        let data = try await runtime.call(
+            pluginID: id,
+            main: manifest.main,
+            code: code,
+            codeDigest: approval.codeDigest,
+            method: method,
+            args: args,
+            timeout: timeout,
+            manifest: manifest
+        )
         try Task.checkCancellation()
-        guard running[token]?.process === process else { throw CancellationError() }
         guard let result = try? JSONDecoder().decode(T.self, from: data) else { throw PluginError.invalidResult }
-        return result
+        return (manifest, result)
     }
 }

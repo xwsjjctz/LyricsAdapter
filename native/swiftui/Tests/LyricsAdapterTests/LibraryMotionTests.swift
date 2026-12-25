@@ -120,10 +120,11 @@ final class LibraryMotionTests: XCTestCase {
     }
 
     func testSettingsSelectsLastPassedHeadingAndLastTabAtBottom() {
-        let headings: [SettingsSection: CGFloat] = [.general: 8, .plugins: 180, .cloud: 285, .experimental: 680]
-        XCTAssertEqual(SettingsSection.allCases.map(\.tab), ["通用", "插件", "云端", "实验性"])
+        let headings: [SettingsSection: CGFloat] = [.general: 8, .shortcuts: 110, .plugins: 180, .cloud: 285, .experimental: 680]
+        XCTAssertEqual(SettingsSection.allCases.map(\.tab), ["通用", "快捷键", "插件", "云端", "实验性"])
         XCTAssertEqual(SettingsSection.visible(at: 0, bottom: 0, headings: headings), .general)
-        XCTAssertEqual(SettingsSection.visible(at: 131, bottom: 400, headings: headings), .general)
+        XCTAssertEqual(SettingsSection.visible(at: 61, bottom: 400, headings: headings), .general)
+        XCTAssertEqual(SettingsSection.visible(at: 62, bottom: 399, headings: headings), .shortcuts)
         XCTAssertEqual(SettingsSection.visible(at: 132, bottom: 399, headings: headings), .plugins)
         XCTAssertEqual(SettingsSection.visible(at: 390, bottom: 3, headings: headings), .cloud)
         XCTAssertEqual(SettingsSection.visible(at: 391, bottom: 2, headings: headings), .experimental)

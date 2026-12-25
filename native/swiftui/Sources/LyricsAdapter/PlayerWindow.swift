@@ -125,7 +125,8 @@ struct PlayerWindow: View {
             }
             return false
         }
-        guard event.window?.isMainWindow == true, !(event.window is NSPanel),
+        guard !player.recordingShortcut,
+              event.window?.isMainWindow == true, !(event.window is NSPanel),
               event.window?.attachedSheet == nil else { return false }
         if event.keyCode == 53 {
             if player.cycleChoice != nil { player.cycleChoice = nil }
@@ -135,13 +136,20 @@ struct PlayerWindow: View {
             else { return false }
             return true
         }
-        let cycling = flags.contains(.command) && event.keyCode == 50
+        let shortcuts = player.shortcuts
+        let cycleBinding = shortcuts.binding(for: .cyclePlaylists)
+        let cycling = cycleBinding.matches(event)
+            || (cycleBinding.command && flags.contains(.command) && flags.contains(.shift)
+                && ShortcutBinding.keyToken(keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers) == cycleBinding.key)
         if player.panel == nil && (cycling || player.cycleChoice != nil) {
             if event.keyCode == 36, let choice = player.cycleChoice {
                 player.cycleChoice = nil
                 player.browse(choice)
             } else if cycling || [48, 123, 124, 125, 126].contains(event.keyCode) {
-                let shelves = player.catalog.shelves
+                let shelves = player.catalog.shelves.filter {
+                    $0 != .source(.online) || !player.catalog.online.tracks.isEmpty
+                }
+                guard !shelves.isEmpty else { return true }
                 let current = shelves.firstIndex(of: player.cycleChoice ?? player.shelf) ?? 0
                 let reverse = [123, 126].contains(event.keyCode)
                     || ((cycling || event.keyCode == 48) && flags.contains(.shift))
@@ -153,24 +161,60 @@ struct PlayerWindow: View {
             player.selection = Set(player.tracks.map(\.id))
             return true
         }
-        guard flags.intersection([.command, .control, .shift]).isEmpty else { return false }
         if player.panel != nil {
-            if event.keyCode == 48 && (player.panel == .music || player.panel == .commands) {
+            if flags.intersection([.command, .control, .option, .shift]).isEmpty,
+               event.keyCode == 48 && (player.panel == .music || player.panel == .commands) {
                 player.panel = player.panel == .music ? .commands : .music
                 return true
             }
+            if let action = shortcuts.action(matching: event, in: [.toggleCommandPalette, .focusSearch, .gotoSettings]) {
+                return perform(action)
+            }
             return false
         }
-        let option = event.modifierFlags.contains(.option)
-        switch event.keyCode {
-        case 49: if !event.isARepeat { player.toggle() }
-        case 48: player.preferences.mode = player.preferences.mode.next
-        case 46: player.preferences.muted.toggle()
-        case 123, 124: player.seek(player.clock.time + (event.keyCode == 123 ? -1 : 1) * (option ? 30.0 : 5.0))
-        case 125, 126: player.setVolume(player.preferences.volume + (event.keyCode == 125 ? -1 : 1) * (option ? 0.1 : 0.01))
-        default: return false
+        let allowed: Set<ShortcutAction> = [
+            .playPause, .skipBackward, .skipForward,
+            .seekBackward5s, .seekForward5s, .seekBackward30s, .seekForward30s,
+            .volumeUp, .volumeDown, .volumeUp10, .volumeDown10,
+            .toggleMute, .togglePlaybackMode, .toggleFocusMode,
+            .toggleCommandPalette, .focusSearch, .importMusic, .gotoSettings
+        ]
+        guard let action = shortcuts.action(matching: event, in: allowed) else { return false }
+        if action == .playPause && event.isARepeat { return true }
+        return perform(action)
+    }
+
+    private func perform(_ action: ShortcutAction) -> Bool {
+        switch action {
+        case .playPause: player.toggle()
+        case .skipBackward: player.step(-1)
+        case .skipForward: player.step(1)
+        case .seekBackward5s: player.seek(player.clock.time - 5)
+        case .seekForward5s: player.seek(player.clock.time + 5)
+        case .seekBackward30s: player.seek(player.clock.time - 30)
+        case .seekForward30s: player.seek(player.clock.time + 30)
+        case .volumeUp: player.setVolume(player.preferences.volume + 0.01)
+        case .volumeDown: player.setVolume(player.preferences.volume - 0.01)
+        case .volumeUp10: player.setVolume(player.preferences.volume + 0.1)
+        case .volumeDown10: player.setVolume(player.preferences.volume - 0.1)
+        case .toggleMute: player.preferences.muted.toggle()
+        case .togglePlaybackMode: player.preferences.mode = player.preferences.mode.next
+        case .toggleFocusMode:
+            guard player.current != nil else { return false }
+            player.panel = nil
+            player.focus.toggle()
+        case .toggleCommandPalette:
+            player.panel = (player.panel == .music || player.panel == .commands) ? nil : .music
+        case .focusSearch:
+            player.panel = .music
+        case .importMusic:
+            player.chooseFiles()
+        case .gotoSettings:
+            player.panel = player.panel == .settings ? nil : .settings
+        case .cyclePlaylists:
+            return false
         }
-        if player.focus { showControls() }
+        if player.focus && action.scope == .player { showControls() }
         return true
     }
 }

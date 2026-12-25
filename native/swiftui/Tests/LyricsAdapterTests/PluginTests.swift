@@ -13,7 +13,7 @@ final class PluginTests: XCTestCase {
     override func setUpWithError() throws {
         root = files.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try files.createDirectory(at: root, withIntermediateDirectories: false)
-        service = PluginService(directory: directory)
+        service = PluginService(directory: directory, secretStorage: InMemoryPluginSecrets())
     }
 
     override func tearDownWithError() throws {
@@ -129,7 +129,7 @@ final class PluginTests: XCTestCase {
         }
         XCTAssertEqual(try Data(contentsOf: directory.appending(path: "fixture/music.cjs")), Data(Self.source.utf8))
         await expect(.disabled) { _ = try await service.search(pluginID: "fixture", query: "ignored") }
-        let reloaded = PluginService(directory: directory, node: URL(fileURLWithPath: "/not-a-node-binary"))
+        let reloaded = PluginService(directory: directory, secretStorage: InMemoryPluginSecrets())
         try await reloaded.setEnabled(true, for: "fixture") // Enabling does not start a process.
         let updated = try write(["version": "2.0.0"])
         try await service.install(from: updated) { _ in false }
@@ -149,12 +149,12 @@ final class PluginTests: XCTestCase {
     }
 
     func testUnsupportedAndLoginRequiredSourcesRemainDisabled() async throws {
-        let noNode = PluginService(directory: directory, node: nil)
-        try await noNode.install(from: write()) { _ in true }
-        await expect(.noNode) { try await noNode.setEnabled(true, for: "fixture") }
-        let target = PluginService(directory: directory, node: URL(fileURLWithPath: "/not-a-node-binary"))
+        let target = PluginService(directory: directory, secretStorage: InMemoryPluginSecrets())
         try await target.install(from: write(["requiresCookie": true])) { _ in true }
-        await expect(.login) { try await target.setEnabled(true, for: "fixture") }
+        try await target.setEnabled(true, for: "fixture")
+        let info = try await target.list().first
+        XCTAssertEqual(info?.requiresCookie, true)
+        XCTAssertEqual(info?.hasCookie, false)
         try await target.install(from: write(["capabilities": ["lyrics"]])) { _ in true }
         await expect(.unsupported) { try await target.setEnabled(true, for: "fixture") }
         try await installEnabled(target, at: write(["capabilities": ["search"]]))
@@ -163,7 +163,7 @@ final class PluginTests: XCTestCase {
     }
 
     func testInstalledCodeAndManifestAreVerifiedAgainBeforeExecution() async throws {
-        let target = PluginService(directory: directory, node: URL(fileURLWithPath: "/not-a-node-binary"))
+        let target = PluginService(directory: directory, secretStorage: InMemoryPluginSecrets())
         try await installEnabled(target, at: write())
         let entry = directory.appending(path: "fixture/music.cjs")
         try Data("changed".utf8).write(to: entry)
@@ -202,7 +202,6 @@ final class PluginTests: XCTestCase {
     }
 
     func testAnonymousNodeSearchAndStreamAndDisable() async throws {
-        guard PluginProcess.node != nil else { throw XCTSkip("No local Node.js") }
         try await installEnabled(service, at: write())
         let songs = try await service.search(pluginID: "fixture", query: "测试\n曲目", limit: 8)
         let song = try XCTUnwrap(songs.first)
@@ -218,7 +217,6 @@ final class PluginTests: XCTestCase {
     }
 
     func testAnonymousNodeLyricsPreserveRawCaptionFields() async throws {
-        guard PluginProcess.node != nil else { throw XCTSkip("No local Node.js") }
         try await installEnabled(service, at: write(["capabilities": ["stream", "lyrics"]]))
         let plugins = try await service.list()
         XCTAssertTrue(try XCTUnwrap(plugins.first).canFetchLyrics)
@@ -235,7 +233,6 @@ final class PluginTests: XCTestCase {
     }
 
     func testLyricsRejectInvalidRequestsAndResponses() async throws {
-        guard PluginProcess.node != nil else { throw XCTSkip("No local Node.js") }
         try await installEnabled(service, at: write(["capabilities": ["stream", "lyrics"]]))
         for id in ["", String(repeating: "字", count: 1366)] {
             await expect(.invalidRequest) { _ = try await service.lyrics(pluginID: "fixture", songmid: id) }
@@ -247,7 +244,6 @@ final class PluginTests: XCTestCase {
 
     @MainActor
     func testOnlineQueueDefersResolutionAndFeedsTheOriginalWordTimeline() async throws {
-        guard PluginProcess.node != nil else { throw XCTSkip("No local Node.js") }
         try await installEnabled(service, at: write(["capabilities": ["search", "stream", "lyrics"]]))
         let songs = try await service.search(pluginID: "fixture", query: "测试\n曲目", limit: 8)
         let playlist = RemotePlaylist.online(songs, from: "fixture", using: service)
@@ -274,10 +270,8 @@ final class PluginTests: XCTestCase {
     }
 
     func testRuntimeIdentityLoginAndUnsafeStreamRejection() async throws {
-        guard PluginProcess.node != nil else { throw XCTSkip("No local Node.js") }
         for (original, replacement, reason): (String, String, PluginError) in [
             ("id: 'fixture'", "id: 'different'", .incompatible),
-            ("requiresCookie() { return false;", "requiresCookie() { return true;", .login),
             ("https://audio.invalid/example.m4a", "file:///test", .invalidResult),
             ("'User-Agent'", "'Cookie'", .invalidResult),
             ("'Fixture'", "'a\\r\\nb'", .invalidResult)
@@ -291,10 +285,14 @@ final class PluginTests: XCTestCase {
     }
 
     func testTimeoutReapsProcessAndNextRequestCanRun() async throws {
-        guard PluginProcess.node != nil else { throw XCTSkip("No local Node.js") }
-        let deadline = PluginService(directory: directory, timeout: 0)
-        try await installEnabled(deadline, at: write())
+        let deadline = PluginService(directory: directory, secretStorage: InMemoryPluginSecrets(), timeout: 0.05)
+        let slowSource = Self.source.replacingOccurrences(
+            of: "async searchMusic(query, limit) {",
+            with: "async searchMusic(query, limit) { await new Promise(() => {});"
+        )
+        try await installEnabled(deadline, at: write(code: slowSource))
         await expect(.timeout) { _ = try await deadline.search(pluginID: "fixture", query: "ignored") }
+        try await installEnabled(service, at: write())
         let songs = try await service.search(pluginID: "fixture", query: "测试\n曲目", limit: 8)
         XCTAssertEqual(songs.count, 1)
     }

@@ -74,7 +74,7 @@ struct MelismaSample: Equatable {
 
     func needsSeek(from previous: Self?) -> Bool {
         guard let previous else { return true }
-        return generation != previous.generation || advanceMS != previous.advanceMS || playing != previous.playing
+        return generation != previous.generation || advanceMS != previous.advanceMS
     }
 }
 

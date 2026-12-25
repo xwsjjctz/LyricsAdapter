@@ -35,11 +35,13 @@ struct Preferences: Codable {
     var blur = 80.0
     var blurLyrics = true
     var wordSync = true
-    var menuLyrics = false
+    var menuLyrics = false // Keep the legacy field for older readers. The desktop item is always present.
     var flowingBackdrop: Bool?
     var backdropOpacity: Double?
     var glassExpansion: Bool?
     var lightAppearance: Bool?
+    var shortcuts: ShortcutPreferences?
+    var language: AppLanguage?
 }
 
 /// Optional additions keep the original 0.1 session readable. Never replace an
@@ -124,6 +126,7 @@ enum Panel { case music, commands, settings, credits, online }
     @ObservationIgnored var scrollOffsets: [BrowserPage: CGFloat] = [:]
     @ObservationIgnored private var catalogChanged = false
     @ObservationIgnored private let systemPlayer = SystemPlayer()
+    @ObservationIgnored private var menuBarLyrics: MenuBarLyrics?
     @ObservationIgnored private var store: LibraryStore?
     @ObservationIgnored private var snapshotURL: URL?
     private(set) var current: Track?
@@ -144,6 +147,7 @@ enum Panel { case music, commands, settings, credits, online }
         didSet { if focus && current == nil { focus = false } }
     }
     var panel: Panel?
+    var recordingShortcut = false
     var message: String?
     var locateRequest = 0
     let clock = PlaybackClock()
@@ -167,7 +171,24 @@ enum Panel { case music, commands, settings, credits, online }
     var captionChoice: CaptionChoice { current.flatMap { captionChoices[$0.id] } ?? CaptionChoice() }
     var canManage: Bool { shelf == .source(.local) && !tracks.isEmpty }
     var canReorder: Bool { shelf == .source(.local) && !selecting && filter.grouping == .all }
-    private var outputVolume: Float { preferences.muted ? 0 : Float(preferences.volume) }
+    var shortcuts: ShortcutPreferences {
+        get { preferences.shortcuts ?? ShortcutPreferences() }
+        set {
+            preferences.shortcuts = newValue.hasCustomBindings ? newValue : nil
+            save()
+        }
+    }
+    var language: AppLanguage {
+        get { preferences.language ?? .system }
+        set {
+            preferences.language = newValue == .system ? nil : newValue
+            L10n.currentLanguage = newValue
+            L10n.applySystemMenuLocalization(for: newValue)
+            L10n.localizeMainMenu(language: newValue)
+            save()
+        }
+    }
+    private var outputVolume: Float { VolumeCurve.outputGain(for: preferences.volume, muted: preferences.muted) }
 
     // The app always uses SQLite. An explicit JSON-only profile remains a
     // portable snapshot; neither kind of private profile reads the app's files.
@@ -193,6 +214,7 @@ enum Panel { case music, commands, settings, credits, online }
                 preferences.lyricSize = min(40, max(24, preferences.lyricSize))
                 preferences.lineGap = min(48, max(12, preferences.lineGap))
                 preferences.volume = min(1, max(0, preferences.volume))
+                L10n.currentLanguage = preferences.language ?? .system
                 shelf = saved.shelf ?? .source(saved.library)
                 if shelf.isRemote { shelf = .source(.local) }
                 if !catalog.shelves.contains(shelf) { shelf = .source(.local) }
@@ -267,14 +289,18 @@ enum Panel { case music, commands, settings, credits, online }
                 StreamRequest(url: song.url, headers: song.headers)
             }
         }
-        if entries.isEmpty && current?.library == .cloud {
+        connectCloud(RemotePlaylist(entries))
+    }
+
+    func connectCloud(_ playlist: RemotePlaylist) {
+        if playlist.tracks.isEmpty && current?.library == .cloud {
             let snapshot = localResume
             let track = local.first { $0.id == snapshot?.track.id } ?? local.first
             active = snapshot?.route ?? Route(shelf: .source(.local))
             load(track, at: track?.id == snapshot?.track.id ? snapshot?.time ?? 0 : 0, autoplay: false)
             reconcile()
         }
-        showRemote(RemotePlaylist(entries), library: .cloud)
+        showRemote(playlist, library: .cloud)
     }
 
     func cancelDownload() { downloading?.cancel() }
@@ -512,7 +538,20 @@ enum Panel { case music, commands, settings, credits, online }
         save()
     }
 
+    func installMenuBarLyrics() {
+        guard menuBarLyrics == nil else { return }
+        menuBarLyrics = MenuBarLyrics(player: self)
+        // The last window's SwiftUI hierarchy may already be gone at quit.
+        NotificationCenter.default.addObserver(self, selector: #selector(applicationWillTerminate(_:)),
+                                               name: NSApplication.willTerminateNotification, object: nil)
+    }
+
+    @objc private func applicationWillTerminate(_ notification: Notification) { terminate() }
+
     func terminate() {
+        NotificationCenter.default.removeObserver(self, name: NSApplication.willTerminateNotification, object: nil)
+        menuBarLyrics?.stop()
+        menuBarLyrics = nil
         metadataTask?.cancel()
         if playing { pause() } else { save() }
         loading?.cancel()
@@ -758,6 +797,7 @@ enum Panel { case music, commands, settings, credits, online }
     }
 
     private func syncSystem() {
+        menuBarLyrics?.update(self, force: true)
         guard let current else { return }
         systemPlayer.update(track: current, elapsed: clock.time, playing: playing)
     }
@@ -777,6 +817,7 @@ enum Panel { case music, commands, settings, credits, online }
         let captionTime = time + Double(captionChoice.advanceMS) / 1000
         clock.captionTime = captionTime
         clock.position(captionTime, lyrics: lyrics, discontinuity: discontinuity)
+        menuBarLyrics?.update(self, force: discontinuity)
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {

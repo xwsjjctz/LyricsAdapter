@@ -201,75 +201,224 @@ struct SelectionBar: View {
 
 struct ShelfSwitcher: View {
     @Environment(Player.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let choice: Shelf
     let size: CGSize
 
+    private func tr(_ key: String, fallback: String) -> String {
+        let value = L10n.string(key, language: player.language)
+        return value == key ? fallback : value
+    }
+
+    private func shelfTitle(_ shelf: Shelf) -> String {
+        switch shelf {
+        case .source(.local): return tr("library.local", fallback: "本地")
+        case .source(.cloud): return tr("library.cloud", fallback: "云端")
+        case .source(.online): return tr("library.online", fallback: "在线")
+        default: return player.catalog.title(shelf)
+        }
+    }
+
+    private func songCountLabel(_ count: Int) -> String {
+        if L10n.resolvedLanguage(for: player.language) == .en {
+            return count == 1 ? "1 song" : "\(count) songs"
+        }
+        return "\(count) 首"
+    }
+
     var body: some View {
-        let shelves = player.catalog.shelves
-        let edge = min(size.width, size.height)
-        let item = min(144, max(96, edge * 0.16))
-        let artwork = min(96, max(56, edge * 0.12)).rounded()
-        let pad = min(12, max(8, edge * 0.015)).rounded()
-        let font = min(14, max(12, edge * 0.018)).rounded()
-        let width = min(860, CGFloat(min(5, shelves.count)) * (item + 8) + 18,
-                        size.width - 2 * min(20, max(12, size.width * 0.03))).rounded(.down)
-        // The panel width was rounded down. Allow for that last fractional point.
-        let columns = min(5, max(1, Int((width - 17) / (item + 8))))
-        let rows = (shelves.count + columns - 1) / columns
-        let height = 2 * pad + artwork + 12 + ceil(font * 1.25) + 6 + 14
-        return VStack(spacing: 10) {
+        let shelves = player.catalog.shelves.filter {
+            $0 != .source(.online) || !player.catalog.online.tracks.isEmpty || choice == $0
+        }
+        let iconSize = min(88, max(68, (size.width - 140) / 5.5)).rounded()
+        let wellPad: CGFloat = iconSize >= 84 ? 10 : 8
+        let wellSize = iconSize + wellPad * 2
+        let iconRadius = (iconSize * (20.0 / 88.0)).rounded()
+        let wellRadius = iconRadius + 4
+        let tileSpacing: CGFloat = iconSize < 78 ? 6 : 8
+        let hPadding: CGFloat = 18
+        let outerMargin = min(28, max(14, size.width * 0.035))
+        let maxDockWidth = min(1120, max(wellSize + hPadding * 2 + 12, size.width - outerMargin * 2))
+        let innerWidth = CGFloat(shelves.count) * wellSize
+            + CGFloat(max(0, shelves.count - 1)) * tileSpacing + 12
+        let viewportWidth = min(innerWidth, maxDockWidth - hPadding * 2)
+        let selectedShelf = shelves.contains(choice) ? choice : (shelves.first ?? choice)
+        let selectedCount = player.catalog.tracks(selectedShelf).count
+        let dockRadius: CGFloat = 32
+        let liftOffset = min(36, max(12, size.height * 0.045))
+        let spring: Animation? = reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.15)
+
+        return VStack(spacing: 12) {
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: tileSpacing) {
                         ForEach(shelves, id: \.self) { shelf in
                             let songs = player.catalog.tracks(shelf)
                             let selected = choice == shelf
-                            VStack(spacing: 0) {
-                                Group {
-                                    if let first = songs.first {
-                                        Cover(track: first, pixels: 256)
-                                    } else {
-                                        Image(systemName: symbol(shelf)).font(.system(size: artwork * 0.44))
-                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                            .background(Color.primary.opacity(0.09))
+                            let title = shelfTitle(shelf)
+                            VStack(spacing: 6) {
+                                ZStack {
+                                    if selected {
+                                        RoundedRectangle(cornerRadius: wellRadius, style: .continuous)
+                                            .fill(Color.white.opacity(0.18))
+                                            .overlay {
+                                                RoundedRectangle(cornerRadius: wellRadius, style: .continuous)
+                                                    .inset(by: 0.5)
+                                                    .strokeBorder(
+                                                        LinearGradient(
+                                                            colors: [.white.opacity(0.42), .white.opacity(0.14)],
+                                                            startPoint: .top,
+                                                            endPoint: .bottom
+                                                        ),
+                                                        lineWidth: 0.9
+                                                    )
+                                            }
+                                            .shadow(color: .black.opacity(0.16), radius: 8, y: 2)
+                                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
                                     }
+                                    tileArtwork(shelf: shelf, first: songs.first,
+                                                iconSize: iconSize, iconRadius: iconRadius)
+                                        .scaleEffect(selected ? 1.04 : 0.96)
                                 }
-                                .frame(width: artwork, height: artwork).clipShape(.rect(cornerRadius: 16))
-                                Text(player.catalog.title(shelf)).font(.system(size: font, weight: .semibold))
-                                    .padding(.top, 12)
-                                Text("\(songs.count) 首").font(.system(size: 11)).foregroundStyle(.secondary)
-                                    .padding(.top, 6)
+                                .frame(width: wellSize, height: wellSize)
+
+                                Text(title)
+                                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                                    .opacity(selected ? 1.0 : 0.78)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .frame(width: wellSize)
                             }
-                            .lineLimit(1).padding(.horizontal, 6).frame(maxWidth: .infinity).frame(height: height)
-                            .background(Color.primary.opacity(selected ? 0.14 : 0), in: .rect(cornerRadius: 20))
-                            .overlay { if selected { RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.22)) } }
-                            .contentShape(Rectangle())
+                            .contentShape(RoundedRectangle(cornerRadius: wellRadius, style: .continuous))
                             .onTapGesture {
                                 player.cycleChoice = nil
                                 player.browse(shelf)
                             }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(title), \(songCountLabel(songs.count))")
                             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
                             .id(shelf)
                         }
                     }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+                    .frame(minWidth: viewportWidth)
                 }
                 .scrollIndicators(.never)
-                .frame(height: min(size.height - 184, CGFloat(rows) * (height + 8) - 8))
-                .onChange(of: choice, initial: true) { proxy.scrollTo(choice) }
-                .onChange(of: columns) { proxy.scrollTo(choice) }
+                .frame(width: viewportWidth, height: wellSize + 34)
+                .animation(spring, value: choice)
+                .onChange(of: choice, initial: true) {
+                    if let spring {
+                        withAnimation(spring) { proxy.scrollTo(choice, anchor: .center) }
+                    } else {
+                        proxy.scrollTo(choice, anchor: .center)
+                    }
+                }
+                .onChange(of: shelves.count) {
+                    proxy.scrollTo(choice, anchor: .center)
+                }
             }
-            Text("松开 ⌘ 确认 · Shift 反向 · Esc 取消").font(.system(size: 11)).foregroundStyle(.secondary)
+
+            VStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(shelfTitle(selectedShelf))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(songCountLabel(selectedCount))
+                        .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.10), in: Capsule())
+                }
+                Text(tr("switcher.hint", fallback: "松开 ⌘ 确认 · Shift 反向 · Esc 取消"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
         }
-        .padding(.horizontal, 13).padding(.top, 16).padding(.bottom, 10)
-        .frame(width: width)
-        .playerGlass(radius: 28, style: .switcher)
-        .padding(.top, 20).padding(.bottom, 112)
+        .padding(.horizontal, hPadding)
+        .padding(.vertical, 16)
+        .playerGlass(radius: dockRadius, style: .switcher)
+        .overlay {
+            RoundedRectangle(cornerRadius: dockRadius, style: .continuous)
+                .inset(by: 0.5)
+                .strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white.opacity(0.42), location: 0),
+                            .init(color: .white.opacity(0.16), location: 0.35),
+                            .init(color: .white.opacity(0.06), location: 0.72),
+                            .init(color: .white.opacity(0.18), location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
+                .allowsHitTesting(false)
+        }
+        .padding(.horizontal, outerMargin)
+        .offset(y: -liftOffset)
+    }
+
+    @ViewBuilder
+    private func tileArtwork(shelf: Shelf, first: Track?, iconSize: CGFloat, iconRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: iconRadius, style: .continuous)
+        Group {
+            if let first {
+                Cover(track: first, pixels: 256)
+            } else {
+                ZStack {
+                    LinearGradient(
+                        colors: gradientColors(shelf),
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    Image(systemName: symbol(shelf))
+                        .font(.system(size: iconSize * 0.42, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
+                }
+            }
+        }
+        .frame(width: iconSize, height: iconSize)
+        .clipShape(shape)
+        .overlay {
+            shape.inset(by: 0.5)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [.white.opacity(0.28), .white.opacity(0.06)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.6
+                )
+        }
+        .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+    }
+
+    private func gradientColors(_ shelf: Shelf) -> [Color] {
+        switch shelf {
+        case .source(.local):
+            return [Color(red: 0.29, green: 0.44, blue: 0.65), Color(red: 0.17, green: 0.24, blue: 0.40)]
+        case .source(.cloud):
+            return [Color(red: 0.27, green: 0.66, blue: 0.91), Color(red: 0.13, green: 0.40, blue: 0.72)]
+        case .source(.online):
+            return [Color(red: 0.20, green: 0.72, blue: 0.66), Color(red: 0.12, green: 0.43, blue: 0.49)]
+        default:
+            return [Color(red: 0.76, green: 0.40, blue: 0.58), Color(red: 0.42, green: 0.25, blue: 0.54)]
+        }
     }
 
     private func symbol(_ shelf: Shelf) -> String {
         switch shelf {
-        case .source(.local): "internaldrive"
-        case .source(.cloud): "cloud"
+        case .source(.local): "internaldrive.fill"
+        case .source(.cloud): "cloud.fill"
         case .source(.online): "network"
         default: "music.note.list"
         }

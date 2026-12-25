@@ -83,7 +83,7 @@ struct FocusControlsIdle {
 }
 
 struct FocusMotion {
-    static let expansion = 0.52
+    static let expansion = 0.45
     static let drawer = 0.6
     static let reveal = 0.7
     static let idle = 1.0

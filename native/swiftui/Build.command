@@ -19,6 +19,7 @@ mkdir -p "$staged/Contents/MacOS" "$resources/Covers"
 install -m 755 "$bin/LyricsAdapter" "$staged/Contents/MacOS/LyricsAdapter"
 cp Info.plist "$staged/Contents/Info.plist"
 cp Sources/LyricsAdapter/Covers/default.webp "$resources/Covers/"
+cp -Rp Sources/LyricsAdapter/Resources/*.lproj "$resources/"
 cp LICENSE NOTICES.md "$resources/"
 cp AppAssets/LICENSE "$resources/AppIcon-LICENSE"
 
@@ -66,7 +67,8 @@ cp "$vendor/melismakit/NOTICE" "$resources/MelismaKit-NOTICE"
 archive="$resources/CorrespondingSource.zip"
 /usr/bin/zip -Xq "$archive" Package.swift Build.command Info.plist LICENSE NOTICES.md README.md .gitignore \
     Packaging/{GRDB,MelismaKit}.swift AppAssets/{icon.png,LICENSE} Sources/LyricsAdapter/*.swift \
-    Sources/LyricsAdapter/Covers/default.webp Tests/LyricsAdapterTests/*.swift
+    Sources/StatusLyricsAppKit/*.m Sources/StatusLyricsAppKit/include/*.h \
+    Sources/LyricsAdapter/Covers/default.webp Sources/LyricsAdapter/Resources/*.lproj/*.strings Tests/LyricsAdapterTests/*.swift
 (cd "$sourceRoot"; find Vendor -type f | LC_ALL=C sort | /usr/bin/zip -Xq "$archive" -@)
 
 iconset="$work/AppIcon.iconset"
@@ -76,6 +78,27 @@ for size in 16 32 128 256 512; do
     sips -z "$((size*2))" "$((size*2))" AppAssets/icon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$resources/AppIcon.icns"
+sparkle=""
+if [[ -d "$bin/Sparkle.framework" ]]; then
+    sparkle="$bin/Sparkle.framework"
+elif [[ -d "$PWD/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" ]]; then
+    sparkle="$PWD/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+fi
+if [[ -n "$sparkle" ]]; then
+    frameworks="$staged/Contents/Frameworks"
+    mkdir -p "$frameworks"
+    cp -Rp "$sparkle" "$frameworks/"
+    if ! otool -l "$staged/Contents/MacOS/LyricsAdapter" | grep -q "@executable_path/../Frameworks"; then
+        install_name_tool -add_rpath "@executable_path/../Frameworks" "$staged/Contents/MacOS/LyricsAdapter"
+    fi
+    find "$frameworks/Sparkle.framework" -type d \( -name "*.xpc" -o -name "*.app" \) -print0 | while IFS= read -r -d '' item; do
+        codesign --force --sign - "$item"
+    done
+    if [[ -f "$frameworks/Sparkle.framework/Versions/B/Autoupdate" ]]; then
+        codesign --force --sign - "$frameworks/Sparkle.framework/Versions/B/Autoupdate"
+    fi
+    codesign --force --sign - "$frameworks/Sparkle.framework"
+fi
 codesign --force --sign - "$staged"
 codesign --verify --strict "$staged"
 if [[ -e "$app" || -L "$app" ]]; then

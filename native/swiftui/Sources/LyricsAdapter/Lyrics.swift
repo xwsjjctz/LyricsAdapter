@@ -8,6 +8,7 @@ struct LyricLine: Identifiable, Sendable {
     let text: String
     let words: [LyricWord]
     var end: TimeInterval = 0
+    var estimated = false // Untimed text has a focus-only timeline, not system karaoke timing.
 }
 
 struct LyricWord: Sendable {
@@ -47,7 +48,7 @@ enum Lyrics {
             guard !texts.isEmpty, texts.count <= 20_000 else { return [] }
             let interval = duration > 0 ? duration / Double(texts.count) : 4
             source = texts.enumerated().map {
-                LyricLine(id: $0.offset, time: Double($0.offset) * interval, text: $0.element, words: [])
+                LyricLine(id: $0.offset, time: Double($0.offset) * interval, text: $0.element, words: [], estimated: true)
             }
         }
         source.sort { $0.time < $1.time }
@@ -76,7 +77,8 @@ enum Lyrics {
                 words.append(LyricWord(time: t, text: prefix + text, end: wordEnd))
                 prefix = ""
             }
-            source[i] = LyricLine(id: i, time: start, text: decode(line.text), words: words, end: end)
+            source[i] = LyricLine(id: i, time: start, text: decode(line.text), words: words,
+                                  end: end, estimated: line.estimated)
         }
         return source
     }
