@@ -335,7 +335,7 @@ private struct PlayerSettings: View {
                     Text("动态流光背景")
                     Spacer()
                     Toggle("动态流光背景", isOn: Binding(
-                        get: { player.preferences.flowingBackdrop ?? false },
+                        get: { player.preferences.flowingBackdrop ?? true },
                         set: { player.preferences.flowingBackdrop = $0 }
                     )).labelsHidden()
                 }
@@ -343,7 +343,7 @@ private struct PlayerSettings: View {
                     get: { player.preferences.backdropOpacity ?? 1 },
                     set: { player.preferences.backdropOpacity = $0 }
                 ), 0...1, opacity: true)
-                if player.preferences.flowingBackdrop != true {
+                if player.preferences.flowingBackdrop == false {
                     slider("Focus Mode 背景模糊", $player.preferences.blur, 40...80)
                 }
                 slider("Focus Mode 滚动歌词字号", $player.preferences.lyricSize, 24...40)

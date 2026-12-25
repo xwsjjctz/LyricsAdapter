@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Native artwork layers share the focus aperture and color treatment.
-import SwiftUI
+import AppKit
 import CoreImage
+import SwiftUI
 
 struct FocusBackdrop: View {
     @Environment(Player.self) private var player
 
     let track: Track
     let visible: Bool
+    var transitionOpacity: Double = 1
 
     var body: some View {
+        let userOpacity = player.preferences.backdropOpacity ?? 1
         Group {
-            if player.preferences.flowingBackdrop == true {
+            if player.preferences.flowingBackdrop ?? true {
                 if MelismaFocus.enabled {
                     // Detach MTKView entirely when occluded. Its own idle policy
                     // covers pause/crossfade, but not a fully covered window.
-                    if visible && (player.preferences.backdropOpacity ?? 1) > 0 {
+                    if visible && userOpacity > 0 {
                         MelismaBackdrop(track: track)
                     } else {
                         Color.black
@@ -29,10 +32,17 @@ struct FocusBackdrop: View {
                 }
             }
         }
-        .opacity(player.preferences.backdropOpacity ?? 1)
-        .background(Color.black)
-        .overlay(LinearGradient(colors: [.black.opacity(0.30), .clear, .black.opacity(0.50)],
-                                startPoint: .top, endPoint: .bottom))
+        .opacity(userOpacity * transitionOpacity)
+        .background {
+            if userOpacity < 1 {
+                Color.black.opacity(transitionOpacity)
+            }
+        }
+        .overlay {
+            LinearGradient(colors: [.black.opacity(0.30), .clear, .black.opacity(0.50)],
+                           startPoint: .top, endPoint: .bottom)
+                .opacity(transitionOpacity * transitionOpacity)
+        }
         .allowsHitTesting(false)
     }
 }
@@ -107,6 +117,7 @@ private struct ClassicBackdrop: View {
         .frame(width: size.width, height: size.height)
         .clipped()
         .overlay(.black.opacity(0.45))
+        .compositingGroup()
         .task(id: "\(plan.width):\(plan.height):\(radius):\(track.id)") {
             if paintedID == track.id { try? await Task.sleep(for: .milliseconds(50)) }
             guard !Task.isCancelled,
@@ -147,12 +158,80 @@ private struct ClassicBackdrop: View {
     }
 }
 
+/// Cover-sampled tint used to morph the expanding liquid glass toward the
+/// track's artwork atmosphere before the opaque backdrop finishes settling.
+struct CoverTint: Equatable, Sendable {
+    let red: CGFloat
+    let green: CGFloat
+    let blue: CGFloat
+
+    static let fallback = Self(red: 0.12, green: 0.12, blue: 0.15)
+
+    static func sample(_ image: CGImage) -> Self {
+        let side = 24
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                                      bytesPerRow: side * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return .fallback }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        var buckets = Array(repeating: (w: 0.0, r: 0.0, g: 0.0, b: 0.0), count: 12)
+        var avgR = 0.0, avgG = 0.0, avgB = 0.0, avgW = 0.0
+        for i in stride(from: 0, to: side * side * 4, by: 4) where pixels[i + 3] >= 128 {
+            let a = Double(pixels[i + 3])
+            let r = Double(pixels[i]) / a
+            let g = Double(pixels[i + 1]) / a
+            let b = Double(pixels[i + 2]) / a
+            avgR += r; avgG += g; avgB += b; avgW += 1
+            let high = max(r, g, b), delta = high - min(r, g, b)
+            guard high >= 0.12, delta / high >= 0.18 else { continue }
+            let sector = high == r ? (g - b) / delta : high == g ? (b - r) / delta + 2 : (r - g) / delta + 4
+            let hue = (sector + 6).truncatingRemainder(dividingBy: 6)
+            let index = Int(hue * 2) % 12
+            let weight = (delta / high) * sqrt(high)
+            buckets[index].w += weight
+            buckets[index].r += r * weight
+            buckets[index].g += g * weight
+            buckets[index].b += b * weight
+        }
+        let best = buckets.max(by: { $0.w < $1.w })
+        let r0, g0, b0: Double
+        if let best, best.w > 0 {
+            r0 = best.r / best.w; g0 = best.g / best.w; b0 = best.b / best.w
+        } else if avgW > 0 {
+            r0 = avgR / avgW; g0 = avgG / avgW; b0 = avgB / avgW
+        } else {
+            return .fallback
+        }
+        let luma = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0
+        let boost = 1.45
+        let r = min(1, max(0, luma + (r0 - luma) * boost))
+        let g = min(1, max(0, luma + (g0 - luma) * boost))
+        let b = min(1, max(0, luma + (b0 - luma) * boost))
+        return Self(red: r, green: g, blue: b)
+    }
+
+    func blended(fromDark dark: Bool, progress t: CGFloat) -> NSColor {
+        let p = min(1, max(0, t))
+        let base: CGFloat = dark ? 0 : 1
+        let alpha: CGFloat = 0.30 + 0.12 * p
+        return NSColor(
+            srgbRed: base + (red - base) * p,
+            green: base + (green - base) * p,
+            blue: base + (blue - base) * p,
+            alpha: alpha
+        )
+    }
+}
+
 private struct FlowingArtwork: View {
     @Environment(Player.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     let track: Track
-    @State private var colors = Array(repeating: Color(white: 0.15), count: 9)
+    @State private var sampled: (id: Track.ID, colors: [Color])?
 
     var body: some View {
         // Only this small subtree observes the clock. No animation timer, and
@@ -167,26 +246,49 @@ private struct FlowingArtwork: View {
             [0, x], [x, y], [1, 1 - x],
             [0, 1], [1 - y, 1], [1, 1]
         ]
+        let colors = activeColors
         return MeshGradient(width: 3, height: 3, points: points, colors: colors)
             .saturation(1.6)
             .task(id: track.id) {
-                guard let artwork = await Artwork.shared.image(for: track, pixels: 256), !Task.isCancelled else { return }
-                // Downsample once per song, not once per frame.
-                var pixels = [UInt8](repeating: 0, count: 36)
-                let rendered = pixels.withUnsafeMutableBytes { bytes -> Bool in
-                    guard let context = CGContext(data: bytes.baseAddress, width: 3, height: 3,
-                        bitsPerComponent: 8, bytesPerRow: 12, space: CGColorSpaceCreateDeviceRGB(),
-                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-                    context.interpolationQuality = .high
-                    context.draw(artwork, in: CGRect(x: 0, y: 0, width: 3, height: 3))
-                    return true
+                if let cached = Artwork.shared.cached(track, pixels: 256)
+                    ?? Artwork.shared.cached(track, pixels: 512)
+                    ?? Artwork.shared.cached(track, pixels: 128),
+                   let immediate = Self.sampleMesh(cached) {
+                    sampled = (track.id, immediate)
                 }
-                if rendered {
-                    colors = stride(from: 0, to: pixels.count, by: 4).map { i in
-                        Color(red: Double(pixels[i]) / 255, green: Double(pixels[i + 1]) / 255,
-                              blue: Double(pixels[i + 2]) / 255)
-                    }
+                guard let artwork = await Artwork.shared.image(for: track, pixels: 256), !Task.isCancelled else { return }
+                if let resolved = Self.sampleMesh(artwork) {
+                    sampled = (track.id, resolved)
                 }
             }
+    }
+
+    private var activeColors: [Color] {
+        if let sampled, sampled.id == track.id { return sampled.colors }
+        if let cached = Artwork.shared.cached(track, pixels: 256)
+            ?? Artwork.shared.cached(track, pixels: 512)
+            ?? Artwork.shared.cached(track, pixels: 128),
+           let immediate = Self.sampleMesh(cached) {
+            return immediate
+        }
+        return Array(repeating: Color(white: 0.15), count: 9)
+    }
+
+    private static func sampleMesh(_ artwork: CGImage) -> [Color]? {
+        // Downsample once per song, not once per frame.
+        var pixels = [UInt8](repeating: 0, count: 36)
+        let rendered = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: 3, height: 3,
+                bitsPerComponent: 8, bytesPerRow: 12, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.interpolationQuality = .high
+            context.draw(artwork, in: CGRect(x: 0, y: 0, width: 3, height: 3))
+            return true
+        }
+        guard rendered else { return nil }
+        return stride(from: 0, to: pixels.count, by: 4).map { i in
+            Color(red: Double(pixels[i]) / 255, green: Double(pixels[i + 1]) / 255,
+                  blue: Double(pixels[i + 2]) / 255)
+        }
     }
 }

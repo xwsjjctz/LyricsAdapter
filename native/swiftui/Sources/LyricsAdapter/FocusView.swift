@@ -9,10 +9,11 @@ extension FocusLayout {
     }
 }
 
-/// Only the 450ms / 600ms transition needs a display timeline. The library
+/// Only the 520ms / 600ms transition needs a display timeline. The library
 /// stays outside this subtree, and rapid toggles reverse the existing flight.
 struct PlaybackSurface: View {
     @Environment(Player.self) private var player
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -30,16 +31,19 @@ struct PlaybackSurface: View {
         TimelineView(.animation(paused: !moving)) { _ in
             let frame = FocusFrame(layout: layout, motion: motion,
                                    now: ProcessInfo.processInfo.systemUptime, displayScale: displayScale)
+            let sharedGlass = frame.glass && moving
             ZStack {
                 if !motion.entering || moving {
-                    ControlBar(width: size.width, track: track)
+                    ControlBar(width: size.width, track: track, showGlass: !sharedGlass)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .opacity(frame.glass ? 1 - frame.fade(0, 0.14) : 1)
                         .allowsHitTesting(!player.focus)
                         .accessibilityHidden(player.focus)
+                        .zIndex(sharedGlass ? 1 : 0)
                 }
                 if motion.entering || moving {
-                    FocusView(track: track, frame: frame, controlsVisible: controlsVisible)
+                    FocusView(track: track, frame: frame, controlsVisible: controlsVisible,
+                              ambientDark: colorScheme == .dark)
                         .environment(\.colorScheme, .dark)
                         .frame(width: size.width, height: size.height)
                         .offset(y: frame.drawerY)
@@ -101,14 +105,25 @@ private struct FocusView: View {
     let track: Track
     let frame: FocusFrame
     let controlsVisible: Bool
+    let ambientDark: Bool
     @State private var titleBounds: CGSize = .zero
     @State private var artistWidth: CGFloat = 0
     private var titleHeight: CGFloat { titleBounds.height }
     @State private var zoom = false
     @State private var windowVisible = true
+    @State private var sampledTint: (id: Track.ID, tint: CoverTint)?
 
     private var layout: FocusLayout { frame.layout }
     private var portrait: Bool { layout.portrait }
+    private var coverTint: CoverTint {
+        if let sampledTint, sampledTint.id == track.id { return sampledTint.tint }
+        if let cached = Artwork.shared.cached(track, pixels: 128)
+            ?? Artwork.shared.cached(track, pixels: 256)
+            ?? Artwork.shared.cached(track, pixels: 512) {
+            return CoverTint.sample(cached)
+        }
+        return .fallback
+    }
     private var metadataHeight: CGFloat {
         let title = max(titleHeight, layout.titleSize * 1.2)
         let artist = layout.artistSize * (portrait ? 1.4 : 1.55)
@@ -157,23 +172,37 @@ private struct FocusView: View {
                 MelismaVisibility(visible: $windowVisible).allowsHitTesting(false)
             }
         }
+        .task(id: track.id) {
+            if let cached = Artwork.shared.cached(track, pixels: 128)
+                ?? Artwork.shared.cached(track, pixels: 256)
+                ?? Artwork.shared.cached(track, pixels: 512) {
+                sampledTint = (track.id, CoverTint.sample(cached))
+                return
+            }
+            guard let artwork = await Artwork.shared.image(for: track, pixels: 128), !Task.isCancelled else { return }
+            sampledTint = (track.id, CoverTint.sample(artwork))
+        }
     }
 
     private var background: some View {
         let screen = CGRect(origin: .zero, size: layout.size)
         let aperture = frame.rect(from: layout.bar, to: screen, at: frame.aperture)
-        let radius = frame.glass ? 22 * (1 - frame.fade(frame.handoff, 1)) : 0
+        let radius = frame.glassRadius
         return ZStack(alignment: .topLeading) {
-            if frame.glass && frame.progress < frame.handoff + 0.05 {
-                let glass = frame.rect(from: layout.bar, to: screen, at: min(frame.aperture, frame.reach))
-                Color.clear.frame(width: glass.width, height: glass.height)
-                    .playerGlass(radius: 22, style: .playback)
-                    .position(x: glass.midX, y: glass.midY)
-                    .opacity(frame.fade(0, 0.14) * (1 - frame.fade(frame.handoff, frame.handoff + 0.05)))
+            if frame.glassVisible {
+                Color.clear
+                    .frame(width: aperture.width, height: aperture.height)
+                    .playerGlass(
+                        radius: radius,
+                        style: .playback,
+                        tint: coverTint.blended(fromDark: ambientDark, progress: frame.glassTintMix),
+                        chromeOpacity: frame.glassChromeOpacity
+                    )
+                    .position(x: aperture.midX, y: aperture.midY)
+                    .opacity(frame.glassOpacity)
             }
-            FocusBackdrop(track: track, visible: windowVisible)
+            FocusBackdrop(track: track, visible: windowVisible, transitionOpacity: Double(frame.backdropOpacity))
                 .frame(width: screen.width, height: screen.height)
-                .opacity(frame.backdropOpacity)
                 .mask {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .frame(width: aperture.width, height: aperture.height)

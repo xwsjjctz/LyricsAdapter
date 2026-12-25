@@ -16,7 +16,10 @@ struct MelismaBackdrop: View {
         // Keep the view across track changes for the built-in crossfade. Sample
         // energy on the Metal display loop, not in the SwiftUI body.
         Group {
-            if let image = artwork ?? Artwork.shared.cached(track, pixels: 256) {
+            if let image = artwork
+                ?? Artwork.shared.cached(track, pixels: 256)
+                ?? Artwork.shared.cached(track, pixels: 512)
+                ?? Artwork.shared.cached(track, pixels: 128) {
                 MelismaBackdropView(artwork: image, configuration: config, isPlaying: moving) { [clock = player.clock] in
                     moving ? BackdropAudioEnergy(level: Float(clock.level)) : .zero
                 }

@@ -45,6 +45,7 @@ struct ControlBar: View {
     @Environment(Player.self) private var player
     let width: CGFloat
     let track: Track
+    var showGlass = true
 
     var body: some View {
         let compact = width < 560
@@ -71,7 +72,7 @@ struct ControlBar: View {
         .padding(.leading, 14).padding(.trailing, full ? 12 : 14)
         .offset(y: -0.5)
         .frame(width: min(720, width - 40), height: 72)
-        .playerGlass(radius: 22, style: .playback)
+        .playerGlass(radius: 22, style: .playback, active: showGlass)
         .padding(.bottom, 14)
     }
 }

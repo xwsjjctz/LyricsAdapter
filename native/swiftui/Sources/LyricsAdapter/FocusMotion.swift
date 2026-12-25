@@ -83,7 +83,7 @@ struct FocusControlsIdle {
 }
 
 struct FocusMotion {
-    static let expansion = 0.45
+    static let expansion = 0.52
     static let drawer = 0.6
     static let reveal = 0.7
     static let idle = 1.0
@@ -138,41 +138,43 @@ struct FocusMotion {
 /// A single timeline drives all layers, including on reversal. Only the
 /// background is clipped; the cover and labels have their own flight paths.
 struct FocusFrame {
+    static let glassHandoff: CGFloat = 0.90
+
     let layout: FocusLayout
     let progress: CGFloat
     let glass: Bool
     let factor: CGFloat
-    let reach: CGFloat
-    var handoff: CGFloat { 0.22 + 0.52 * reach }
+    var handoff: CGFloat { Self.glassHandoff }
 
     init(layout: FocusLayout, motion: FocusMotion, now: Double, displayScale: CGFloat) {
         self.layout = layout
         progress = motion.fraction(now)
         glass = motion.glass
         factor = motion.drawerAlpha(now)
-        let panel = layout.bar
-        let w = layout.size.width - panel.width, h = layout.size.height - panel.height
-        let linear = panel.width * h + panel.height * w
-        let budget = 480_000 / max(1, displayScale * displayScale)
-        reach = min(0.4, 2 * budget / (linear + sqrt(linear * linear + 4 * w * h * budget)))
+        _ = displayScale
     }
 
     func fade(_ begin: CGFloat, _ end: CGFloat) -> CGFloat { min(1, max(0, (progress - begin) / (end - begin))) }
-    var travel: CGFloat { glass ? Self.curve(progress, 0.55, 0, 0.36, 1) : 1 }
+    var travel: CGFloat { glass ? Self.curve(progress, 0.45, 0, 0.32, 1) : 1 }
     var drawerY: CGFloat { glass ? 0 : layout.size.height * (1 - Self.curve(progress, 0.4, 0, 0.2, 1)) }
     var backdropOpacity: CGFloat {
-        glass ? Self.curve(fade(0, handoff), 0.42, 0, 0.58, 1) : 0.5 + 0.5 * factor
+        glass ? pow(fade(0.14, handoff), 2.2) : 0.5 + 0.5 * factor
     }
-    var lyricOpacity: CGFloat { glass ? fade(layout.portrait ? 0.64 : 0.51, 0.89) : progress }
-    var controlsOpacity: CGFloat { glass ? fade(layout.portrait ? 0.37 : 0.47, 0.9) : progress }
+    var glassTintMix: CGFloat {
+        glass ? Self.curve(fade(0, handoff), 0.30, 0, 0.45, 1) : 1
+    }
+    var glassRadius: CGFloat {
+        glass ? 22 * (1 - Self.curve(fade(0.30, 1), 0.55, 0, 0.35, 1)) : 0
+    }
+    var glassVisible: Bool { glass && progress < handoff + 0.04 }
+    var glassOpacity: CGFloat { glass ? 1 - fade(handoff, handoff + 0.04) : 0 }
+    var glassChromeOpacity: CGFloat {
+        glass ? 1 - Self.curve(fade(0.25, handoff), 0.4, 0, 0.6, 1) : 0
+    }
+    var lyricOpacity: CGFloat { glass ? fade(layout.portrait ? 0.68 : 0.58, 0.92) : progress }
+    var controlsOpacity: CGFloat { glass ? fade(layout.portrait ? 0.48 : 0.56, 0.92) : progress }
     var aperture: CGFloat {
-        guard glass else { return 1 }
-        if progress < handoff {
-            return reach * Self.curve(progress / handoff, 0.35, 0, 0.7, 0.46)
-        }
-        let slope = 1.8 * reach / handoff
-        let y = 0.26 * slope * (1 - handoff) / (1 - reach)
-        return reach + (1 - reach) * Self.curve(fade(handoff, 1), 0.26, y, 0.24, 1)
+        glass ? Self.curve(progress, 0.28, 0, 0.42, 1) : 1
     }
 
     func rect(from a: CGRect, to b: CGRect, at t: CGFloat) -> CGRect {
