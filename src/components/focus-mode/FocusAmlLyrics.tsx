@@ -10,6 +10,7 @@ import {
 import '@applemusic-like-lyrics/core/style.css';
 import './FocusAmlLyrics.css';
 import type { Track } from '../../types';
+import { AMLL_FONT_FAMILY } from './focusLyricsTrack';
 import { trackToAmlLyricLines } from './amllLyrics';
 import { FocusAmlAnimationBudget } from './focusAmlAnimationBudget';
 import { LANDSCAPE_LYRIC_ANCHOR } from './focusModeScale';
@@ -234,6 +235,7 @@ export default function FocusAmlLyrics({
   previousTrackRef.current = track.id;
 
   const style = useMemo<AmlStyle>(() => ({
+    fontFamily: AMLL_FONT_FAMILY,
     '--amll-lp-font-size': `${fontSize}px`,
     '--focus-amll-line-spacing-adjustment': `${(lineSpacing - 24) / 2}px`,
   }), [fontSize, lineSpacing]);

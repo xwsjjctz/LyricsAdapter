@@ -99,5 +99,7 @@ problems.md
 
 /dist-plugins
 /.ci-music-plugins
+/.codex
+/.pi
 
 /assets/app-icon/live-shot/

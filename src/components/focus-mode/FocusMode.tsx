@@ -17,7 +17,7 @@ import { FOCUS_EXPANSION_MS, useFocusCoverTransition } from './useFocusCoverTran
 import { useSettingValue } from '../../hooks/useSettingValue';
 import { useFocusControlsIdle } from './useFocusControlsIdle';
 import { FOCUS_CONTROLS_IDLE_MS } from './focusControlsIdle';
-import { hasTrackLyrics } from './focusLyricsTrack';
+import { AMLL_FONT_FAMILY, hasTrackLyrics } from './focusLyricsTrack';
 import './FocusModeLayout.css';
 import FocusLyrics from './FocusLyrics';
 import { useWindowVisible } from '../../hooks/useWindowVisible';
@@ -159,9 +159,12 @@ const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean; pre
     };
   }, []);
 
-  // Persist bgBlurTrans to settingsManager when it changes
+  // Only a local change needs persistence. Opening FocusMode or receiving
+  // the settings subscription must not write back and notify every reader.
   useEffect(() => {
-    settingsManager.setBgBlurTrans(bgBlurTrans);
+    if (bgBlurTrans !== settingsManager.getBgBlurTrans()) {
+      void settingsManager.setBgBlurTrans(bgBlurTrans);
+    }
   }, [bgBlurTrans]);
 
   // Register global debug function for background transparency
@@ -333,12 +336,40 @@ FocusModeContent.displayName = 'FocusModeContent';
 
 const readGlassExpansion = () => settingsManager.getFocusGlassExpansion();
 
+// Windows can spend several frames resolving the first bold CJK fallback.
+// Prime only the font cache, not a hidden lyric player or a frame loop.
+let lyricFontReady = false;
+function useWindowsLyricFont(track: Track | null, opening: boolean) {
+  const visible = useWindowVisible();
+  useEffect(() => {
+    if (lyricFontReady || !visible || getDesktopAPI()?.platform !== 'win32'
+        || !window.requestIdleCallback || !settingsManager.getFocusAmlLyricsEnabled()
+        || !hasTrackLyrics(track)) return;
+    if (opening) {
+      // A direct entry before the idle callback runs will load the font itself.
+      lyricFontReady = true;
+      return;
+    }
+    const request = window.requestIdleCallback(() => {
+      if (document.hidden || lyricFontReady) return;
+      const context = document.createElement('canvas').getContext('2d');
+      if (!context) return;
+      const weight = settingsManager.getFocusEnhancedFontEnabled() ? 800 : 700;
+      context.font = `${weight} ${settingsManager.getFocusLyricsFontSize()}px ${AMLL_FONT_FAMILY}`;
+      context.measureText('A歌');
+      lyricFontReady = true;
+    });
+    return () => window.cancelIdleCallback(request);
+  }, [track, opening, visible]);
+}
+
 /**
  * Keep the content mounted just long enough for its exit transition, then
  * unmount the heavy full-screen layers completely. Playback lives outside this
  * component, so releasing FocusMode has no effect on background audio.
  */
 const FocusMode: React.FC<FocusModeProps> = (props) => {
+  useWindowsLyricFont(props.track, props.isVisible);
   const glassExpansion = useSettingValue(readGlassExpansion);
   const exitDuration = glassExpansion ? FOCUS_EXPANSION_MS : BACKDROP_ALPHA_EXIT_DURATION_MS;
   const [shouldMountContent, setShouldMountContent] = useState(props.isVisible);

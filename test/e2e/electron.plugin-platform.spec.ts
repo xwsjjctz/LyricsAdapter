@@ -46,7 +46,13 @@ test('platform packages install, configure and translate in both Focus renderers
   // Lyrics stay untranslated until the Focus Mode button asks the provider.
   const translate=page.getByTestId('focus-translate-button');
   await expect(translate).toHaveAttribute('data-status','idle');await expect(page.getByTestId('lyric-translation')).toHaveCount(0);
-  await translate.click();await expect(translate).toHaveAttribute('data-status','translated');await expect(translate).toHaveAttribute('aria-pressed','true');
+  // Idle Windows controls are disabled. Hover to reveal the bar before
+  // clicking, just as in the Focus Mode animation-budget fixture.
+  const clickTranslate = async () => {
+   await translate.hover();
+   await translate.click();
+  };
+  await clickTranslate();await expect(translate).toHaveAttribute('data-status','translated');await expect(translate).toHaveAttribute('aria-pressed','true');
   await expect(page.getByTestId('lyric-translation').first()).toHaveText('Test translation (zh) · Original one');
   await expect(page.getByTestId('lyric-translation').first()).toBeVisible();
   await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
@@ -56,7 +62,7 @@ test('platform packages install, configure and translate in both Focus renderers
   await page.evaluate(()=>((window as unknown as { electron: Bridge }).electron).ipc.settings.set('la_focus_amll_lyrics_enabled','true'));
   await page.reload();await expect(page.locator('.poster-wall')).toBeVisible();await page.getByRole('button',{name:/Enter Focus Mode/}).click();
   // A reload starts a new session, so the translation is requested again.
-  await expect(page.locator('.amll-lyric-player')).toBeVisible();await page.getByTestId('focus-translate-button').click();
+  await expect(page.locator('.amll-lyric-player')).toBeVisible();await clickTranslate();
   await expect(page.locator('.amll-lyric-player')).toContainText('Test translation (zh) · Original one');
   await expect(page.locator('.focus-expanding-glass')).toHaveCount(0);
   await page.screenshot({path:testInfo.outputPath('focus-amll-parallel-translation.png')});

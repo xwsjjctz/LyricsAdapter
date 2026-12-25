@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useWindowsPanelGlass } from '../ui/LiquidGlass';
 import { useNativeSurface } from '../../hooks/useNativeSurface';
 import { useDocumentDarkMode } from '../../hooks/useNativePalette';
 import { resolveCoverUrl, toCoverThumb } from '../../services/covers/coverUrl';
@@ -16,6 +17,8 @@ export default function PlaylistSwitcher({ items, activeId }: PlaylistSwitcherPr
   const focusRef = useRef<HTMLDivElement>(null);
   const id = useId();
   const open = !!session;
+  const panelRef = useRef<HTMLElement>(null);
+  const glass = useWindowsPanelGlass(panelRef, open, 'switcher');
   const selected = session?.items.findIndex(item => item.id === session.selectedId) ?? -1;
   const label = t('playlistSwitcher.label');
   const hint = session ? t(session.modifier ? 'playlistSwitcher.hint' : 'playlistSwitcher.confirmHint', {
@@ -69,9 +72,10 @@ export default function PlaylistSwitcher({ items, activeId }: PlaylistSwitcherPr
   }
 
   return <div className="playlist-switcher-backdrop" data-controlbar-passthrough onMouseDown={cancel}>
-    <section className="playlist-switcher" role="dialog" aria-modal="true" aria-label={label}
-      style={{ '--switcher-columns': Math.min(session.items.length, 5) } as CSSProperties}
+    <section ref={panelRef} className={'playlist-switcher' + glass.className} role="dialog" aria-modal="true" aria-label={label}
+      style={{ ...glass.style, '--switcher-columns': Math.min(session.items.length, 5) } as CSSProperties}
       data-playlist-switcher data-testid="playlist-switcher" onMouseDown={event => event.stopPropagation()}>
+      {glass.filter}
       <div ref={focusRef} className="playlist-switcher__items" role="listbox" tabIndex={-1}
         aria-label={label} aria-activedescendant={`${id}-${selected}`}>
         {session.items.map((item, index) => <button key={item.id} id={`${id}-${index}`} type="button" role="option"

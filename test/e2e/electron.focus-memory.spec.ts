@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,6 +81,8 @@ test('AMLL uses the animation budget by default and ignores the retired setting'
   try {
     app = await electron.launch({ cwd: tempRoot, args: [
       ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
+      // AMLL requires animation frames even if another window covers this test.
+      ...(process.platform === 'win32' ? ['--disable-backgrounding-occluded-windows'] : []),
       `--user-data-dir=${userData}`, repoRoot,
     ], env });
     const page = await app.firstWindow();
@@ -96,18 +98,9 @@ test('AMLL uses the animation budget by default and ignores the retired setting'
     const lyrics = focus.locator('.amll-lyric-player');
     const staticLines = lyrics.locator('[data-focus-amll-static]');
     const activeLines = lyrics.locator('[class*="_lyricLine"][class*="_active"]');
-    // Settings is a sheet opened from the command palette; the switches live in its focus tab.
-    const runPaletteCommand = async (query: string) => {
-      await expect(page.locator('.poster-wall')).toBeVisible();
-      await page.keyboard.press('ControlOrMeta+K');
-      await expect(page.locator('.command-palette__input')).toBeFocused();
-      await page.keyboard.press('Shift+Tab');
-      await page.locator('.command-palette__input').fill(query);
-      await page.keyboard.press('Enter');
-      await expect(page.locator('.command-palette')).toHaveCount(0);
-    };
     const openFocusSettings = async () => {
-      await runPaletteCommand('settings');
+      await expect(page.locator('.poster-wall')).toBeVisible();
+      await page.keyboard.press('ControlOrMeta+,');
       await expect(page.locator('.settings-sheet')).toBeVisible();
       await page.locator('.settings-sheet__tabs').getByRole('link').nth(3).click();
     };
@@ -116,7 +109,7 @@ test('AMLL uses the animation budget by default and ignores the retired setting'
       await expect(page.locator('.settings-sheet')).toHaveCount(0);
     };
     const memorySwitch = page.locator('[role="switch"][aria-describedby="focus-amll-memory-description"]');
-    const fontSwitch = page.locator('[role="switch"][aria-describedby="focus-enhanced-font-description"]');
+    const fontSwitch = page.getByRole('switch', { name: /FocusMode/i });
     const mainLyric = lyrics.locator('[class*="_lyricMainLine"]').first();
     const cdp = await page.context().newCDPSession(page);
     let layerCount = 0;
@@ -198,8 +191,14 @@ test('AMLL uses the animation budget by default and ignores the retired setting'
     expect(await staticLines.first().evaluate(el => el.getAnimations({ subtree: true })
       .filter(a => a.id === 'float-word' || a.id.startsWith('fade-word-')).length)).toBe(0);
 
-    // Use the actual player intent, audio protocol and media clock, not a mocked RAF.
-    await focus.locator('button').filter({ has: page.getByText('play_arrow', { exact: true }) }).click({ force: true });
+    // Idle Windows controls are disabled. Wake them before clicking instead
+    // of forcing a click through a hidden button during long samples.
+    const clickTransport = async (icon: string) => {
+      const button = focus.locator('button').filter({ has: page.getByText(icon, { exact: true }) });
+      await button.hover();
+      await button.click();
+    };
+    await clickTransport('play_arrow');
     await expect.poll(() => page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentTime)).toBeGreaterThan(3.3);
     await expect.poll(() => activeLines.count()).toBeGreaterThan(0);
     await sample('optimized-playing');
@@ -221,14 +220,14 @@ test('AMLL uses the animation budget by default and ignores the retired setting'
     expect(await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.paused)).toBe(false);
     await sample('optimized-after-seeks');
 
-    await focus.locator('button').filter({ has: page.getByText('pause', { exact: true }) }).click({ force: true });
+    await clickTransport('pause');
     await expect.poll(() => page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.paused)).toBe(true);
     await lyrics.hover();
     await page.mouse.wheel(0, 500);
     await page.waitForTimeout(3_600);
     await expect.poll(() => staticLines.count()).toBeGreaterThan(0);
     await sample('optimized-after-scroll');
-    await focus.locator('button').filter({ has: page.getByText('skip_next', { exact: true }) }).click({ force: true });
+    await clickTransport('skip_next');
     await expect(focus.getByText(songs[1]!.title, { exact: true })).toBeVisible();
     await expect.poll(() => staticLines.count()).toBeGreaterThan(0);
     await sample('optimized-next-track');
@@ -243,7 +242,7 @@ test('AMLL uses the animation budget by default and ignores the retired setting'
     // many frames: those breaks must never acquire the extra word-mask fade.
     const skipNext = focus.locator('button').filter({ has: page.getByText('skip_next', { exact: true }) });
     await expect(skipNext).toBeInViewport({ ratio: 1 });
-    await skipNext.click({ force: true });
+    await clickTransport('skip_next');
     await expect(focus.getByText(songs[2]!.title, { exact: true })).toBeVisible();
     for (const width of [1080, 1200]) {
       await app.evaluate(({ BrowserWindow }, nextWidth) => {
@@ -263,7 +262,7 @@ test('AMLL uses the animation budget by default and ignores the retired setting'
       expect(staysUnfiltered).toBe(true);
     }
     await focus.screenshot({ path: testInfo.outputPath('line-timed-lyrics.png') });
-    await focus.locator('button').filter({ has: page.getByText('skip_previous', { exact: true }) }).click({ force: true });
+    await clickTransport('skip_previous');
     await expect(focus.getByText(songs[1]!.title, { exact: true })).toBeVisible();
     await expect.poll(() => staticLines.count()).toBeGreaterThan(0);
 
@@ -282,6 +281,11 @@ test('AMLL uses the animation budget by default and ignores the retired setting'
       const result = await settings?.getAll();
       return result?.ok ? result.data['la_focus_amll_memory_enabled'] : undefined;
     })).toBe('false');
+    // Do not race the debounced save of the previous (line-timed) track.
+    await expect.poll(async () => {
+      const index = JSON.parse(await readFile(path.join(userData, 'library-index.json'), 'utf8'));
+      return index.settings.localSlot.currentTrackIndex;
+    }).toBe(1);
     await page.reload();
     await expect(page.getByText(songs[0]!.title).first()).toBeVisible();
     await focusToggle.click();
