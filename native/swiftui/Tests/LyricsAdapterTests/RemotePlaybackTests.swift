@@ -51,6 +51,23 @@ final class RemotePlaybackTests: XCTestCase {
     }
 
     @MainActor
+    func testConnectedCloudProvidersAppearAsSeparatePlaylists() throws {
+        let root = try workspace()
+        let player = Player(sessionURL: root.appending(path: "session.json"))
+        defer { player.terminate() }
+        func cloudSong(_ key: String) throws -> RemoteSong {
+            try XCTUnwrap(RemoteSong(library: .cloud, key: key, title: key) { _ in throw CancellationError() })
+        }
+        player.connectCloud(RemotePlaylist([try cloudSong("WebDAV")]), .pan123)
+        player.connectCloud(RemotePlaylist([try cloudSong("Drive")]), .gdrive)
+        XCTAssertEqual(player.catalog.libraryShelves, [.source(.local), .source(.online)])
+        XCTAssertEqual(player.catalog.playlistShelves, [.cloud(.pan123), .cloud(.gdrive)])
+        player.connectCloud(RemotePlaylist(), .pan123)
+        XCTAssertEqual(player.catalog.playlistShelves, [.cloud(.gdrive)])
+        XCTAssertEqual(player.tracks.first?.title, "Drive")
+    }
+
+    @MainActor
     func testLoopbackWebDAVPlaybackSeekSwitchDownloadAndDisconnect() async throws {
         guard let raw = ProcessInfo.processInfo.environment["LYRICSADAPTER_LOOPBACK_PORT"],
               let port = UInt16(raw), port > 0 else {
@@ -73,7 +90,7 @@ final class RemotePlaybackTests: XCTestCase {
             XCTAssertEqual(player.current?.title, song.title)
             try await until(player) { player.playing && player.clock.time > 0.08 && (player.current?.duration ?? 0) > 0 }
             player.browse(.source(.local))
-            XCTAssertEqual(player.active.shelf, .source(.cloud))
+            XCTAssertEqual(player.active.shelf, .cloud(.pan123))
             XCTAssertTrue(player.playing)
             let duration = try XCTUnwrap(player.current?.duration)
             player.seek(duration * 0.55)
@@ -84,7 +101,7 @@ final class RemotePlaybackTests: XCTestCase {
             player.toggle()
             try await until(player) { player.playing }
             player.locate()
-            XCTAssertEqual(player.shelf, .source(.cloud))
+            XCTAssertEqual(player.shelf, .cloud(.pan123))
         }
         let target = root.appending(path: "download." + first.url.pathExtension)
         try await RemoteAudioDownload.save(url: first.url, headers: first.headers, to: target) { _ in }

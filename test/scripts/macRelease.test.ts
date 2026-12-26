@@ -3,12 +3,13 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const require = createRequire(import.meta.url);
 const beforePack = require('../../scripts/checkMacRelease.cjs');
 const { verifyReleaseArtifacts } = require('../../scripts/verifyReleaseArtifacts.cjs');
+const { generateMacUpdateMetadata } = require('../../scripts/generateMacUpdateMetadata.cjs');
 const { version } = require('../../package.json');
 const credentials = { CSC_LINK: 'certificate', CSC_KEY_PASSWORD: 'password', APPLE_ID: 'developer@example.test',
   APPLE_APP_SPECIFIC_PASSWORD: 'app-password', APPLE_TEAM_ID: 'TEAM123456' };
@@ -113,5 +114,37 @@ describe('macOS release prerequisites', () => {
     expect(() => verifyReleaseArtifacts(directory, 'mac')).toThrow('checksum or size mismatch');
     fs.unlinkSync(path.join(directory, 'latest-mac.yml'));
     expect(() => verifyReleaseArtifacts(directory, 'mac')).toThrow();
+  });
+
+  it('generates Electron-compatible latest-mac.yml, blockmap and Ed25519-signed Sparkle appcast.xml', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'la-mac-meta-'));
+    roots.push(directory);
+    const zipName = `LyricsAdapter-${version}-mac-arm64.zip`;
+    const dmgName = `LyricsAdapter-${version}-mac-arm64.dmg`;
+    const zipBytes = Buffer.from('PK\x03\x04swiftui-signed-app-payload'.repeat(1024));
+    const dmgBytes = Buffer.from('dmg-payload'.repeat(512));
+    fs.writeFileSync(path.join(directory, zipName), zipBytes);
+    fs.writeFileSync(path.join(directory, dmgName), dmgBytes);
+
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const result = await generateMacUpdateMetadata({
+      directory,
+      version,
+      buildVersion: version,
+      zipName,
+      dmgName,
+      edPrivateKey: pem,
+    });
+
+    expect(result.edSigned).toBe(true);
+    expect(() => verifyReleaseArtifacts(directory, 'mac')).not.toThrow();
+
+    const appcast = fs.readFileSync(result.appcastPath, 'utf8');
+    expect(appcast).toContain(`<sparkle:shortVersionString>${version}</sparkle:shortVersionString>`);
+    expect(appcast).toContain(`<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>`);
+    const sigMatch = /sparkle:edSignature="([^"]+)"/.exec(appcast);
+    expect(sigMatch?.[1]).toBeTruthy();
+    expect(verify(null, zipBytes, publicKey, Buffer.from(sigMatch![1]!, 'base64'))).toBe(true);
   });
 });

@@ -48,9 +48,11 @@ final class MelismaFocusTests: XCTestCase {
         var preferences = Preferences()
         let wide = MelismaFocus.configuration(layout: desktop, preferences: preferences, reduceMotion: false)
         XCTAssertEqual(wide.layout.focusAnchor, .center)
-        XCTAssertEqual(wide.layout.focusPosition, 0.46)
+        XCTAssertEqual(wide.layout.focusPosition, desktop.lyricAnchor)
         XCTAssertEqual(wide.layout.focusOffset, 0)
         XCTAssertEqual(wide.effects.wordFadeWidth, 0.5)
+        XCTAssertEqual(wide.effects.topEdgeFadeFraction * desktop.lyricFrame.height, 72, accuracy: 0.001)
+        XCTAssertEqual(wide.effects.bottomEdgeFadeFraction * desktop.lyricFrame.height, 72, accuracy: 0.001)
         XCTAssertTrue(wide.effects.isBlurEnabled)
         XCTAssertFalse(wide.effects.forcesLineTiming)
         XCTAssertEqual(wide.behavior.interaction.browseResumeDelay, 3)
@@ -70,6 +72,8 @@ final class MelismaFocusTests: XCTestCase {
         XCTAssertEqual(tall.layout.focusPosition, 0.10)
         XCTAssertEqual(tall.layout.focusOffset, 0)
         XCTAssertEqual(tall.typography.fontSize, 27)
+        XCTAssertEqual(tall.effects.topEdgeFadeFraction * portrait.lyricFrame.height, 24, accuracy: 0.001)
+        XCTAssertEqual(tall.effects.bottomEdgeFadeFraction * portrait.lyricFrame.height, 36, accuracy: 0.001)
         XCTAssertFalse(tall.effects.isBlurEnabled)
         XCTAssertTrue(tall.effects.forcesLineTiming)
         XCTAssertFalse(tall.effects.isGlowEnabled)
@@ -95,6 +99,13 @@ final class MelismaFocusTests: XCTestCase {
         let intro = MelismaSample(clock: clock, playing: true, advanceMS: -250)
         XCTAssertFalse(intro.playing)
         XCTAssertEqual(intro.time, 0)
+    }
+
+    func testLyricMaskCoversOnlyThePortraitFooterThroughTheBottomEdge() {
+        for layout in [portrait, FocusLayout(size: CGSize(width: 394, height: 800))] {
+            XCTAssertEqual(layout.lyricFrame.maxY - layout.lyricFooterOverlap, layout.footer.minY)
+        }
+        XCTAssertEqual(desktop.lyricFooterOverlap, 0)
     }
 
     func testPortraitShieldExpandsToFullMaskedLyricWidth() {

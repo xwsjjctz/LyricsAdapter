@@ -78,8 +78,8 @@ struct CommandPaletteView: View {
 
     private struct PaletteRow: Identifiable {
         enum Content {
-            case source(icon: String, name: String, count: Int)
-            case playlist(playlist: Playlist)
+            case source(icon: String, name: String, count: String)
+            case playlist(Shelf)
             case track(Track)
             case online(OnlineHit, added: Bool, add: () -> Void, download: (PluginQuality) -> Void)
             case showMore
@@ -111,6 +111,23 @@ struct CommandPaletteView: View {
         return value == key ? fallback : value
     }
 
+    private func sourceActions(group: String) -> [PaletteAction] {
+        [
+            PaletteAction("source.local", group, tr("palette.command.switchToLocal", fallback: "切换到本地"),
+                          "internaldrive", "\(player.local.count)", keywords: ["local", "本地"]) {
+                player.browse(.source(.local))
+            },
+            PaletteAction("source.online", group, tr("palette.command.switchToOnline", fallback: "切换到在线"),
+                          "clock.arrow.circlepath", "\(player.catalog.online.tracks.count)", keywords: ["online", "recent", "在线"]) {
+                player.browse(.source(.online))
+            }
+        ]
+    }
+
+    private var manageTitle: String {
+        tr("palette.command.managePlaylists", fallback: "管理歌单显示")
+    }
+
     private var commands: [PaletteAction] {
         let pageGroup = tr("palette.group.pages", fallback: "页面")
         let libraryGroup = tr("palette.group.library", fallback: "曲库")
@@ -127,26 +144,19 @@ struct CommandPaletteView: View {
                           keywords: ["list", "wall", "grid", "列表", "瀑布流"]) {
                 player.preferences.list.toggle()
                 player.focus = false
-            },
-            PaletteAction("source.local", libraryGroup,
-                          tr("palette.command.switchToLocal", fallback: "切换到本地"),
-                          "internaldrive", "\(player.local.count)",
-                          keywords: ["local", "本地"]) { player.browse(.source(.local)) }
+            }
         ]
-        if !player.catalog.cloud.tracks.isEmpty {
-            items.append(
-                PaletteAction("source.cloud", libraryGroup,
-                              tr("palette.command.switchToCloud", fallback: "切换到云端"),
-                              "cloud", "\(player.catalog.cloud.tracks.count)",
-                              keywords: ["cloud", "webdav", "云端"]) { player.browse(.source(.cloud)) }
-            )
-        }
+        items += sourceActions(group: libraryGroup)
         items += [
+            PaletteAction("playlist.manage", libraryGroup, manageTitle, "eye", "›", keepOpen: true,
+                          keywords: ["playlist", "hide", "show", "隐藏", "显示", "歌单"]) {
+                player.panel = .managePlaylists
+            },
             PaletteAction("library.onlineSearch", libraryGroup,
                           tr("menu.onlineSearch", fallback: "在线搜索"), "magnifyingglass",
                           keywords: ["search", "online", "搜索"]) { player.panel = .online },
             PaletteAction("library.importFiles", libraryGroup,
-                          tr("menu.importFiles", fallback: "导入文件"), "plus.square.on.square",
+                          tr("menu.importFiles", fallback: "导入文件"), "plus.rectangle.on.rectangle",
                           shortcutLabel("importMusic"), keywords: ["import", "add", "files", "导入"]) {
                 player.chooseFiles()
             },
@@ -173,19 +183,19 @@ struct CommandPaletteView: View {
         if player.current != nil {
             items += [
                 PaletteAction("playback.locate", playbackGroup,
-                              tr("menu.locateCurrent", fallback: "定位到当前播放"), "scope",
+                              tr("menu.locateCurrent", fallback: "定位到当前播放"), "location.fill",
                               keywords: ["locate", "current", "定位"]) { player.locate() },
                 PaletteAction("playback.focus", playbackGroup,
                               player.focus
                                   ? tr("menu.exitFocus", fallback: "退出专注模式")
                                   : tr("menu.enterFocus", fallback: "进入专注模式"),
-                              "viewfinder", shortcutLabel("toggleFocusMode"),
+                              "arrow.up.left.and.arrow.down.right", shortcutLabel("toggleFocusMode"),
                               keywords: ["focus", "lyrics", "immersive", "专注", "歌词"]) {
                     player.focus.toggle()
                 },
                 PaletteAction("playback.mode", playbackGroup,
                               tr("palette.command.togglePlayMode", fallback: "切换播放顺序"),
-                              player.preferences.mode.symbol,
+                              "repeat",
                               shortcutLabel("togglePlaybackMode"), keepOpen: true,
                               keywords: ["repeat", "shuffle", "mode", "顺序", "循环"]) {
                     player.preferences.mode = player.preferences.mode.next
@@ -202,7 +212,7 @@ struct CommandPaletteView: View {
         items += [
             PaletteAction("appearance.theme", appearanceGroup,
                           tr("settings.appearance.toggle", fallback: "黑白切换"),
-                          light ? "moon.fill" : "sun.max",
+                          light ? "moon" : "sun.max",
                           light ? tr("settings.appearance.light", fallback: "浅色")
                                 : tr("settings.appearance.dark", fallback: "深色"),
                           keepOpen: true,
@@ -225,6 +235,19 @@ struct CommandPaletteView: View {
     }
 
     private var rows: [PaletteRow] {
+        if mode == .managePlaylists {
+            return player.catalog.playlistShelves.compactMap { shelf in
+                let name = player.catalog.title(shelf)
+                guard trimmedQuery.isEmpty || Self.playlistMatches(name, query: trimmedQuery) else { return nil }
+                let hidden = player.preferences.hiddenPlaylists?.contains(shelf) == true
+                let detail = hidden ? tr("palette.state.hidden", fallback: "已隐藏")
+                                    : tr("palette.state.shown", fallback: "显示中")
+                return PaletteRow(id: "visibility:\(shelf)", section: manageTitle, keepOpen: true,
+                                  content: .command(icon: hidden ? "eye.slash" : "eye", name: name, detail: detail)) {
+                    player.togglePlaylistVisibility(shelf)
+                }
+            }
+        }
         if mode == .commands {
             return commands.map { action in
                 PaletteRow(id: "command:\(action.id)", section: action.group, keepOpen: action.keepOpen,
@@ -240,40 +263,25 @@ struct CommandPaletteView: View {
         let onlineSection = tr("palette.section.online", fallback: "在线音乐")
 
         let query = trimmedQuery
-        if query.isEmpty {
-            var result: [PaletteRow] = [
-                PaletteRow(id: "source:\(Library.local.rawValue)", section: librarySection, keepOpen: false,
-                           content: .source(icon: "internaldrive",
-                                            name: tr("palette.command.switchToLocal", fallback: "切换到本地"),
-                                            count: player.local.count)) {
-                    player.browse(.source(.local))
-                    player.panel = nil
-                }
-            ]
-            if !player.catalog.cloud.tracks.isEmpty {
-                result.append(
-                    PaletteRow(id: "source:\(Library.cloud.rawValue)", section: librarySection, keepOpen: false,
-                               content: .source(icon: "cloud",
-                                                name: tr("palette.command.switchToCloud", fallback: "切换到云端"),
-                                                count: player.catalog.cloud.tracks.count)) {
-                        player.browse(.source(.cloud))
-                        player.panel = nil
-                    }
-                )
-            }
-            result += player.catalog.playlists.map { playlist in
-                PaletteRow(id: "playlist:\(playlist.id.uuidString)", section: playlistSection, keepOpen: false,
-                           content: .playlist(playlist: playlist)) {
-                    player.browse(.playlist(playlist.id))
-                    player.panel = nil
-                }
-            }
-            return result
+        let playlistMatches = player.visiblePlaylistShelves.filter {
+            query.isEmpty || Self.playlistMatches(player.catalog.title($0), query: query)
         }
-
+        func playlistRow(_ shelf: Shelf) -> PaletteRow {
+            PaletteRow(id: "playlist:\(shelf)", section: playlistSection, keepOpen: false,
+                       content: .playlist(shelf)) { player.browse(shelf) }
+        }
+        if query.isEmpty {
+            let sources = sourceActions(group: librarySection).map { action in
+                PaletteRow(id: action.id, section: librarySection, keepOpen: false,
+                           content: .source(icon: action.icon, name: action.name, count: action.detail),
+                           run: action.run)
+            }
+            return sources + playlistMatches.map(playlistRow)
+        }
         let localMatches = player.catalog.local.filter { $0.matches(query) }
-        let cloudMatches = player.catalog.cloud.tracks.filter { $0.matches(query) }
-        let playlistMatches = player.catalog.playlists.filter { Self.playlistMatches($0, query: query) }
+        let cloudMatches = player.catalog.cloudShelves.flatMap { shelf in
+            player.catalog.tracks(shelf).filter { $0.matches(query) }.map { (shelf, $0) }
+        }
 
         let localShown = Array(localMatches.prefix(libraryLimit))
         let cloudShown = Array(cloudMatches.prefix(libraryLimit))
@@ -286,19 +294,13 @@ struct CommandPaletteView: View {
                 playLibraryTrack(track)
             }
         }
-        result += cloudShown.map { track in
-            PaletteRow(id: "cloud:\(track.id)", section: cloudSection, keepOpen: false,
+        result += cloudShown.map { shelf, track in
+            PaletteRow(id: "cloud:\(shelf):\(track.id)", section: cloudSection, keepOpen: false,
                        content: .track(track)) {
-                playLibraryTrack(track)
+                playLibraryTrack(track, shelf: shelf)
             }
         }
-        result += playlistShown.map { playlist in
-            PaletteRow(id: "playlist:\(playlist.id.uuidString)", section: playlistSection, keepOpen: false,
-                       content: .playlist(playlist: playlist)) {
-                player.browse(.playlist(playlist.id))
-                player.panel = nil
-            }
-        }
+        result += playlistShown.map(playlistRow)
         result += onlineHits.map { hit in
             PaletteRow(id: "online:\(hit.key)", section: onlineSection, keepOpen: false,
                        content: .online(hit, added: addedKeys.contains(hit.key),
@@ -370,27 +372,39 @@ struct CommandPaletteView: View {
 
     private var header: some View {
         HStack {
-            Picker(tr("palette.modeLabel", fallback: "搜索模式"),
-                   selection: Binding(get: { mode }, set: { player.panel = $0 })) {
-                Text(tr("palette.library", fallback: "音乐库")).tag(Panel.music)
-                Text(tr("palette.commands", fallback: "功能")).tag(Panel.commands)
+            if mode == .managePlaylists {
+                Button { player.panel = .commands } label: {
+                    Label(tr("palette.commands", fallback: "功能"), systemImage: "chevron.left")
+                }
+                .buttonStyle(.plain).focusable(false)
+                Spacer()
+                Text("Esc").font(.system(size: 11)).foregroundStyle(.tertiary)
+            } else {
+                PaletteModeControl(labels: [tr("palette.library", fallback: "音乐库"), tr("palette.commands", fallback: "功能")],
+                                   selected: mode == .music ? 0 : 1) { player.panel = $0 == 0 ? .music : .commands }
+                    .fixedSize()
+                    .accessibilityLabel(tr("palette.modeLabel", fallback: "搜索模式"))
+                Spacer()
+                Text(tr("palette.switchMode", fallback: "⇥ 切换模式")).font(.system(size: 11)).foregroundStyle(.tertiary)
             }
-            .labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(minWidth: 116)
-            .fixedSize(horizontal: true, vertical: false)
-            Spacer()
-            Text(tr("palette.switchMode", fallback: "⇥ 切换模式")).font(.caption).foregroundStyle(.tertiary)
         }
         .frame(height: 22).padding(.leading, 12).padding(.trailing, 16).padding(.top, 10)
+    }
+
+    private var searchPrompt: String {
+        switch mode {
+        case .managePlaylists: tr("palette.searchPlaylists", fallback: "搜索歌单")
+        case .music: tr("palette.searchAll", fallback: "搜索歌曲、歌手、专辑或歌单")
+        default: tr("palette.searchCommands", fallback: "搜索功能")
+        }
     }
 
     private var searchField: some View {
         let isEnglish = L10n.resolvedLanguage(for: player.language) == .en
         return HStack(spacing: 10) {
-            Image(systemName: mode == .music ? "magnifyingglass" : "bolt").foregroundStyle(.secondary)
-            TextField(mode == .music
-                          ? tr("palette.searchAll", fallback: "搜索歌曲、歌手、专辑或歌单")
-                          : tr("palette.searchCommands", fallback: "搜索功能"),
-                      text: $query)
+            Image(playerSymbol: mode == .commands ? "bolt" : "magnifyingglass", size: 16, weight: .medium)
+                .foregroundStyle(.secondary).frame(width: 20, height: 20)
+            TextField(searchPrompt, text: $query)
                 .font(.system(size: 17)).textFieldStyle(.plain).focused($searching)
                 .onSubmit {
                     let currentRows = rows
@@ -443,7 +457,7 @@ struct CommandPaletteView: View {
 
     private func sectionHeader(_ title: String, loading: Bool = false) -> some View {
         HStack(spacing: 6) {
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
             if loading {
                 ProgressView().controlSize(.mini)
             }
@@ -475,11 +489,9 @@ struct CommandPaletteView: View {
                 .buttonStyle(.plain).focusable(false)
 
                 Button(action: add) {
-                    Image(systemName: added ? "checkmark" : "plus")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(added ? Color.accentColor : Color.secondary)
+                    Image(playerSymbol: added ? "checkmark" : "plus", size: 13, weight: .semibold)
+                        .foregroundStyle(.secondary)
                         .frame(width: 26, height: 26)
-                        .background(Color.primary.opacity(added ? 0.10 : 0.06), in: .rect(cornerRadius: 6))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).focusable(false)
@@ -490,7 +502,7 @@ struct CommandPaletteView: View {
                 )
             }
             .padding(.horizontal, 10).frame(height: 40)
-            .background(Color.accentColor.opacity(isSelected ? 0.22 : 0), in: .rect(cornerRadius: 8))
+            .background(Color.accentColor.opacity(isSelected ? 0.22 : 0), in: .rect(cornerRadius: 10))
             .padding(.horizontal, 6).padding(.vertical, 2)
             .contentShape(Rectangle())
             .onHover { if $0 { selection = index } }
@@ -505,7 +517,7 @@ struct CommandPaletteView: View {
             Button { activate(row) } label: {
                 rowContent(row.content)
                     .padding(.horizontal, 10).frame(height: 40)
-                    .background(Color.accentColor.opacity(isSelected ? 0.22 : 0), in: .rect(cornerRadius: 8))
+                    .background(Color.accentColor.opacity(isSelected ? 0.22 : 0), in: .rect(cornerRadius: 10))
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .contentShape(Rectangle())
             }
@@ -522,21 +534,15 @@ struct CommandPaletteView: View {
                 iconBadge(icon)
                 Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Spacer()
-                Text("\(count)").foregroundStyle(.secondary)
-            case let .playlist(playlist):
-                if let first = player.catalog.tracks(.playlist(playlist.id)).first {
-                    Cover(track: first, pixels: 128)
-                        .frame(width: 28, height: 28)
-                        .clipShape(.rect(cornerRadius: 6))
-                } else {
-                    iconBadge("music.note.list")
-                }
-                Text(playlist.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Text(count).font(.system(size: 11)).foregroundStyle(.tertiary)
+            case let .playlist(shelf):
+                ShelfArtwork(shelf: shelf).frame(width: 28, height: 28).clipShape(.rect(cornerRadius: 6, style: .continuous))
+                Text(player.catalog.title(shelf)).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Spacer()
-                Text("\(playlist.ids.count)").monospacedDigit().foregroundStyle(.secondary)
+                Text("\(player.catalog.count(shelf))").font(.system(size: 11)).foregroundStyle(.tertiary)
             case let .track(track):
                 Cover(track: track, pixels: 128).frame(width: 28, height: 28)
-                    .clipShape(.rect(cornerRadius: 6))
+                    .clipShape(.rect(cornerRadius: 6, style: .continuous))
                 VStack(alignment: .leading, spacing: 0) {
                     Text(track.title).font(.system(size: 13, weight: .medium)).frame(height: 17)
                     let subtitle = [track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -555,7 +561,13 @@ struct CommandPaletteView: View {
                 Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Spacer()
                 if !detail.isEmpty {
-                    Text(detail).foregroundStyle(.secondary)
+                    if Int(detail) != nil {
+                        Text(detail).font(.system(size: 11)).foregroundStyle(.tertiary)
+                    } else {
+                        Text(detail).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 6).frame(height: 18)
+                            .background(Color.primary.opacity(0.08), in: .rect(cornerRadius: 5))
+                    }
                 }
             case .online:
                 EmptyView()
@@ -564,34 +576,13 @@ struct CommandPaletteView: View {
     }
 
     private func iconBadge(_ symbol: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 15))
+        Image(playerSymbol: symbol, size: 15)
             .foregroundStyle(.secondary).frame(width: 28, height: 28)
-            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 6))
+            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 6, style: .continuous))
     }
 
     private func onlineCover(_ url: URL?) -> some View {
-        Group {
-            if let url {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        onlinePlaceholder
-                    }
-                }
-            } else {
-                onlinePlaceholder
-            }
-        }
-        .frame(width: 28, height: 28)
-        .clipShape(.rect(cornerRadius: 6))
-    }
-
-    private var onlinePlaceholder: some View {
-        Image(systemName: "music.note").font(.system(size: 13))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.primary.opacity(0.06))
+        RemoteCover(url: url).frame(width: 28, height: 28).clipShape(.rect(cornerRadius: 6, style: .continuous))
     }
 
     private func activate(_ row: PaletteRow) {
@@ -599,9 +590,9 @@ struct CommandPaletteView: View {
         row.run()
     }
 
-    private func playLibraryTrack(_ track: Track) {
-        if !player.tracks.contains(where: { $0.id == track.id }) {
-            player.browse(.source(track.library))
+    private func playLibraryTrack(_ track: Track, shelf: Shelf = .source(.local)) {
+        if player.shelf != shelf || !player.tracks.contains(where: { $0.id == track.id }) {
+            player.browse(shelf)
             player.setFilter(GroupFilter())
         }
         player.panel = nil
@@ -714,10 +705,10 @@ struct CommandPaletteView: View {
         onlineShownQuery = queryText
     }
 
-    private static func playlistMatches(_ playlist: Playlist, query: String) -> Bool {
-        if playlist.name.localizedStandardContains(query) { return true }
+    private static func playlistMatches(_ name: String, query: String) -> Bool {
+        if name.localizedStandardContains(query) { return true }
         guard query.first?.isASCII == true,
-              let pinyin = playlist.name.applyingTransform(.toLatin, reverse: false) else { return false }
+              let pinyin = name.applyingTransform(.toLatin, reverse: false) else { return false }
         let syllables = pinyin.split(separator: " ")
         return syllables.joined().localizedStandardContains(query)
             || String(syllables.compactMap(\.first)).localizedStandardContains(query)
@@ -740,5 +731,38 @@ struct CommandPaletteView: View {
             return StreamRequest(url: stream.url, headers: stream.headers, quality: stream.quality,
                                  lyrics: { try await service.lyrics(pluginID: pluginID, songmid: mid).fields })
         }
+    }
+}
+
+// Match the native Electron panel's small AppKit segments and leave first
+// responder with the search field when switching modes.
+private struct PaletteModeControl: NSViewRepresentable {
+    let labels: [String]
+    let selected: Int
+    let select: (Int) -> Void
+
+    final class Coordinator: NSObject {
+        var select: ((Int) -> Void)?
+        @objc func changed(_ control: NSSegmentedControl) { select?(control.selectedSegment) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: context.coordinator,
+                                         action: #selector(Coordinator.changed(_:)))
+        control.controlSize = .small
+        control.refusesFirstResponder = true
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.select = select
+        for (index, label) in labels.enumerated() { control.setLabel(label, forSegment: index) }
+        control.selectedSegment = selected
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSegmentedControl, context: Context) -> CGSize? {
+        CGSize(width: nsView.intrinsicContentSize.width, height: 22)
     }
 }

@@ -94,7 +94,7 @@ final class AppUpdater {
 
     private static let automaticChecksDefaultsKey = "appUpdater.automaticallyChecksForUpdates"
     private static let automaticDownloadsDefaultsKey = "appUpdater.automaticallyDownloadsUpdates"
-    private static let fallbackVersion = "0.3.0"
+    private static let fallbackVersion = "0.7.4"
 
     static let shared = AppUpdater()
 
@@ -390,6 +390,7 @@ struct AppUpdaterSettingsSection: View {
                     Spacer(minLength: 0)
                     Toggle(autoCheckTitle, isOn: $updater.automaticallyChecksForUpdates)
                         .labelsHidden()
+                        .controlSize(.small)
                         .accessibilityLabel(autoCheckTitle)
                 }
 
@@ -399,6 +400,7 @@ struct AppUpdaterSettingsSection: View {
                     Spacer(minLength: 0)
                     Toggle(autoDownloadTitle, isOn: $updater.automaticallyDownloadsUpdates)
                         .labelsHidden()
+                        .controlSize(.small)
                         .disabled(!updater.automaticallyChecksForUpdates)
                         .accessibilityLabel(autoDownloadTitle)
                 }

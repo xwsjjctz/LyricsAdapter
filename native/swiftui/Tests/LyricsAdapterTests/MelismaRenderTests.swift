@@ -25,7 +25,7 @@ final class MelismaRenderTests: XCTestCase {
         }
         controller.install(document: MelismaFocus.document(lines, duration: 6), time: 1.3, hostTime: 0)
         let first = try XCTUnwrap(view.render(at: 1).groups.first)
-        XCTAssertEqual(first.y + first.height / 2, desktop.lyricFrame.height * 0.46, accuracy: 0.5)
+        XCTAssertEqual(first.y + first.height / 2, desktop.lyricFrame.height * desktop.lyricAnchor, accuracy: 0.5)
         XCTAssertEqual(view.seekTime(forGroup: 0), 1)
         controller.synchronize(time: 1.4, playing: false, seek: true, hostTime: 2)
         let end = try XCTUnwrap(view.render(at: 2).groups.first)

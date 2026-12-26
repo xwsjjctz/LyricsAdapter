@@ -49,7 +49,7 @@ struct LibraryView: View {
                     .accessibilityHidden(page != requested)
                     .transition(.identity)
             }
-            LocateCurrentButton(page: requested, viewport: viewport(requested), width: size.width)
+            LocateCurrentButton(page: requested, viewport: viewport(requested), layout: LibraryListLayout(window: size))
                 .zIndex(2)
         }
         .clipped()
@@ -127,11 +127,14 @@ struct LibraryView: View {
                                 Button("导入文件") { player.chooseFiles() }.buttonStyle(.borderedProminent)
                                 Button("导入文件夹") { player.chooseFiles(directory: true) }
                             }
-                        } else if player.shelf == .source(.cloud) {
-                            Text("云端曲库为空").font(.title2.bold())
-                            Button("连接 WebDAV") { player.panel = .settings }.buttonStyle(.borderedProminent)
+                        } else if case let .provider(id) = player.shelf, player.loadingSongs == id {
+                            ProgressView("正在加载歌单…")
+                        } else if case let .provider(id) = player.shelf, player.failedSongs == id {
+                            Text("无法加载歌单，请检查网络或登录状态")
+                            Button("重试") { player.retryPlaylistSongs() }
                         } else if player.shelf == .source(.online) {
                             Text("在线音乐").font(.title2.bold())
+                            if !page.list || !layout.landscape { PlaylistFailures() }
                             Button("在线搜索") { player.panel = .online }.buttonStyle(.borderedProminent)
                         } else {
                             Text("此歌单还没有曲目").font(.title2.bold())
@@ -252,7 +255,7 @@ private struct TrackBrowser: View {
             }
             .padding(.top, layout.titleBar)
             .padding(.horizontal, banner ? layout.inset : 0)
-            .frame(maxWidth: banner && layout.landscape ? 1200 : .infinity)
+            .frame(maxWidth: banner && layout.landscape ? LibraryListLayout.maxListWidth : .infinity)
             .frame(maxWidth: .infinity)
             .background(alignment: .top) {
                 if banner, layout.landscape, let first = songs.first {
@@ -308,7 +311,9 @@ private struct TrackBrowser: View {
                 if page.list {
                     ForEach(songs.indices, id: \.self) { index in
                         entry(index: index) {
-                            TrackRow(song: songs[index], next: index + 1 < songs.count ? songs[index + 1] : nil,
+                            TrackRow(song: songs[index],
+                                     previous: index > 0 ? songs[index - 1] : nil,
+                                     next: index + 1 < songs.count ? songs[index + 1] : nil,
                                      layout: layout).libraryCue(.row(songs[index].id))
                         }
                     }
@@ -410,6 +415,7 @@ private struct TrackRow: View {
     @Environment(\.libraryColors) private var colors
     @State private var hovered = false
     let song: Track
+    let previous: Track?
     let next: Track?
     let layout: LibraryListLayout
 
@@ -421,7 +427,7 @@ private struct TrackRow: View {
         let selected = marked(song)
         let current = selected && !player.selecting
         let divider = !selected && !hovered && !(next.map(marked) ?? false)
-        let shape = RoundedRectangle(cornerRadius: 8)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return Button { player.activate(song) } label: {
             HStack(spacing: layout.columnGap) {
                 HStack(spacing: LibraryListLayout.coverGap) {
@@ -434,7 +440,7 @@ private struct TrackRow: View {
                 }
                 Group {
                     if player.selecting {
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle").font(.title3)
+                        TrackSelectionMark(selected: selected)
                     } else {
                         Text(song.duration.timestamp).monospacedDigit()
                             .foregroundStyle(current ? Color.white.opacity(0.8) : colors.muted)
@@ -457,8 +463,10 @@ private struct TrackRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusable(false)
+        .accessibilityAddTraits(player.selecting && selected ? .isSelected : [])
         .overlay(alignment: .top) {
-            if hovered && !selected {
+            // Only cover a divider, never the previous row's playing or selection highlight.
+            if hovered && !selected && !(previous.map(marked) ?? false) {
                 colors.surface.frame(height: 1).offset(y: -1).allowsHitTesting(false)
             }
         }
@@ -518,14 +526,26 @@ private struct GroupBrowser: View {
     }
 }
 
+/// The list and wall share a 22 pt Material Symbols box with an 18 pt circle.
+private struct TrackSelectionMark: View {
+    let selected: Bool
+    var body: some View {
+        Image(systemName: selected ? "checkmark.circle" : "circle")
+            .resizable().fontWeight(.regular)
+            .frame(width: 18, height: 18)
+            .frame(width: 22, height: 22)
+            .accessibilityHidden(true)
+    }
+}
+
 private struct SelectionBadge: View {
     let selected: Bool
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.opacity(selected ? 0 : 0.4)
             if selected { Rectangle().strokeBorder(.pink, lineWidth: 3) }
-            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                .font(.title2).foregroundStyle(.white).shadow(radius: 4).padding(10)
+            TrackSelectionMark(selected: selected)
+                .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 4, y: 1).padding(8)
         }.allowsHitTesting(false)
     }
 }
@@ -593,6 +613,7 @@ private struct Poster: View {
             withAnimation(.easeOut(duration: 0.42)) { hovering = inside }
         }
         .accessibilityLabel("\(player.selecting ? "选择" : "播放") \(track.title) · \(track.artist)")
+        .accessibilityAddTraits(player.selecting && player.selection.contains(track.id) ? .isSelected : [])
     }
 }
 
@@ -613,7 +634,8 @@ private struct LocateCurrentButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let page: BrowserPage
     let viewport: LibraryViewport
-    let width: CGFloat
+    let layout: LibraryListLayout
+    private var width: CGFloat { layout.window.width }
 
     private var shouldShow: Bool {
         guard let current = player.current else { return false }
@@ -663,8 +685,8 @@ private struct LocateCurrentButton: View {
                 Button {
                     player.locate()
                 } label: {
-                    Image(systemName: "location.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                    Image(systemName: "scope")
+                        .resizable().frame(width: 16, height: 16)
                         .foregroundStyle(.primary)
                         .frame(width: 38, height: 38)
                         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -677,7 +699,7 @@ private struct LocateCurrentButton: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .padding(.trailing, 24)
+        .padding(.trailing, page.list ? layout.locateInset(banner: page.route.filter.grouping == .all) : 24)
         .padding(.bottom, player.selecting ? 168 : 110)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: show)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: player.selecting)

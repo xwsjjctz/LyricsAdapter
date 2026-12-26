@@ -8,14 +8,14 @@ struct PlayerPanel: View {
 
     var body: some View {
         let maxHeight = min(560, size.height * 0.72)
-        let palette = panel == .music || panel == .commands
+        let palette = panel.isPalette
         ZStack(alignment: .top) {
-            Color.black.opacity(0.24).onTapGesture { player.panel = nil }
+            Color.black.opacity(palette ? 0.18 : 0.24).onTapGesture { player.panel = nil }
             Group {
                 switch panel {
                 case .settings: PlayerSettings(width: min(640, size.width - 32))
                 case .online: OnlineSearchPanel()
-                case .music, .commands:
+                case .music, .commands, .managePlaylists:
                     CommandPaletteView(mode: panel, maxHeight: maxHeight,
                                        shortcutLabel: { player.shortcuts.display(forActionID: $0) })
                 case .credits: CreditsView()
@@ -24,7 +24,7 @@ struct PlayerPanel: View {
             .scrollIndicators(.never)
             .frame(width: min(640, size.width - 32), height: palette ? nil : maxHeight)
             .playerGlass(radius: 22, style: .panel)
-            .padding(.top, size.height * 0.14)
+            .padding(.top, floor(size.height * 0.14))
         }
     }
 }
@@ -78,14 +78,6 @@ private struct PlayerSettings: View {
                 VStack(alignment: .leading, spacing: 26) {
                     group(.general) {
                         SettingsCard {
-                            Button { player.panel = .credits } label: {
-                                HStack {
-                                    Text(tr("settings.about"))
-                                    Spacer()
-                                    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-                                    Text("LyricsAdapter v\(version ?? "0.3.0")").foregroundStyle(.tertiary)
-                                }.contentShape(Rectangle())
-                            }.buttonStyle(.plain)
                             HStack(spacing: 12) {
                                 Text(tr("settings.language"))
                                 Spacer()
@@ -97,9 +89,23 @@ private struct PlayerSettings: View {
                                 }
                                 .labelsHidden().pickerStyle(.menu).fixedSize()
                             }
+                            Button { player.panel = .credits } label: {
+                                HStack {
+                                    Text(tr("settings.about"))
+                                    Spacer()
+                                    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                                    Text("LyricsAdapter v\(version ?? "0.7.4")").foregroundStyle(.tertiary)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain)
                         }
                         AppUpdaterSettingsSection(language: player.language)
                     }
+                    group(.plugins) { PluginSettingsView(language: player.language) }
+                    group(.cloud) {
+                        CloudSettingsView(state: cloudSettings, language: player.language,
+                                          onConnectCloud: player.connectCloud)
+                    }
+                    group(.experimental) { focusSettings }
                     group(.shortcuts) {
                         ShortcutSettingsView(
                             preferences: Binding(get: { player.shortcuts }, set: { player.shortcuts = $0 }),
@@ -108,12 +114,6 @@ private struct PlayerSettings: View {
                             onRecordingChanged: { player.recordingShortcut = $0 }
                         )
                     }
-                    group(.plugins) { PluginSettingsView(language: player.language) }
-                    group(.cloud) {
-                        CloudSettingsView(state: cloudSettings, language: player.language,
-                                          onConnectCloud: player.connectCloud)
-                    }
-                    group(.experimental) { focusSettings }
                 }
                 .font(.system(size: 13)).toggleStyle(.switch)
                 .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 22)
@@ -171,7 +171,7 @@ private struct PlayerSettings: View {
                     Toggle(tr("settings.focusMode.glassExpansion"), isOn: Binding(
                         get: { player.preferences.glassExpansion ?? true },
                         set: { player.preferences.glassExpansion = $0 }
-                    )).labelsHidden()
+                    )).labelsHidden().controlSize(.small)
                 }
                 HStack {
                     Text(tr("settings.focusMode.flowingBackdrop"))
@@ -179,7 +179,7 @@ private struct PlayerSettings: View {
                     Toggle(tr("settings.focusMode.flowingBackdrop"), isOn: Binding(
                         get: { player.preferences.flowingBackdrop ?? true },
                         set: { player.preferences.flowingBackdrop = $0 }
-                    )).labelsHidden()
+                    )).labelsHidden().controlSize(.small)
                 }
                 slider(tr("settings.focusMode.backdropOpacity"), Binding(
                     get: { player.preferences.backdropOpacity ?? 1 },

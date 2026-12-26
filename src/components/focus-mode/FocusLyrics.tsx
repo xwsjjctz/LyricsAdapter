@@ -2,6 +2,7 @@ import { lazy, Suspense, type MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Track } from '../../types';
 import FocusLegacyLyrics from './FocusLegacyLyrics';
+import { LANDSCAPE_LYRIC_ANCHOR } from './focusModeScale';
 import { hasTrackLyrics } from './focusLyricsTrack';
 import './FocusLyrics.css';
 
@@ -18,6 +19,7 @@ export interface FocusLyricsProps {
   isVisible: boolean;
   useAmlLyrics: boolean;
   portrait?: boolean;
+  landscapeAnchor?: number;
   fontSize: number;
   lineSpacing: number;
   inactiveBlur: number;
@@ -37,6 +39,7 @@ export default function FocusLyrics({
   isVisible,
   useAmlLyrics,
   portrait = false,
+  landscapeAnchor = LANDSCAPE_LYRIC_ANCHOR,
   fontSize,
   lineSpacing,
   inactiveBlur,
@@ -91,6 +94,7 @@ export default function FocusLyrics({
           isPlaying={isPlaying}
           isVisible={isVisible}
           portrait={portrait}
+          landscapeAnchor={landscapeAnchor}
           fontSize={fontSize}
           lineSpacing={lineSpacing}
           inactiveBlur={inactiveBlur}
@@ -108,6 +112,7 @@ export default function FocusLyrics({
             isPlaying={isPlaying}
             isVisible={isVisible}
             portrait={portrait}
+            landscapeAnchor={landscapeAnchor}
             fontSize={fontSize}
             lineSpacing={lineSpacing}
             inactiveBlur={inactiveBlur}

@@ -180,8 +180,7 @@ describe('LibraryView unified empty states', () => {
     expect(container.querySelector('.library-track-header')).toBeInTheDocument();
     const fab = container.querySelector('.library-locate-fab');
     expect(fab).toBeInTheDocument();
-    expect(fab).toHaveClass('right-16', 'sm:right-6');
-    expect(fab).not.toHaveClass('right-28');
+    expect(fab?.parentElement).toBe(container.querySelector('.library-track-scroll-shell'));
   });
 
   it('shares the wall toolbar and selection marks without replacing the locate button', () => {

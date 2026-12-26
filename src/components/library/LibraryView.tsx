@@ -690,6 +690,20 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
     }
   }, [currentTrackId, showLocateButton, isCurrentTrackVisible]);
 
+  // Anchor to the non-scrolling song pane, including in the artist/album browser.
+  const locateButton = activeTracks.length > 0 &&
+    ((showLocateButton && currentTrackInFilteredIndex >= 0) || (dataSource !== activeSlotId && currentTrackId)) && (
+      <button
+        type="button"
+        onClick={handleLocateToCurrentTrack}
+        className={`library-locate-fab${inlineFab ? ' library-locate-fab--inline' : ''} absolute w-9 h-9 shadow-md flex items-center justify-center transition-colors z-30 animate-fadeIn`}
+        style={{ bottom: `clamp(0px, ${bottomInset + 24}px, 100% - 2.25rem)` }}
+        aria-label={t('library.locateToCurrent')}
+      >
+        <span className="material-symbols-rounded text-lg">my_location</span>
+      </button>
+    );
+
   const trackPane = (
     <div className="library-track-pane relative isolate flex min-w-0 flex-1 flex-col" data-slot-content>
       {/* Reserve only the desktop window controls; the list has no outer padding. */}
@@ -843,6 +857,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
               </div>
             )}
           </div>
+          {locateButton}
           <LibraryOverlayScrollbar
             scrollRef={scrollContainerRef}
             contentHeight={totalHeight + bottomInset}
@@ -976,6 +991,7 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
                   </div>
                 )}
               </div>
+              {locateButton}
               <LibraryOverlayScrollbar
                 scrollRef={scrollContainerRef}
                 contentHeight={totalHeight + bottomInset}
@@ -1011,18 +1027,6 @@ const LibraryView: React.FC<LibraryViewProps> = memo(({
           onRemove={trackActions.requestBatchDelete}
           onDone={finishSelection}
         />
-      )}
-
-      {activeTracks.length > 0 && ((showLocateButton && currentTrackInFilteredIndex >= 0) || (dataSource !== activeSlotId && currentTrackId)) && (
-        <button
-          onClick={handleLocateToCurrentTrack}
-          // 粗粝风（inline）按钮 hover 不变阴影/底色，保持稳定外观；样式见 ui.css 的 .library-locate-fab
-          className={`library-locate-fab${inlineFab ? ' library-locate-fab--inline' : ''} absolute right-16 ${isSelecting ? '' : 'sm:right-6'} w-9 h-9 shadow-md flex items-center justify-center transition-all z-30 animate-fadeIn`}
-          style={{ bottom: bottomInset + 24 }}
-          aria-label={t('library.locateToCurrent')}
-        >
-          <span className="material-symbols-rounded text-lg">my_location</span>
-        </button>
       )}
 
       {trackMenu && menuTrack && !isSelecting && <TrackMenu position={trackMenu} colors={colors}

@@ -74,7 +74,7 @@ struct CollectionArtwork: View {
                 ZStack(alignment: .topLeading) {
                     ForEach(tracks.indices, id: \.self) { i in
                         let pose = flight?.sample(i, to: targets[i]) ?? targets[i]
-                        let shape = UnevenRoundedRectangle(cornerRadii: pose.corners(i, count: tracks.count))
+                        let shape = UnevenRoundedRectangle(cornerRadii: pose.corners(i, count: tracks.count), style: .continuous)
                         Cover(track: tracks[i], pixels: tracks.count == 4 ? 256 : 512)
                             .frame(width: pose.edge, height: pose.edge)
                             .clipShape(shape)

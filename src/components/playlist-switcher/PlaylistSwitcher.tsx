@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useWindowsPanelGlass } from '../ui/LiquidGlass';
 import { useNativeSurface } from '../../hooks/useNativeSurface';
 import { useDocumentDarkMode } from '../../hooks/useNativePalette';
-import { resolveCoverUrl, toCoverThumb } from '../../services/covers/coverUrl';
+import TrackCover from '../TrackCover';
 import { getDesktopAPI } from '../../services/desktopAdapter';
 import type { PlaylistSwitcherAction, PlaylistSwitcherFrameAction } from '../../types/playlistSwitcher';
 import { toNativeSwitcherState } from './nativeSwitcherState';
@@ -84,9 +84,7 @@ export default function PlaylistSwitcher({ items, activeId }: PlaylistSwitcherPr
           onMouseMove={event => { if (event.movementX || event.movementY) select(item.id); }}
           onClick={() => activate(item.id)}>
           <span className="playlist-switcher__artwork" aria-hidden="true">
-            <span className="material-symbols-rounded">{item.icon}</span>
-            {item.coverUrl && <img src={toCoverThumb(resolveCoverUrl(item.coverUrl), 192)} alt="" draggable={false}
-              onError={event => { event.currentTarget.hidden = true; }} />}
+            <TrackCover trackId={item.id} fallbackUrl={item.coverUrl} thumbSize={192} className="object-cover" />
           </span>
           <span className="playlist-switcher__name">{item.name}</span>
           <span className="playlist-switcher__detail">{item.detail}</span>

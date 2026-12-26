@@ -125,7 +125,7 @@
 "palette.modeLabel" = "搜索模式";
 "palette.switchMode" = "⇥ 切换模式";
 "palette.searchMusic" = "搜索歌曲、歌手或专辑";
-"palette.searchAll" = "搜索歌曲、歌手、专辑或功能";
+"palette.searchAll" = "搜索歌曲、歌手、专辑或歌单";
 "palette.searchCommands" = "搜索功能";
 "palette.noResults" = "没有匹配结果";
 "palette.showMore" = "查看更多";
@@ -138,6 +138,10 @@
 "palette.group.playback" = "播放";
 "palette.group.appearance" = "外观";
 "palette.group.settings" = "设置";
+"palette.command.managePlaylists" = "管理歌单显示";
+"palette.state.hidden" = "已隐藏";
+"palette.state.shown" = "显示中";
+"palette.searchPlaylists" = "搜索歌单";
 "palette.command.switchToLocal" = "切换到本地";
 "palette.command.switchToCloud" = "切换到云端";
 "palette.command.switchToOnline" = "切换到在线";

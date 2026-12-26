@@ -1300,10 +1300,15 @@ static NSAttributedString* PopupItemTitle(NSString* title, NSString* symbol, NSS
   recorder.recording = recording;
   NSColor* color = recording || [state isEqualToString:@"custom"] ? NSColor.controlAccentColor
     : [state isEqualToString:@"unset"] ? NSColor.tertiaryLabelColor : NSColor.labelColor;
-  recorder.attributedTitle = [[NSAttributedString alloc] initWithString:recording ? Str(control, @"prompt") : Str(control, @"display") attributes:@{
-    NSFontAttributeName: recording ? [NSFont systemFontOfSize:11] : [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightMedium],
-    NSForegroundColorAttributeName: color,
-  }];
+  NSFont* recorderFont = recording
+    ? [NSFont systemFontOfSize:11]
+    : ([NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightMedium]
+        ?: [NSFont systemFontOfSize:11 weight:NSFontWeightMedium]);
+  NSMutableDictionary<NSAttributedStringKey, id>* recorderAttrs =
+      [NSMutableDictionary dictionaryWithCapacity:2];
+  if (recorderFont != nil) recorderAttrs[NSFontAttributeName] = recorderFont;
+  if (color != nil) recorderAttrs[NSForegroundColorAttributeName] = color;
+  recorder.attributedTitle = [[NSAttributedString alloc] initWithString:recording ? Str(control, @"prompt") : Str(control, @"display") attributes:recorderAttrs];
   recorder.bezelStyle = NSBezelStylePush;
   recorder.tintProminence = recording ? NSTintProminenceSecondary : NSTintProminenceAutomatic;
   recorder.accessibilityLabel = Str(control, @"label");

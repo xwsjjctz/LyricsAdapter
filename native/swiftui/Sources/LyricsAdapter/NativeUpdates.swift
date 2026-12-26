@@ -104,7 +104,12 @@ struct NativeUpdates {
             guard let candidate = NativeUpdateVersion(version), candidate > best,
                   allowPrerelease || (!release.prerelease && !candidate.isPrerelease) else { continue }
 
-            let names = [architecture.rawValue, "universal"].map { "LyricsAdapter-SwiftUI-\(version)-mac-\($0).dmg" }
+            let names = [
+                "LyricsAdapter-\(version)-mac-\(architecture.rawValue).dmg",
+                "LyricsAdapter-\(version)-mac-universal.dmg",
+                "LyricsAdapter-SwiftUI-\(version)-mac-\(architecture.rawValue).dmg",
+                "LyricsAdapter-SwiftUI-\(version)-mac-universal.dmg"
+            ]
             guard let name = names.first(where: { name in
                 release.assets.contains { $0.value?.state == "uploaded" && $0.value?.name.utf8.elementsEqual(name.utf8) == true }
             }) else { continue }

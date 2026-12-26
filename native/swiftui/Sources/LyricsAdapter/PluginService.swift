@@ -2,6 +2,11 @@
 // Native subset of src/shared/musicPlugin.ts and src/shared/onlineMusic.ts.
 import Foundation
 
+// The two original sources shipped before the playlists capability was declared.
+private func supportsPlaylists(id: String, capabilities: [String]) -> Bool {
+    id == "qq" || id == "netease" || capabilities.contains("playlists")
+}
+
 public struct PluginInfo: Identifiable, Sendable {
     public let id, name, version: String
     public let enabled: Bool
@@ -13,6 +18,10 @@ public struct PluginInfo: Identifiable, Sendable {
     public let isMusicSource: Bool
     public let supportsQRLogin: Bool
     public let configurationFields: [PluginConfigField]
+    var canLoadPlaylists: Bool {
+        enabled && isMusicSource && hasCookie && unavailableReason == nil &&
+            supportsPlaylists(id: id, capabilities: capabilities)
+    }
     public var canSearch: Bool { enabled && unavailableReason == nil && capabilities.contains("search") }
     public var canStream: Bool { enabled && unavailableReason == nil && capabilities.contains("stream") }
     public var canFetchLyrics: Bool { enabled && unavailableReason == nil && capabilities.contains("lyrics") }
@@ -100,7 +109,25 @@ struct PluginPreview: Sendable {
     let replacing: Bool
 }
 
+struct PluginPlaylist: Decodable, Sendable {
+    let id: String
+    let name: String
+    let songCount: Int
+    private let coverUrl: String?
+
+    var coverURL: URL? {
+        guard let url = coverUrl.flatMap({ URL(string: $0) }), validPluginURL(url) else { return nil }
+        return url
+    }
+}
+
 public actor PluginService {
+    static let playlistsChanged = Notification.Name("LyricsAdapter.pluginPlaylistsChanged")
+
+    private func notifyPlaylistsChanged() {
+        NotificationCenter.default.post(name: Self.playlistsChanged, object: self)
+    }
+
     public static let shared = PluginService()
     private let store: PluginStore
     private let secretStorage: any PluginSecretStorage
@@ -158,17 +185,20 @@ public actor PluginService {
         try Task.checkCancellation()
         try store.install(package, replacing: previous)
         await runtime.invalidate(pluginID: id)
+        notifyPlaylistsChanged()
     }
 
     func setEnabled(_ enabled: Bool, for id: String) async throws {
         if !enabled { await runtime.invalidate(pluginID: id) }
         try store.setEnabled(enabled, for: id)
+        notifyPlaylistsChanged()
     }
 
     func uninstall(_ id: String) async throws {
         await runtime.invalidate(pluginID: id)
         secretStorage.writeSecrets(pluginID: id, entries: ["cookie": ""])
         try store.uninstall(id)
+        notifyPlaylistsChanged()
     }
 
     public func readCookie(pluginID: String) -> String {
@@ -187,6 +217,7 @@ public actor PluginService {
         }
         secretStorage.writeSecrets(pluginID: pluginID, entries: entries)
         await runtime.invalidate(pluginID: pluginID)
+        notifyPlaylistsChanged()
     }
 
     public func invoke(pluginID: String, action: String, args: [Any] = []) async throws -> [String: Any] {
@@ -288,6 +319,7 @@ public actor PluginService {
                 entries["credential"] = credentialJSON ?? ""
                 secretStorage.writeSecrets(pluginID: pluginID, entries: entries)
                 await runtime.invalidate(pluginID: pluginID)
+                notifyPlaylistsChanged()
             }
             return PluginQRPollResult(status: status, message: msg, cookie: cookie, credentialJSON: credentialJSON)
 
@@ -312,6 +344,7 @@ public actor PluginService {
                 if let cookie {
                     secretStorage.writeSecrets(pluginID: pluginID, entries: ["cookie": cookie])
                     await runtime.invalidate(pluginID: pluginID)
+                    notifyPlaylistsChanged()
                 }
                 return PluginQRPollResult(status: "done", message: message, cookie: cookie, credentialJSON: nil)
             default:
@@ -470,6 +503,37 @@ public actor PluginService {
     public func search(pluginID: String, query: String, limit: Int = 20) async throws -> [PluginSong] {
         guard (1...100).contains(limit), !query.isEmpty, query.utf8.count <= 4096 else { throw PluginError.invalidRequest }
         let songs: [PluginSong] = try await call(pluginID, method: "search", args: [query, limit])
+        return try checkedSongs(songs, limit: limit)
+    }
+
+    func playlists(pluginID: String) async throws -> [PluginPlaylist] {
+        let lists: [PluginPlaylist] = try await call(pluginID, method: "getPlaylists", args: [])
+        var seen = Set<String>()
+        return lists.filter {
+            !$0.id.isEmpty && $0.id.utf8.count <= 4096 && !$0.name.isEmpty &&
+                $0.songCount >= 0 && seen.insert($0.id).inserted
+        }
+    }
+
+    func playlistSongs(_ id: ProviderPlaylistID, count: Int) async throws -> [PluginSong] {
+        let limit = 30
+        var songs = [PluginSong]()
+        var seen = Set<String>()
+        var offset = 0
+        repeat {
+            try Task.checkCancellation()
+            let page: [PluginSong] = try await call(id.pluginID, method: "getPlaylistSongs",
+                                                    args: [id.playlistID, offset, limit])
+            let added = try checkedSongs(page, limit: limit).filter { seen.insert($0.songmid).inserted }
+            guard !added.isEmpty else { break }
+            songs += added
+            offset += page.count
+            if page.count < limit { break }
+        } while offset < count
+        return songs
+    }
+
+    private func checkedSongs(_ songs: [PluginSong], limit: Int) throws -> [PluginSong] {
         guard songs.count <= limit, songs.allSatisfy({
             !$0.songmid.isEmpty && $0.songmid.utf8.count <= 4096 && !$0.songname.isEmpty &&
             (0...Double(Int32.max)).contains($0.interval ?? 0)
@@ -518,7 +582,12 @@ public actor PluginService {
         let (manifest, code) = try store.load(id, approved: approval)
         if let blocked = manifest.blocked { throw blocked }
         if requiresCapability {
-            guard manifest.capabilities.contains(method) else { throw PluginError.unsupported }
+            if method == "getPlaylists" || method == "getPlaylistSongs" {
+                guard supportsPlaylists(id: id, capabilities: manifest.capabilities) else { throw PluginError.unsupported }
+                guard !readCookie(pluginID: id).isEmpty else { throw PluginError.unavailable }
+            } else if !manifest.capabilities.contains(method) {
+                throw PluginError.unsupported
+            }
         }
         try Task.checkCancellation()
         activeCalls += 1

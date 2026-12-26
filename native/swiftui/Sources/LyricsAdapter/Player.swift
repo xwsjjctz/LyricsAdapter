@@ -42,6 +42,7 @@ struct Preferences: Codable {
     var lightAppearance: Bool?
     var shortcuts: ShortcutPreferences?
     var language: AppLanguage?
+    var hiddenPlaylists: Set<Shelf>?
 }
 
 /// Optional additions keep the original 0.1 session readable. Never replace an
@@ -110,7 +111,10 @@ struct Session: Codable {
     }
 }
 
-enum Panel { case music, commands, settings, credits, online }
+enum Panel {
+    case music, commands, managePlaylists, settings, credits, online
+    var isPalette: Bool { self == .music || self == .commands || self == .managePlaylists }
+}
 
 @MainActor @Observable final class Player: NSObject, AVAudioPlayerDelegate {
     private(set) var catalog = Catalog()
@@ -192,7 +196,7 @@ enum Panel { case music, commands, settings, credits, online }
 
     // The app always uses SQLite. An explicit JSON-only profile remains a
     // portable snapshot; neither kind of private profile reads the app's files.
-    init(databaseURL: URL? = nil, sessionURL: URL? = nil, previousURL: URL? = nil) {
+    init(databaseURL: URL? = nil, sessionURL: URL? = nil, previousURL: URL? = nil, electronDatabaseURL: URL? = nil) {
         super.init()
         do {
             let saved: Session?
@@ -203,7 +207,13 @@ enum Panel { case music, commands, settings, credits, online }
                 let database = databaseURL ?? Session.database
                 let legacy = sessionURL ?? database.deletingLastPathComponent().appending(path: "session.json")
                 let previous = previousURL ?? (databaseURL == nil ? Session.previous : nil)
-                let library = try LibraryStore(databaseURL: database, sessionURL: legacy, previousURL: previous)
+                let electronDB = electronDatabaseURL ?? (databaseURL == nil ? ElectronMigration.defaultDatabaseURL : nil)
+                let library = try LibraryStore(
+                    databaseURL: database,
+                    sessionURL: legacy,
+                    previousURL: previous,
+                    electronDatabaseURL: electronDB
+                )
                 saved = try library.read()
                 store = library
             }
@@ -217,7 +227,7 @@ enum Panel { case music, commands, settings, credits, online }
                 L10n.currentLanguage = preferences.language ?? .system
                 shelf = saved.shelf ?? .source(saved.library)
                 if shelf.isRemote { shelf = .source(.local) }
-                if !catalog.shelves.contains(shelf) { shelf = .source(.local) }
+                if !visibleShelves.contains(shelf) { shelf = .source(.local) }
                 filters = (saved.filters ?? [:]).filter { !$0.key.isRemote && catalog.shelves.contains($0.key) }
                 let localIDs = Set(local.map(\.id))
                 captionChoices = (saved.captions ?? [:]).filter { localIDs.contains($0.key) }
@@ -238,6 +248,8 @@ enum Panel { case music, commands, settings, credits, online }
         systemPlayer.connect(to: self)
         if let current {
             load(current, at: clock.time, autoplay: false)
+        }
+        if !local.isEmpty {
             metadataTask = Task(priority: .utility) { [weak self, restored = local] in
                 var repairs = await Importer.metadataRepairs(in: restored)
                 guard let self else { return }
@@ -276,9 +288,76 @@ enum Panel { case music, commands, settings, credits, online }
     private(set) var downloadProgress: Double?
     var editing: Track?
 
+    // Keep the full catalog available to playback, locate and visibility management.
+    var visiblePlaylistShelves: [Shelf] {
+        let hidden = preferences.hiddenPlaylists ?? []
+        return catalog.playlistShelves.filter { !hidden.contains($0) }
+    }
+    var visibleShelves: [Shelf] { catalog.libraryShelves + visiblePlaylistShelves }
+
+    func togglePlaylistVisibility(_ item: Shelf) {
+        guard catalog.playlistShelves.contains(item) else { return }
+        var hidden = preferences.hiddenPlaylists ?? []
+        if !hidden.insert(item).inserted { hidden.remove(item) }
+        preferences.hiddenPlaylists = hidden.isEmpty ? nil : hidden
+        if cycleChoice == item { cycleChoice = nil }
+        save()
+    }
+
+    private(set) var playlistRevision = 0
+    func retryPlaylistSongs() { playlistRevision += 1 }
+    private(set) var playlistFailures: [String] = []
+    private(set) var loadingSongs: ProviderPlaylistID?
+    private(set) var failedSongs: ProviderPlaylistID?
+
+    func refreshPlaylists(using service: PluginService = .shared) async {
+        var lists: [ProviderPlaylist] = []
+        var failures: [String] = []
+        do {
+            let plugins = try await service.list()
+            for plugin in plugins where plugin.canLoadPlaylists {
+                guard !Task.isCancelled else { return }
+                do {
+                    let entries = try await service.playlists(pluginID: plugin.id)
+                    lists += entries.map {
+                        ProviderPlaylist(id: ProviderPlaylistID(pluginID: plugin.id, playlistID: $0.id),
+                                         source: plugin.name, info: $0)
+                    }
+                } catch {
+                    failures.append(plugin.name)
+                }
+            }
+        } catch {
+            failures.append("插件")
+        }
+        guard !Task.isCancelled else { return }
+        playlistFailures = failures
+        catalog.replaceProviders(lists)
+        if case .provider = shelf, !catalog.shelves.contains(shelf) { shelf = .source(.online) }
+        if let cycleChoice, !catalog.shelves.contains(cycleChoice) { self.cycleChoice = nil }
+        playlistRevision += 1
+    }
+
+    func loadPlaylistSongs(using service: PluginService = .shared) async {
+        failedSongs = nil
+        loadingSongs = nil
+        guard case let .provider(id) = shelf, let entry = catalog.providers[id],
+              catalog.remoteList(for: shelf) == nil else { return }
+        loadingSongs = id
+        defer { if !Task.isCancelled { loadingSongs = nil } }
+        do {
+            let songs = try await service.playlistSongs(id, count: entry.info.songCount)
+            guard !Task.isCancelled, shelf == .provider(id) else { return }
+            catalog.replace(.online(songs, from: id.pluginID, using: service), for: shelf)
+        } catch {
+            if !Task.isCancelled { failedSongs = id }
+        }
+    }
+
     func showRemote(_ list: RemotePlaylist, library: Library) {
         guard library == .cloud || library == .online else { return }
-        catalog.replace(list, for: library)
+        if library == .cloud { connectCloud(list, .pan123); return }
+        catalog.replace(list, for: .source(library))
         browse(.source(library))
         setFilter(GroupFilter())
     }
@@ -289,24 +368,33 @@ enum Panel { case music, commands, settings, credits, online }
                 StreamRequest(url: song.url, headers: song.headers)
             }
         }
-        connectCloud(RemotePlaylist(entries))
+        connectCloud(RemotePlaylist(entries), .pan123)
     }
 
-    func connectCloud(_ playlist: RemotePlaylist) {
-        if playlist.tracks.isEmpty && current?.library == .cloud {
+    func connectCloud(_ playlist: RemotePlaylist, _ provider: CloudProviderChoice) {
+        let destination = Shelf.cloud(provider)
+        if playlist.tracks.isEmpty && active.shelf == destination {
             let snapshot = localResume
             let track = local.first { $0.id == snapshot?.track.id } ?? local.first
             active = snapshot?.route ?? Route(shelf: .source(.local))
             load(track, at: track?.id == snapshot?.track.id ? snapshot?.time ?? 0 : 0, autoplay: false)
             reconcile()
         }
-        showRemote(playlist, library: .cloud)
+        if playlist.tracks.isEmpty {
+            catalog.replace(nil, for: destination)
+            if shelf == destination { shelf = .source(.local) }
+        } else {
+            catalog.replace(playlist, for: destination)
+            browse(destination)
+            setFilter(GroupFilter())
+        }
     }
 
     func cancelDownload() { downloading?.cancel() }
 
     func download(_ track: Track, quality: PluginQuality) {
-        guard track.library == .online, downloading == nil, let resolve = catalog.online.resolver(for: track) else { return }
+        guard track.library == .online, downloading == nil,
+              let resolve = catalog.remoteList(for: shelf)?.resolver(for: track) else { return }
         downloadProgress = 0
         downloading = Task { [self] in
             defer { downloading = nil; downloadProgress = nil }
@@ -396,9 +484,9 @@ enum Panel { case music, commands, settings, credits, online }
                               duration: seconds, artworkURL: item.artworkURL)
             current = timed
             streamQueue.update(timed)
-            if var list = catalog.remoteList(for: timed.library), list.resolver(for: timed) != nil {
+            if var list = catalog.remoteList(for: active.shelf), list.resolver(for: timed) != nil {
                 list.update(timed)
-                catalog.replace(list, for: timed.library)
+                catalog.replace(list, for: active.shelf)
             }
             syncSystem()
         case .finished:
@@ -495,8 +583,8 @@ enum Panel { case music, commands, settings, credits, online }
     }
 
     func play(_ track: Track) {
-        if let remote = catalog.remoteList(for: track.library) {
-            guard remote.resolver(for: track) != nil else { return }
+        if !track.url.isFileURL {
+            guard let remote = catalog.remoteList(for: shelf), remote.resolver(for: track) != nil else { return }
             if let current, current.url.isFileURL { localResume = (current, clock.time, active) }
             streamQueue = remote.filtered(by: filter)
         }
@@ -592,7 +680,8 @@ enum Panel { case music, commands, settings, credits, online }
     func locate() {
         if let track = current, !track.url.isFileURL,
            !catalog.tracks(active).contains(where: { $0.id == track.id }) {
-            catalog.replace(streamQueue, for: track.library)
+            if !catalog.shelves.contains(active.shelf) { active.shelf = .source(.online) }
+            catalog.replace(streamQueue, for: active.shelf)
         }
         browse(active.shelf)
         if preferences.list { setFilter(active.filter) }

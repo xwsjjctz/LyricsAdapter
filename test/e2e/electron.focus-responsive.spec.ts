@@ -106,14 +106,15 @@ for (const renderer of ['amll', 'legacy'] as const) {
         const row = active.closest('[class*="_lyricLineWrapper"]') ?? active;
         const bounds = row.getBoundingClientRect();
         const viewport = node.getBoundingClientRect();
-        return { top: bounds.top - viewport.top, height: bounds.height, viewportHeight: viewport.height,
+        const artworkPane = node.closest('.focus-main')!.getBoundingClientRect();
+        return { mainHeight: artworkPane.height, top: bounds.top - viewport.top, height: bounds.height, viewportHeight: viewport.height,
           text: row.textContent };
       });
       const expectLyricAnchor = async (portrait: boolean) => {
         await expect.poll(async () => {
           const position = await lyricPosition();
           const anchor = portrait ? position.top : position.top + position.height / 2;
-          const expected = position.viewportHeight * (portrait ? .1 : .46);
+          const expected = portrait ? position.viewportHeight * .1 : position.mainHeight * .46;
           return Math.abs(anchor - expected);
         }).toBeLessThan(4);
       };
@@ -182,7 +183,7 @@ for (const renderer of ['amll', 'legacy'] as const) {
           expect(bounds.meta.y).toBeGreaterThanOrEqual(bounds.cover.bottom);
           expect(bounds.lyrics.x).toBeGreaterThan(bounds.cover.right);
           expect(bounds.lyrics.width).toBeGreaterThan(width * .45);
-          expect(bounds.lyrics.height).toBeGreaterThan(height * .78);
+          expect(bounds.lyrics.bottom).toBeCloseTo(height, 0);
           expect(bounds.controls).toBeNull();
         }
         // A wrapped current lyric starts near the top in portrait, while both

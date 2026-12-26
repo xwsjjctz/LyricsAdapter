@@ -19,7 +19,7 @@ function toCard(item: PlaylistSwitchItem): PlaylistSwitcherCard {
     name: item.name.slice(0, MAX_TEXT),
     detail: item.detail.slice(0, MAX_TEXT),
     symbol: toSfSymbol(item.icon),
-    cover: item.coverUrl ? nativeCover(toCoverThumb(resolveCoverUrl(item.coverUrl), COVER_SIZE)) : null,
+    cover: nativeCover(toCoverThumb(resolveCoverUrl(item.coverUrl), COVER_SIZE)),
   };
 }
 

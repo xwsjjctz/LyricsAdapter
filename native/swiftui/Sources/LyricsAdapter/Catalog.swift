@@ -9,11 +9,29 @@ struct Playlist: Identifiable, Codable {
     var ids: [Track.ID]
 }
 
+struct ProviderPlaylistID: Hashable, Codable, Sendable {
+    let pluginID: String
+    let playlistID: String
+}
+
+struct ProviderPlaylist {
+    let id: ProviderPlaylistID
+    let source: String
+    let info: PluginPlaylist
+}
+
 enum Shelf: Hashable, Codable {
     case source(Library)
     case playlist(UUID)
+    case cloud(CloudProviderChoice)
+    case provider(ProviderPlaylistID)
 
-    var isRemote: Bool { self == .source(.cloud) || self == .source(.online) }
+    var isRemote: Bool {
+        switch self {
+        case .cloud, .provider, .source(.cloud), .source(.online): true
+        default: false
+        }
+    }
 
     var playlistID: UUID? {
         if case let .playlist(id) = self { return id }
@@ -57,23 +75,23 @@ struct Catalog {
     private(set) var local: [Track] = []
     private(set) var playlists: [Playlist] = []
     private var lookup: [Track.ID: Track] = [:]
-    private(set) var cloud = RemotePlaylist()
-    private(set) var online = RemotePlaylist()
+    private var remoteLists: [Shelf: RemotePlaylist] = [:]
+    private var providerOrder: [ProviderPlaylistID] = []
+    private(set) var providers: [ProviderPlaylistID: ProviderPlaylist] = [:]
+    var online: RemotePlaylist { remoteLists[.source(.online)] ?? RemotePlaylist() }
 
-    mutating func replace(_ list: RemotePlaylist, for library: Library) {
-        switch library {
-        case .cloud: cloud = list
-        case .online: online = list
-        default: break
-        }
+    mutating func replace(_ list: RemotePlaylist?, for shelf: Shelf) {
+        guard shelf.isRemote else { return }
+        remoteLists[shelf] = list
     }
 
-    func remoteList(for library: Library) -> RemotePlaylist? {
-        switch library {
-        case .cloud: cloud
-        case .online: online
-        default: nil
-        }
+    func remoteList(for shelf: Shelf) -> RemotePlaylist? { remoteLists[shelf] }
+
+    mutating func replaceProviders(_ lists: [ProviderPlaylist]) {
+        // A new login can reuse playlist IDs. Never reuse another account's songs.
+        for id in providerOrder { remoteLists[.provider(id)] = nil }
+        providerOrder = lists.map(\.id)
+        providers = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0) })
     }
 
     init(local: [Track] = [], playlists: [Playlist] = []) {
@@ -86,12 +104,31 @@ struct Catalog {
         }
     }
 
-    var shelves: [Shelf] {
-        Library.allCases.map(Shelf.source) + playlists.map { .playlist($0.id) }
+    var libraryShelves: [Shelf] { [.source(.local), .source(.online)] }
+    var cloudShelves: [Shelf] { CloudProviderChoice.allCases.map(Shelf.cloud).filter { remoteLists[$0] != nil } }
+    var playlistShelves: [Shelf] {
+        playlists.map { .playlist($0.id) } + cloudShelves + providerOrder.map(Shelf.provider)
+    }
+    var shelves: [Shelf] { libraryShelves + playlistShelves }
+
+    func subtitle(_ shelf: Shelf) -> String {
+        let total = count(shelf)
+        let countLabel = L10n.resolvedLanguage() == .en ? (total == 1 ? "1 song" : "\(total) songs") : "\(total) 首"
+        if case let .provider(id) = shelf, let source = providers[id]?.source {
+            return "\(countLabel) · \(source)"
+        }
+        return countLabel
+    }
+
+    func count(_ shelf: Shelf) -> Int {
+        if case let .provider(id) = shelf, remoteLists[shelf] == nil { return providers[id]?.info.songCount ?? 0 }
+        return tracks(shelf).count
     }
 
     func title(_ shelf: Shelf) -> String {
         switch shelf {
+        case .cloud(let provider): return provider.displayName(for: L10n.currentLanguageSnapshot())
+        case .provider(let id): return providers[id]?.info.name ?? "歌单"
         case .source(let library): return library.rawValue
         case .playlist(let id): return playlists.first { $0.id == id }?.name ?? "歌单"
         }
@@ -101,8 +138,7 @@ struct Catalog {
         switch shelf {
         case .source(.retired): return []
         case .source(.local): return local
-        case .source(.cloud): return cloud.tracks
-        case .source(.online): return online.tracks
+        case .cloud, .provider, .source(.cloud), .source(.online): return remoteLists[shelf]?.tracks ?? []
         case .playlist(let id): return playlists.first { $0.id == id }?.ids.compactMap { lookup[$0] } ?? []
         }
     }
