@@ -36,7 +36,7 @@
 可进入常规 Git 差异的文件：
 
 - [AGENTS.md](../AGENTS.md)
-- [CLAUDE.md](../CLAUDE.md)
+- `CLAUDE.md`（审计时存在，现已移除）
 - [共享工作流](agent-workflow.md)
 - 本审计记录
 
