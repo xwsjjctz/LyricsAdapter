@@ -390,6 +390,7 @@ struct AppUpdaterSettingsSection: View {
                     Spacer(minLength: 0)
                     Toggle(autoCheckTitle, isOn: $updater.automaticallyChecksForUpdates)
                         .labelsHidden()
+                        .controlSize(.small)
                         .accessibilityLabel(autoCheckTitle)
                 }
 
@@ -399,6 +400,7 @@ struct AppUpdaterSettingsSection: View {
                     Spacer(minLength: 0)
                     Toggle(autoDownloadTitle, isOn: $updater.automaticallyDownloadsUpdates)
                         .labelsHidden()
+                        .controlSize(.small)
                         .disabled(!updater.automaticallyChecksForUpdates)
                         .accessibilityLabel(autoDownloadTitle)
                 }

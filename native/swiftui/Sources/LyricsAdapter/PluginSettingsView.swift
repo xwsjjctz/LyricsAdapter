@@ -302,7 +302,7 @@ public struct PluginSettingsView: View {
                     perform { try await service.setEnabled(enabled, for: plugin.id) }
                 })
             )
-            .labelsHidden().toggleStyle(.switch)
+            .labelsHidden().toggleStyle(.switch).controlSize(.small)
             .disabled(!plugin.enabled && plugin.unavailableReason != nil)
         }
     }
@@ -671,7 +671,7 @@ public struct PluginSettingsView: View {
                             Text(verbatim: field.title)
                                 .font(.system(size: 12, weight: .medium))
                         }
-                        .toggleStyle(.switch)
+                        .toggleStyle(.switch).controlSize(.small)
                         .disabled(configSaving)
                     } else {
                         HStack(spacing: 6) {

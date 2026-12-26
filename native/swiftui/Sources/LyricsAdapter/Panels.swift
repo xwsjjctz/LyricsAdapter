@@ -171,7 +171,7 @@ private struct PlayerSettings: View {
                     Toggle(tr("settings.focusMode.glassExpansion"), isOn: Binding(
                         get: { player.preferences.glassExpansion ?? true },
                         set: { player.preferences.glassExpansion = $0 }
-                    )).labelsHidden()
+                    )).labelsHidden().controlSize(.small)
                 }
                 HStack {
                     Text(tr("settings.focusMode.flowingBackdrop"))
@@ -179,7 +179,7 @@ private struct PlayerSettings: View {
                     Toggle(tr("settings.focusMode.flowingBackdrop"), isOn: Binding(
                         get: { player.preferences.flowingBackdrop ?? true },
                         set: { player.preferences.flowingBackdrop = $0 }
-                    )).labelsHidden()
+                    )).labelsHidden().controlSize(.small)
                 }
                 slider(tr("settings.focusMode.backdropOpacity"), Binding(
                     get: { player.preferences.backdropOpacity ?? 1 },
