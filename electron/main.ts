@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog } from 'electron';
 import { logger } from './logger';
+import { transitionToWindows } from './services/windowsTransition';
 import {
   createWindow,
   setupAppLifecycle,
@@ -93,6 +94,10 @@ const systemLyricsCoordinator = new SystemLyricsCoordinator(action => {
 
 app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) return;
+  if (await transitionToWindows(settingsStore.getDirectoryPath(), () => userStateRepository.initialize())) {
+    app.quit();
+    return;
+  }
   if (process.platform === 'win32' && app.isPackaged) {
     try {
       const shellIdentityRepair = repairWindowsShellIdentity();

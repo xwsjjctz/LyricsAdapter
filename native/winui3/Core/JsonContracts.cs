@@ -9,6 +9,7 @@ namespace LyricsAdapter.Core;
 // The plugin protocol is camelCase and has a separate contract below.
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(Store.State))]
+[JsonSerializable(typeof(Store.RemoteRow[]))]
 [JsonSerializable(typeof(Song))]
 [JsonSerializable(typeof(WebDavAccount))]
 [JsonSerializable(typeof(DriveAccount))]

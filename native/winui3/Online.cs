@@ -60,22 +60,39 @@ internal sealed partial class MainWindow
         body.Children.Add(status);
         body.Children.Add(results);
         var token = ShowPanel(Tr("在线音乐", "Online music"), ScrollBox(body), 460, 540);
+        CancellationTokenSource? pending = null;
+        void ResetResults()
+        {
+            pending?.Cancel();
+            pending?.Dispose();
+            pending = null;
+            catalogChanged = null;
+            results.Children.Clear();
+            status.Text = "";
+            search.IsEnabled = true;
+        }
         void Run()
         {
-            WithStatus(search, status, token, async ct =>
+            if (!search.IsEnabled || token.IsCancellationRequested || source.SelectedIndex < 0) return;
+            ResetResults();
+            var plugin = sources[source.SelectedIndex];
+            Pref.Provider = plugin.Id;
+            pending = CancellationTokenSource.CreateLinkedTokenSource(token);
+            WithStatus(search, status, pending.Token, async ct =>
             {
-                var plugin = sources[source.SelectedIndex];
-                Pref.Provider = plugin.Id;
                 var songs = await Providers.Search(plugin.Id, input.Text.Trim(), ct);
                 ct.ThrowIfCancellationRequested();
-                if (plugin != sources[source.SelectedIndex]) return;
-                if (songs.Count == 0) { status.Text = Tr("没有找到匹配的歌曲。", "No matching tracks."); return; }
-                lib.ReplaceRemote(lib.Online, songs.Concat(lib.Online.Songs));
-                Browse(lib.Online);
+                foreach (var song in songs.Where(CurrentAccount).DistinctBy(s => s.Id))
+                {
+                    var item = OnlineItem(song, plugin.Name);
+                    var row = ResultRow(item, 0, null, item.Run!, AddToHistory, ct);
+                    results.Children.Add(row.Face);
+                }
+                status.Text = results.Children.Count > 0 ? "" : Tr("没有找到匹配的歌曲。", "No matching tracks.");
             });
         }
         search.Click += (_, _) => Run();
-        source.SelectionChanged += (_, _) => { catalogChanged = null; results.Children.Clear(); status.Text = ""; };
+        source.SelectionChanged += (_, _) => ResetResults();
         void ListPlaylists()
         {
             if (token.IsCancellationRequested || source.SelectedIndex < 0) return;
@@ -88,6 +105,8 @@ internal sealed partial class MainWindow
         }
         playlists.Click += (_, _) =>
         {
+            if (token.IsCancellationRequested || source.SelectedIndex < 0) return;
+            ResetResults();
             var selected = sources[source.SelectedIndex];
             try
             {

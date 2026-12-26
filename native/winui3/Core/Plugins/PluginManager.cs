@@ -40,7 +40,7 @@ public sealed class PluginManager : IDisposable
     private static readonly HashSet<string> Actions = ["searchMusic","getRecommendedSongs","getSongDetails","getLyrics",
         "getPlaylists","getPlaylistSongs","validateCookie","stream","action","translate","clearTranslation","load","configuration"];
     private const int ManifestLimit = 64 * 1024, CodeLimit = 20 * 1024 * 1024, PackageLimit = 24 * 1024 * 1024;
-    private static bool ValidId(string id) => Regex.IsMatch(id, @"\A[a-z][a-z0-9-]{0,63}\z");
+    internal static bool ValidId(string id) => Regex.IsMatch(id, @"\A[a-z][a-z0-9-]{0,63}\z");
     private static string Hash(byte[] data) => Convert.ToHexStringLower(SHA256.HashData(data));
     private string Entry(PluginInfo plugin) => Path.Combine(root, "pkg_" + plugin.Id + "_" + plugin.Digest + ".cjs");
     private string Cache(string id) => Path.Combine(root, "cache_" + id);
@@ -55,7 +55,7 @@ public sealed class PluginManager : IDisposable
         }
     }
     public PluginInfo[] Installed { get { lock (gate) return slots.Values.Select(s => s.Info).ToArray(); } }
-    internal string Session(string id)
+    public string Session(string id)
     {
         lock (gate) return !disposed && slots.TryGetValue(id, out var slot) && slot.Info.Enabled
             ? slot.Session : throw new UnauthorizedAccessException();
@@ -147,13 +147,22 @@ public sealed class PluginManager : IDisposable
     }
     private static async Task<Package> Validate(JsonElement manifest, byte[] source, CancellationToken ct)
     {
+        ValidateContent(manifest, source);
+        var m = await Inspect(new("inspect", Manifest: manifest), ct).ConfigureAwait(false);
+        return InspectedPackage(manifest, source, m, true);
+    }
+    internal static void ValidateContent(JsonElement manifest, byte[] source)
+    {
         if (Encoding.UTF8.GetByteCount(manifest.GetRawText()) > ManifestLimit || source.Length is 0 or > CodeLimit ||
             source.Contains((byte)0)) throw new InvalidDataException("Package content");
         _ = new UTF8Encoding(false, true).GetCharCount(source);
-        var m = await Inspect(new("inspect", Manifest: manifest), ct).ConfigureAwait(false);
+    }
+    // The guest and the Electron migration process share the manifest validator.
+    internal static Package InspectedPackage(JsonElement manifest, byte[] source, JsonElement m, bool enabled)
+    {
         var info = new PluginInfo(m.GetProperty("id").GetString()!, m.GetProperty("name").GetString()!, m.GetProperty("version").GetString()!,
             m.GetProperty("main").GetString()!, m.GetProperty("capabilities").Deserialize(PluginJson.Default.StringArray) ?? [],
-            m.GetProperty("requiresCookie").GetBoolean(), manifest.Clone(), Hash(source), true);
+            m.GetProperty("requiresCookie").GetBoolean(), manifest.Clone(), Hash(source), enabled);
         if (!ValidId(info.Id) || info.Name.Length > 256 || info.Id is "webdav" or "gdrive" or "local")
             throw new InvalidDataException("Plugin id");
         return new Package(info, source);

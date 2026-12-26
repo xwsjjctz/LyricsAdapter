@@ -102,9 +102,16 @@ test('playlist switcher previews, reverses, cancels and commits without changing
 
     await begin();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.getParentWindow())!.setSize(393, 851));
-    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(393);
-    expect(await dialog.evaluate(node => node.getBoundingClientRect().right)).toBeLessThanOrEqual(393);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(393);
+    // At fractional Windows scale factors, a DIP can round down on the trip
+    // through physical pixels. Check overflow against the real CSS viewport.
+    const waitForWidth = async (width: number) => {
+      await expect.poll(() => page.evaluate(target => Math.abs(innerWidth - target), width))
+        .toBeLessThanOrEqual(process.platform === 'win32' ? 1 : 0);
+    };
+    await waitForWidth(393);
+    const viewport = await page.evaluate(() => innerWidth);
+    expect(await dialog.evaluate(node => node.getBoundingClientRect().right)).toBeLessThanOrEqual(viewport);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport);
     await assertControlbarVisible();
     await page.screenshot({ path: testInfo.outputPath('switcher-portrait.png') });
     await dialog.getByRole('option', { name: 'Local', exact: true }).click();
@@ -167,7 +174,7 @@ test('playlist switcher previews, reverses, cancels and commits without changing
     });
     const resize = async (width: number, height: number) => {
       await app!.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows().find(w => !w.getParentWindow())!.setSize(size.width, size.height), { width, height });
-      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      await waitForWidth(width);
       await expect.poll(async () => { const state = await layout(); return state.fits && !state.overflow; }).toBe(true);
       await assertControlbarVisible();
     };

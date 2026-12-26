@@ -40,7 +40,7 @@ internal sealed partial class MainWindow : Window
     private readonly nint hwnd;
     private Scene? scene;
     private bool closed, hidden, dragFiles;
-    private double savedAt, lastFrame, themeAt;
+    private double savedAt, themeAt;
     private double Now => clock.Elapsed.TotalSeconds;
     private Preferences Pref => lib.Options;
     private string Tr(string zh, string en) => Pref.English ? en : zh;
@@ -68,6 +68,7 @@ internal sealed partial class MainWindow : Window
             {
                 store = new Store(Paths.Root);
                 lib = store.Load();
+                RestoreConnections();
             }
         }
         catch (Exception ex)
@@ -100,16 +101,34 @@ internal sealed partial class MainWindow : Window
         AppWindow.SetIcon(Artwork.Icon);
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         var scale = (float)GetDpiForWindow(hwnd) / 96;
-        int width = (int)Math.Min((Flag("--portrait") ? 446 : 1240) * scale, work.Width * .9);
-        int height = (int)Math.Min(810 * scale, work.Height * .92);
+        bool restore = !preview && !Flag("--portrait") && Pref.WindowWidth > 0 && Pref.WindowHeight > 0;
+        int width = restore ? (int)Math.Min(Math.Max(345, Pref.WindowWidth) * scale, work.Width)
+            : (int)Math.Min((Flag("--portrait") ? 446 : 1240) * scale, work.Width * .9);
+        int height = restore ? (int)Math.Min(Math.Max(420, Pref.WindowHeight) * scale, work.Height)
+            : (int)Math.Min(810 * scale, work.Height * .92);
         AppWindow.MoveAndResize(new RectInt32(work.X + (work.Width - width) / 2, work.Y + (work.Height - height) / 2, width, height));
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.PreferredMinimumWidth = (int)(345 * scale);
             presenter.PreferredMinimumHeight = (int)(420 * scale);
+            if (restore && Pref.Maximized) presenter.Maximize();
         }
-        AppWindow.Changed += (_, _) =>
+        AppWindow.Changed += (_, e) =>
         {
+            if (!preview && (e.DidSizeChange || e.DidPresenterChange) && AppWindow.Presenter is OverlappedPresenter state)
+            {
+                if (state.State != OverlappedPresenterState.Minimized)
+                    Pref.Maximized = state.State == OverlappedPresenterState.Maximized;
+                if (state.State == OverlappedPresenterState.Restored)
+                {
+                    var dpi = GetDpiForWindow(hwnd);
+                    if (dpi > 0)
+                    {
+                        Pref.WindowWidth = (int)Math.Round(AppWindow.Size.Width * 96d / dpi);
+                        Pref.WindowHeight = (int)Math.Round(AppWindow.Size.Height * 96d / dpi);
+                    }
+                }
+            }
             bool wasHidden = hidden;
             hidden = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
             if (wasHidden && !hidden && Focusing) scene?.ResetLyrics();
@@ -130,6 +149,9 @@ internal sealed partial class MainWindow : Window
             }
             if (warning != null) Notify(warning);
             StyleWindow();
+            if (store != null && Environment.GetCommandLineArgs() is [_, "--handoff", var token] &&
+                Guid.TryParseExact(token, "N", out var id))
+                File.WriteAllText(Path.Combine(Paths.Root, $"ready-{id:N}"), "ready");
         };
         canvas.Draw += Render;
         canvas.SizeChanged += (_, e) =>
@@ -143,7 +165,8 @@ internal sealed partial class MainWindow : Window
         InstallInput();
         Closed += Shutdown;
         timer = DispatcherQueue.CreateTimer();
-        timer.Interval = TimeSpan.FromMilliseconds(16);
+        // Housekeeping and hidden-window polling are independent of animation.
+        timer.Interval = TimeSpan.FromMilliseconds(65);
         timer.Tick += Tick;
         timer.Start();
         InitializeServices();
@@ -169,13 +192,16 @@ internal sealed partial class MainWindow : Window
     private void Render(CanvasControl sender, CanvasDrawEventArgs e)
     {
         if (scene == null || closed) return;
+        player.Tick();
         var time = Now;
         if (PanelOpen && scene.PanelOpacity < 1) PlacePanel(time);
         scene.Draw(e.DrawingSession, Layout, time);
         if (dragFiles) e.DrawingSession.DrawRoundedRectangle(Layout.Screen.Inset(6), 20, 20, Blue, 4);
-        lastFrame = Now;
         SyncTargets();
         chrome.Opacity = 1 - scene.StartupOpacity;
+        // Win2D coalesces invalidations onto XAML's next composition frame.
+        // Stop requesting frames as soon as the last animation settles.
+        if (scene.NeedsFrame || player.ShowLoading || player.Playing) Invalidate();
     }
     private void Tick(DispatcherQueueTimer sender, object args)
     {
@@ -185,9 +211,6 @@ internal sealed partial class MainWindow : Window
         if (now - themeAt > 1) { themeAt = now; UpdateAccessibility(); }
         if (now - savedAt > 7 && (player.Playing || lib.DirtyTracks)) Save();
         ServiceTick(now);
-        bool animate = !hidden && (scene?.NeedsFrame == true || player.Pending || player.Playing);
-        var interval = TimeSpan.FromMilliseconds(animate ? 16 : player.Playing ? 65 : 90);
-        if (timer.Interval != interval) timer.Interval = interval;
         if (scene == null || hidden) return;
         if (previewSwitcher && scene.Ready && scene.StartupOpacity == 0)
         {
@@ -196,7 +219,7 @@ internal sealed partial class MainWindow : Window
         }
         if (scene.VolumePopup && !scene.EditingVolume && !onSpeaker &&
             !scene.VolumeRect.Contains(scene.Pointer) && now > volumeUntil) { scene.HideVolume(); Invalidate(); }
-        if (scene.NeedsFrame || scene.Due(now) || player.ShowLoading || player.Playing && (Focusing || now - lastFrame >= .032))
+        if (scene.Due(now) || player.Pending)
             Invalidate();
     }
     private void Invalidate()
@@ -250,9 +273,8 @@ internal sealed partial class MainWindow : Window
     }
     private void TransportFeedback(string id, bool? pressed)
     {
-        if (closed || scene == null || scene.Reduced || !Focusing || !Layout.Portrait) return;
+        if (closed || scene == null || !Focusing || !Layout.Portrait) return;
         scene.AnimateIcon(id, pressed, Now);
-        timer.Interval = TimeSpan.FromMilliseconds(16);
         Invalidate();
     }
     private void ActivateTransport(string id)
@@ -376,6 +398,11 @@ internal sealed partial class MainWindow : Window
     {
         if (lib.Current == null) return;
         if (!CurrentAccount(lib.Current)) return;
+        if (lib.Active.IsProvider && !lib.Collections.Contains(lib.Active))
+        {
+            Notify(Tr("当前歌单已不可用", "This playlist is no longer available."));
+            return;
+        }
         lib.RestorePlayingShelf();
         Browse(lib.Active);
         if (scene?.Visible.All(t => t.Id != lib.Current.Id) == true)

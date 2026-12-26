@@ -50,7 +50,18 @@ npm ci
 
 [Installer.ps1](Installer.ps1) 将与 SDK 同版本的 vpk 放入本地 `.artifacts`，只打包 MSBuild 当次发布清单列出的文件。版本来自仓库根目录的 `package.json`。本地可传入 `-PreviousPackage <前一版本的完整 nupkg>` 和 `-ReleaseNotes <说明.md>`。构建命令仅生成文件，不会创建 Release。
 
-[发布工作流](../../.github/workflows/release.yml) 验证 Electron 产物后调用 [Release.ps1](Release.ps1)，将原生安装器、便携 7z、`releases.win.json`、完整包和可用的差分包一同上传到草稿，上传完成才公开。首个原生版本提供完整包。后续版本优先下载符合通道条件并带 GitHub SHA-256 摘要的旧完整包作为差分基准，客户端无法使用差分时退回完整包。Electron 继续使用自己的安装器和 `latest.yml`。
+[发布工作流](../../.github/workflows/release.yml) 先调用 [Release.ps1](Release.ps1) 生成原生安装器、便携 7z、`releases.win.json`、完整包和可用的差分包，再打包 Windows x64 Electron 过渡版。首个原生版本提供完整包。后续版本优先下载符合通道条件并带 GitHub SHA-256 摘要的旧完整包作为差分基准，客户端无法使用差分时退回完整包。
+
+### Electron 自动切换
+
+过渡期保留 Electron 的 `latest.yml`、NSIS 安装器和 blockmap，供跳过多个版本的用户更新。工作流通过 `LYRICSADAPTER_TRANSITION=1` 将同版本原生安装器和文件摘要写入 NSIS 包。普通开发构建不执行切换。对外发布时版本号须高于已有版本。摘要用于损坏检测，当前构建未签名。
+
+1. 旧版按原有更新流程安装 NSIS 过渡版。下次启动先备份 `~/.la`、索引和封面，校验原生安装器，安装后逐文件核对，再用匿名管道把账户和插件交给原生迁移进程。原生安装较新或文件校验失败时，保留原安装并打开 Electron。
+2. 在 `%LOCALAPPDATA%\LyricsAdapter.Backups\transition-<id>` 的暂存副本中合并。保留本地路径、已有原生歌单与标签、四个播放槽、兼容偏好、快捷键、歌单覆盖、插件及凭据。已有原生账户和同名插件优先，冲突账户的私有列表不会挂到其他账户。未映射字段和缓存保留在备份中。启用迁入的插件需要明确确认。
+3. 回读校验通过后替换原生数据目录，原目录保留在同一备份下的 `WinUI`。切换中断会在下次打开时检查恢复记录。成功后由 `electron-v1.json` 防止重复导入。旧入口等待新窗口就绪后退出，后续更新交给 Velopack。
+4. 迁移或启动失败时回到 Electron。也可给原 Electron 程序加 `--electron` 手动回退。两端独立保存，之后的编辑不会双向同步。恢复旧原生库前退出两个程序，另存当前数据，再将备份中的 `WinUI` 放回 `%LOCALAPPDATA%\LyricsAdapter.WinUI3`。
+
+在 Windows 上用 `dotnet run --project native/winui3/Tests/Migration -- --preview` 验证隔离迁移、冲突恢复及歌词时序。安装 FFmpeg 后，用 `dotnet run --project native/winui3/Tests/M4A -- --preview` 生成临时样本并验证系统播放与跳转。
 
 签名可选。在 GitHub Actions 中同时配置 `WIN_SIGN_PFX`（Base64 编码的 PFX）和 `WIN_SIGN_PASSWORD`，由临时 Windows 构建机导入证书并使用 [Velopack 的 Windows 签名选项](https://docs.velopack.io/packaging/signing)。只设置其中一项会中止打包。两项均为空时生成未签名的原生安装器和更新包，Windows 可能显示未知发布者。便携压缩包直接取自发布目录。
 
@@ -59,17 +70,21 @@ npm ci
 | 入口 | 作用 |
 | --- | --- |
 | 右上角箭头、封面或 Ctrl+Enter | 进入或退出专注模式 |
+| Ctrl+Shift+O 或「命令面板 → 功能 → 切换横竖屏」 | 在横屏 1200 × 800 和竖屏 385 × 800 之间切换。右击右上角箭头也可直接选择尺寸。窗口会适应当前显示器的可用区域 |
 | Ctrl+K 或右击空白处 | 打开命令面板。音乐库可切换来源，搜索歌曲、歌手、专辑或歌单 |
-| 按住 Ctrl 并按反引号 | 打开歌单切换器，继续按反引号切换，Shift 反向，松开 Ctrl 确认，Esc 取消 |
+| 按住 Ctrl 并按反引号 | 按最近访问顺序切换歌单。继续按反引号或 Tab 前进，加 Shift 反向，也可按方向键选择。松开 Ctrl 或按回车确认，Esc 取消 |
+| 在线搜索结果 | 点击歌曲播放，点击加号只添加到在线播放记录，右击可下载。仅搜索或下载不会新增记录，记录为空时入口隐藏 |
 | 悬停在播放栏扬声器上 | 展开音量胶囊。上下拖动调节音量，点击扬声器切换静音 |
 | Tab 或 Shift+Tab（面板内） | 在音乐库和功能之间切换。上下键选择，回车执行或打开子菜单，空搜索框按退格键返回 |
 | Ctrl+, | 打开设置。点击通用、插件、云端、实验性或快捷键跳转，也可连续滚动浏览 |
 | Esc | 取消快捷键录入、返回上级、清空搜索或关闭面板 |
-| Ctrl+I 或 Ctrl+Shift+I | 导入文件或文件夹，也可以拖放 MP3 和 FLAC |
+| Ctrl+I 或 Ctrl+Shift+I | 导入文件或文件夹，也可以拖放 MP3、FLAC 和 M4A。M4A（AAC / ALAC）使用 Windows 系统解码器播放，标签只读 |
 | Ctrl+L、Ctrl+F、Ctrl+O | 切换列表和海报墙、筛选、定位当前歌曲 |
 | 空格、M、左右方向键 | 播放或暂停、静音、前后跳转 5 秒 |
 | Ctrl+左右方向键 | 上一首或下一首 |
 | 滚动或点按歌词 | 临时浏览，或跳到对应时间 |
+
+窗口会记住正常尺寸和最大化状态，恢复时限制在当前显示器工作区内。动画和播放时由 Win2D 请求下一次合成帧，静止后停止连续绘制。实际帧率取决于显示器刷新率和渲染负载。逐行及增强 LRC 的 `offset` 只应用一次，正数提前，负数延迟。无时间戳纯文本只能估算进度。
 
 标题栏参照 [Electron Windows 分支](../../src/components/TitleBar.tsx)，系统保留最小化、最大化和关闭。应用仅提供紧挨系统按钮的 46 × 32 专注按钮。画布和 XAML 控件使用同源 Material Symbols 字形。
 
@@ -77,14 +92,14 @@ npm ci
 
 ## 用户数据
 
-- 首次运行通过 [ElectronImport](Core/ElectronImport.cs) 只读导入 `%USERPROFILE%\.la\state.sqlite3` 中的本地歌曲引用、播放进度、播放模式、主题和专注模式偏好。只在路径、文件大小和修改时间吻合时复用 Electron 的索引、封面和缓存歌词。已有 Windows 会话不会被重复导入覆盖。
+- 独立安装首次运行通过 [ElectronImport](Core/ElectronImport.cs) 只读导入 `%USERPROFILE%\.la\state.sqlite3` 中的本地歌曲引用、播放进度、播放模式、主题和专注模式偏好。只在路径、文件大小和修改时间吻合时复用本地歌曲的索引、封面和缓存歌词。已有 Windows 会话不会被重复导入覆盖。
 - 后续启动读取 `%LOCALAPPDATA%\LyricsAdapter.WinUI3\library.sqlite`。两个客户端的播放状态独立。修改标签会导出副本，移出曲库不删除音频。
 - `--preview` 从 Electron 重新读取快照，初始静音，不保存曲库和设置，也不加载个人插件、连接云端或检查应用更新。`--flow` 与 `--wall` 可在预览中覆盖背景和布局。`--focus` 和 `--portrait` 控制初始视图和窗口尺寸。
-- 云端账户需要重新授权。Windows 端使用当前用户的 DPAPI 保存配置和凭据。音乐插件需在设置中审阅、确认安装。独立进程和 Node 权限限制无法保证任意第三方代码的安全，只安装可信插件。
+- Windows 端使用当前用户的 DPAPI 保存配置和凭据。未经 Electron 过渡版迁移的账户需要重新授权，音乐插件需在设置中审阅、确认安装。独立进程和 Node 权限限制无法保证任意第三方代码的安全，只安装可信插件。
 
 ### 插件首次使用
 
-123 网盘（WebDAV）与 Google Drive 可分别同步，两者可以同时显示。本地歌单、云端曲库和插件歌单可独立筛选、切换和管理显示状态。远端歌曲只保留在当前会话，重启后需要重新同步云端曲库。
+123 网盘（WebDAV）与 Google Drive 可分别同步，两者可以同时显示。本地歌单、云端曲库和插件歌单可独立筛选、切换和管理显示状态。重启后恢复云端曲目、在线历史和歌单播放队列，按当前账户重新建立连接，不持久化临时播放链接。
 
 已启用、已登录并支持歌单的音乐插件在启动和账号变化时请求歌单目录。打开歌单后按每页 30 首拉取并去重。首次实际调用会触发下述 Node.js 下载。普通切换与刷新不影响播放队列。退出或更换账号会清理对应来源的播放记录，若正在播放该账号的歌曲则回到暂停的本地曲库。
 

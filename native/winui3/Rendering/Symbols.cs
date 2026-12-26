@@ -28,6 +28,7 @@ internal static class Symbols
     public const string Drive = "\uF80E", History = "\uE889", Visibility = "\uE8F4", Hidden = "\uE8F5";
     public const string Import = "\uE02E", AddFolder = "\uE2CC", Select = "\uE6B1", Lyrics = "\uEC0B";
     public const string Fullscreen = "\uE5D0", Language = "\uE8E2", Info = "\uE88E", Download = "\uE2C0";
+    public const string Rotate = "\uE1C1";
     public const string Wall = "\uE660", ViewList = "\uE8EF", Sync = "\uE627", Reset = "\uF053";
 
     public const string Login = "\uEA77", Logout = "\uE9BA", Up = "\uE5D8", Refresh = "\uE5D5";

@@ -28,6 +28,7 @@ internal sealed partial class MainWindow
         new("toggleMute", "静音切换", "Toggle Mute", "M"),
         new("togglePlaybackMode", "切换播放顺序", "Toggle Playback Mode", "Tab"),
         new("toggleFocusMode", "进入/退出专注模式", "Enter/Exit Focus Mode", "Ctrl+Enter"),
+        new("toggleWindowOrientation", "切换横竖屏", "Switch window orientation", "Ctrl+Shift+O"),
         new("toggleCommandPalette", "命令面板", "Command palette", "Ctrl+K"),
         new("cyclePlaylists", "切换歌单", "Switch playlists", "Ctrl+Grave"),
         new("focusSearch", "聚焦搜索框", "Focus Search", "Ctrl+F"),
@@ -142,14 +143,14 @@ internal sealed partial class MainWindow
                 if (chord is "Delete" or "Back") chord = "";
                 var owner = FindConflict(c, chord);
                 bool invalid = chord is "Alt+F4" or "Alt+Tab" or "Alt+Space" or "Ctrl+Escape" or "Home" or "End" ||
-                    c.Id == "cyclePlaylists" && chord.Length > 0 && (!chord.StartsWith("Ctrl+") || chord.Contains("Shift+"));
+                    c.Id == "cyclePlaylists" && chord.Contains("Shift+");
                 if (!invalid && (owner == null || pending == chord)) { Apply(chord); return; }
 
                 pending = invalid ? "" : chord;
                 replace.Visibility = invalid ? Visibility.Collapsed : Visibility.Visible;
                 warning.Visibility = Visibility.Visible;
                 string name = owner == null ? "" : Tr(owner.Zh, owner.En);
-                error.Text = invalid ? Tr("此组合不可用，切换歌单需要 Ctrl 且不含 Shift。", "Choose another shortcut. Cycling needs Ctrl without Shift.") :
+                error.Text = invalid ? Tr("此组合不可用，Shift 用于反向切换歌单。", "Choose another shortcut. Shift reverses playlist switching.") :
                     Tr($"{DisplayChord(chord)} 已被「{name}」使用。", $"{DisplayChord(chord)} is already used by “{name}”.");
                 warning.StartBringIntoView();
             }
@@ -249,11 +250,18 @@ internal sealed partial class MainWindow
         }
         var cmd = Commands.FirstOrDefault(c => Binding(c) == key ||
             c.Id == "cyclePlaylists" && Binding(c) == key.Replace("Shift+", ""));
-        if (cmd?.Id == "cyclePlaylists")
+        bool cycling = cmd?.Id == "cyclePlaylists";
+        if (cycling || cycleShelf != null)
         {
-            cycleRelease = VirtualKey.Control;
-            Cycle(Down(VirtualKey.Shift) ? -1 : 1);
             e.Handled = true;
+            if (cycling && e.KeyStatus.WasKeyDown) return;
+            if (cycleShelf == null)
+                cycleRelease = Down(VirtualKey.Control) ? VirtualKey.Control :
+                    Down(VirtualKey.Menu) ? VirtualKey.Menu : VirtualKey.None;
+            if (cycling || e.Key == VirtualKey.Tab) Cycle(Down(VirtualKey.Shift) ? -1 : 1);
+            else if (e.Key is VirtualKey.Left or VirtualKey.Up) Cycle(-1);
+            else if (e.Key is VirtualKey.Right or VirtualKey.Down) Cycle(1);
+            else if (e.Key == VirtualKey.Enter) CommitCycle();
             return;
         }
         if (PanelOpen) return;
@@ -282,6 +290,7 @@ internal sealed partial class MainWindow
             case "toggleMute": ActivateTransport("mute"); break;
             case "togglePlaybackMode": ActivateTransport("mode"); break;
             case "toggleFocusMode": ToggleFocus(); return;
+            case "toggleWindowOrientation": ToggleWindowOrientation(); break;
             case "importMusic": Import(false); break;
             case "importFolder": Import(true); break;
             case "toggleCommandPalette": Palette(false); break;
@@ -294,7 +303,13 @@ internal sealed partial class MainWindow
     }
     private void KeyUp(object sender, KeyRoutedEventArgs e)
     {
-        if (cycleShelf != null && (e.Key == cycleRelease || e.Key is VirtualKey.LeftControl or VirtualKey.RightControl))
-            Browse(cycleShelf);
+        if (cycleShelf == null || cycleRelease == VirtualKey.None) return;
+        VirtualKey key = e.Key switch
+        {
+            VirtualKey.LeftControl or VirtualKey.RightControl => VirtualKey.Control,
+            VirtualKey.LeftMenu or VirtualKey.RightMenu => VirtualKey.Menu,
+            _ => e.Key
+        };
+        if (key == cycleRelease && !Down(cycleRelease)) CommitCycle();
     }
 }

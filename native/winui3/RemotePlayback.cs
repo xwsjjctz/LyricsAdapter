@@ -38,16 +38,17 @@ internal sealed partial class MainWindow
         if (!Pref.AutoMatchLyrics) return Task.FromResult(Captions.Empty);
         return CloudFiles.Sidecar(song, key => Connection(song)(key, song.FilePath), ct);
     }
+    private void AddDownloadOptions(MenuFlyout menu, Song song)
+    {
+        foreach (var quality in new[] { "128", "320", "flac", "m4a" })
+        {
+            string label = quality is "flac" or "m4a" ? quality.ToUpperInvariant() : quality + " kbps";
+            Item(menu, Tr("下载 ", "Download ") + label, () => DownloadTrack(song, quality), Symbols.Download);
+        }
+    }
     partial void DownloadMenu(MenuFlyout menu, Song song)
     {
-        if (song.Source == Origin.Online)
-        {
-            foreach (var quality in new[] { "128", "320", "flac" })
-            {
-                string label = quality == "flac" ? "FLAC" : quality + " kbps";
-                Item(menu, Tr("下载 ", "Download ") + label, () => DownloadTrack(song, quality), Symbols.Download);
-            }
-        }
+        if (song.Source == Origin.Online) AddDownloadOptions(menu, song);
         else Item(menu, Tr("保存音频副本…", "Save audio copy…"), () => DownloadTrack(song), Symbols.Download);
         Item(menu, Tr("选择歌词文件…", "Choose lyrics…"), () => PickLyrics(song), Symbols.Lyrics);
     }
@@ -72,7 +73,7 @@ internal sealed partial class MainWindow
             {
                 "audio/flac" or "audio/x-flac" => ".flac",
                 "audio/aac" => ".aac",
-                "audio/mp4" or "audio/x-m4a" => ".m4a",
+                "audio/mp4" or "audio/x-m4a" or "audio/m4a" => ".m4a",
                 "audio/wav" or "audio/x-wav" => ".wav",
                 "audio/ogg" => ".ogg",
                 "audio/aiff" => ".aiff",
@@ -89,7 +90,7 @@ internal sealed partial class MainWindow
             await RemoteHttp.Download(media, path, progress, ct);
             if (ct.IsCancellationRequested) return;
             ClosePanel();
-            if (ext is ".flac" or ".mp3") ImportPaths([path]);
+            if (Metadata.CanImport(path)) ImportPaths([path]);
             else Notify(Tr("副本已保存", "Audio copy saved"));
         }
         catch (OperationCanceledException) { }

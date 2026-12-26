@@ -15,6 +15,56 @@ internal sealed partial class MainWindow
     private Drive? drive;
     private bool usingDrive, davLoaded, driveLoaded;
 
+    private void BindProvider(string provider)
+    {
+        var session = Manager.Session(provider);
+        foreach (var shelf in new[] { lib.Online, lib.PlaylistQueue })
+            Bind(shelf, provider, session);
+        lib.Select(lib.Active, lib.Active.Current, resume: true);
+    }
+
+    private static void Bind(Shelf shelf, string provider, string session)
+    {
+        for (int i = 0; i < shelf.Songs.Count; i++)
+            if (shelf.Songs[i] is { Remote: { } remote } song && remote.Provider == provider)
+                shelf.Songs[i] = song with { Remote = remote with { Connection = session } };
+    }
+
+    private void RestoreConnections()
+    {
+        // Rebuild only the in-memory resolvers. No scans, plugin execution or network on restore.
+        try
+        {
+            if (lib.Online.Songs.Count + lib.PlaylistQueue.Songs.Count > 0)
+                foreach (var plugin in Manager.Installed.Where(p => p.Music && p.Enabled)) BindProvider(plugin.Id);
+        }
+        catch (Exception ex) { Paths.Log("restore plugins", ex); }
+        foreach (var shelf in lib.Clouds)
+        {
+            try
+            {
+                string session = Guid.NewGuid().ToString("N");
+                if (shelf == lib.WebDav && secrets.Read<WebDavAccount>("dav") is { } dav)
+                {
+                    var client = new WebDav(dav);
+                    davAccount = dav;
+                    davLoaded = true;
+                    connections[session] = (key, _) => client.Request(key);
+                    Bind(shelf, "webdav", session);
+                }
+                if (shelf == lib.GoogleDrive && secrets.Read<DriveAccount>("drive") is { } account)
+                {
+                    drive = new(account, KeepDrive);
+                    driveLoaded = true;
+                    connections[session] = drive.Request;
+                    Bind(shelf, "gdrive", session);
+                }
+            }
+            catch (Exception ex) { Paths.Log("restore cloud", ex); }
+        }
+        lib.Select(lib.Active, lib.Active.Current, resume: true);
+    }
+
     private static TextBox Field(string name, string initial = "", string placeholder = "")
     {
         var field = new TextBox { Header = name, Text = initial, PlaceholderText = placeholder, CornerRadius = new(8), MaxLength = 8192 };

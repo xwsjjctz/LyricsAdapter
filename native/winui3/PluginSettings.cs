@@ -225,7 +225,11 @@ internal sealed partial class MainWindow
         details.Content = title;
         details.Height = 28;
         controls.Children.Add(details);
-        var toggle = Switch(plugin.Enabled, on => PluginChange(() => Manager.SetEnabled(plugin.Id, on), plugin.Id));
+        var toggle = Switch(plugin.Enabled, on => PluginChange(() =>
+        {
+            Manager.SetEnabled(plugin.Id, on);
+            if (on) { BindProvider(plugin.Id); RefreshProvider(plugin.Id); }
+        }, on ? null : plugin.Id));
         toggle.IsEnabled = !preview;
         AccentControl(toggle);
         AutomationProperties.SetName(toggle, Tr("启用 ", "Enable ") + plugin.Name);

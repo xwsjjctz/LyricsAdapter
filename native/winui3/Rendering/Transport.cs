@@ -161,28 +161,36 @@ internal sealed partial class Scene
         }
         ds.DrawTextLayout(text, (float)(r.X - offset), r.Y(), color);
     }
-    // The native Button retains its full hit area. Only the ink scales.
+    // The native Button retains its full hit area. One press amount drives
+    // both opacity and scale, including an interrupted spring on a second tap.
     private readonly record struct IconMotion(double Start, double Release, float From)
     {
         public bool Held => double.IsPositiveInfinity(Release);
-        public bool Moving(double time) => Held ? time < Start + .085 : time < Release + .42;
+        public bool Moving(double time) => Held ? time < Start + .1 : time < Release + .42;
         public IconMotion Lift(double time) => this with { Release = Max(time, Start + .065) };
-        public float Scale(double time)
+        public float Amount(double time)
         {
-            float t = Ease((Min(time, Release) - Start) / .085, .22, .38, .45);
-            float pressed = (float)Lerp(From, .84, t);
+            float t = Ease((Min(time, Release) - Start) / .1, 0, .58);
+            float pressed = (float)Lerp(From, 1, t);
             if (time <= Release) return pressed;
-            // Underdamped return with zero velocity at release. One small
-            // overshoot, then settle, independent of the frame rate.
-            double s = time - Release;
-            double spring = Exp(-13 * s) * (Cos(25 * s) + .52 * Sin(25 * s));
-            return (float)(1 + (pressed - 1) * spring);
+            // SwiftUI's 0.42 s spring, with 0.42 bounce and zero initial velocity.
+            const double damping = 1 - .42;
+            double phase = (time - Release) * 2 * PI / .42;
+            double frequency = Sqrt(1 - damping * damping);
+            double spring = Exp(-damping * phase) * (Cos(frequency * phase) + damping / frequency * Sin(frequency * phase));
+            return (float)(pressed * spring);
         }
     }
     private readonly Dictionary<string, IconMotion> iconMotion = [];
     public void AnimateIcon(string key, bool? pressed, double time)
     {
         bool exists = iconMotion.TryGetValue(key, out var motion);
+        if (Reduced)
+        {
+            if (pressed == true) iconMotion[key] = new(time, double.PositiveInfinity, 1);
+            if (pressed == false) iconMotion.Remove(key);
+            return;
+        }
         if (pressed == false)
         {
             if (exists && motion.Held) iconMotion[key] = motion.Lift(time);
@@ -191,15 +199,16 @@ internal sealed partial class Scene
         // Keyboard commands and automation can activate without IsPressed.
         // A native click already accompanied by a release needs no second pulse.
         if (pressed == null && exists && (motion.Held || time - motion.Release < .04)) return;
-        var start = new IconMotion(time, double.PositiveInfinity, exists ? motion.Scale(time) : 1);
+        var start = new IconMotion(time, double.PositiveInfinity, exists ? motion.Amount(time) : 0);
         iconMotion[key] = pressed == true ? start : start.Lift(time);
     }
-    private float IconScale(string key)
+    private float IconPress(string key)
     {
-        if (!iconMotion.TryGetValue(key, out var motion)) return 1;
+        if (!iconMotion.TryGetValue(key, out var motion)) return 0;
+        if (Reduced) return motion.Held ? 1 : 0;
         if (motion.Moving(now)) NeedsFrame = true;
-        else if (!motion.Held) { iconMotion.Remove(key); return 1; }
-        return motion.Scale(now);
+        else if (!motion.Held) { iconMotion.Remove(key); return 0; }
+        return motion.Amount(now);
     }
     private const float PortraitSpeakerSize = 18.5f;
     private void DrawFocusControls(CanvasDrawingSession ds)
@@ -209,7 +218,7 @@ internal sealed partial class Scene
         Slider(ds, VolumeTrack, P.Muted ? 0 : P.Volume, true, l.Portrait, true);
         if (l.Portrait)
             symbols.Draw(ds, Symbols.VolumeUp, new(VolumeTrack.Right + 8, VolumeTrack.Top, 28, 44),
-                PortraitSpeakerSize * IconScale("mute"), White(.93));
+                PortraitSpeakerSize, White(.93));
     }
     private void DrawButtons(CanvasDrawingSession ds)
     {
@@ -241,7 +250,12 @@ internal sealed partial class Scene
                 "play" => big ? 47 : lens ? 20 * l.Scale : 16,
                 _ => big ? 34 : lens ? 16 * l.Scale : 15
             };
-            if (big) size *= IconScale(key);
+            if (big)
+            {
+                float press = IconPress(key);
+                if (!Reduced) size *= 1 - .07f * press;
+                color = Ink(light, .93 * (1 - .28 * Max(0, press)));
+            }
             if (glyph == Symbols.Working) size *= 1.15f;
             var transform = ds.Transform;
             if (glyph == Symbols.Working && !Reduced)

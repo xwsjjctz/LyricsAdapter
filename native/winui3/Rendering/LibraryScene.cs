@@ -174,7 +174,7 @@ internal sealed partial class Scene
             ds.Label(shelf.Loading ? Tr("正在加载…", "Loading…") : shelf.Failed ? Tr("加载失败", "Could not load songs") :
                 retry ? Tr("等待加载", "Ready to load") : shelf.Search != "" ? Tr("没有匹配的歌曲", "No matches") : local ? Tr("还没有导入曲目", "Your music library is empty") :
                 Tr("这里还没有歌曲", "No songs yet"), Box(x, y - 14, width, 36), 21, Ink(P.Light), 700, CanvasHorizontalAlignment.Center);
-            ds.Label(local ? Tr("拖入 MP3、FLAC 或音乐文件夹", "Drop MP3, FLAC or a folder here") : shelf.Label(P.English),
+            ds.Label(local ? Tr("拖入 MP3、FLAC、M4A 或音乐文件夹", "Drop MP3, FLAC, M4A or a folder here") : shelf.Label(P.English),
                 Box(x, y + 19, width, 28), 14, Ink(P.Light, .6), 400, CanvasHorizontalAlignment.Center);
             if (!shelf.Loading)
             {
@@ -230,12 +230,13 @@ internal sealed partial class Scene
         var entries = library.VisibleShelves.ToArray();
         double height = edge + 16;
         double bottom = l.Height - (Track == null ? 0 : 102);
-        sidebarRange = Max(0, 52 + 26 + entries.Length * height + (entries.Length > 2 ? 46 : 0) + 14 - bottom);
+        int firstCollection = Array.FindIndex(entries, s => s.IsCollection);
+        sidebarRange = Max(0, 52 + 26 + entries.Length * height + (firstCollection >= 0 ? 46 : 0) + 14 - bottom);
         if (sidebarSelection != library.View)
         {
             sidebarSelection = library.View;
             int i = Array.IndexOf(entries, sidebarSelection);
-            double top = 78 + i * height + (i >= 2 ? 46 : 0);
+            double top = 78 + i * height + (firstCollection >= 0 && i >= firstCollection ? 46 : 0);
             if (top - sidebarOffset < 38) sidebarOffset = top - 38;
             else if (top + height - sidebarOffset > bottom) sidebarOffset = top + height - bottom;
         }

@@ -9,9 +9,21 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--migrate-electron"])
+        {
+            try
+            {
+                using var guard = ProfileMigration.Enter(Paths.Root, migrate: true);
+                using var input = Console.OpenStandardInput();
+                ProfileMigration.Apply(Paths.Root, input);
+            }
+            catch { Environment.ExitCode = 20; }
+            return;
+        }
         // Install/update hooks must exit before XAML, the player or SQLite start.
         if (!args.Contains("--preview", StringComparer.OrdinalIgnoreCase))
             Velopack.VelopackApp.Build().Run();
+        using var lease = Paths.Preview ? null : ProfileMigration.Enter(Paths.Root, migrate: false);
         XamlGeneratedProgram.XamlGeneratedMain();
     }
 }

@@ -23,17 +23,26 @@ internal sealed class LyricStage : IDisposable
         public required float Top;
         public required float TextHeight;
         public required float Size;
+        public required float Gap;
         public Segment[][]? Sweep;
         public CanvasTextLayout? Translation;
+        public CanvasCommandList? InactiveText;
+        public GaussianBlurEffect? Blur;
         public float Offset, Velocity, Scale, Light;
-        public void Dispose() { Text.Dispose(); Translation?.Dispose(); }
+        public void DropBlur()
+        {
+            Blur?.Dispose(); Blur = null;
+            InactiveText?.Dispose(); InactiveText = null;
+        }
+        public void Dispose() { DropBlur(); Text.Dispose(); Translation?.Dispose(); }
     }
     private Row[] rows = [];
     private readonly List<(Rect Area, int Ms)> hits = [];
     private Captions? captions;
     private (int Size, int Gap, int Width, int Dpi, bool Enhanced) key;
     private int index = -1, generation = -1, firstRow;
-    private double followAt, changedAt;
+    private double followAt, changedAt, previousFrame;
+    private int previousPosition;
     private double? revealAt;
     private float scroll, anchor;
     public bool Animating { get; private set; }
@@ -110,7 +119,10 @@ internal sealed class LyricStage : IDisposable
                 HorizontalAlignment = line.Right ? CanvasHorizontalAlignment.Right : CanvasHorizontalAlignment.Left
             };
             var text = new CanvasTextLayout(ds, line.Text, format, width, 0);
-            float textHeight = Max(size * 1.15f, text.LayoutBounds.H());
+            // DirectWrite's Latin and CJK fallback faces have different leading.
+            // Reserve a common line box plus 0.4 em above and below the row.
+            float textHeight = Max(size * 1.35f, text.LayoutBounds.H());
+            float gap = line.Backing ? size * .35f : Max(0, .8f * size + prefs.LineGap - 24);
             CanvasTextLayout? translated = null;
             float height = textHeight;
             if (!string.IsNullOrWhiteSpace(line.Translation))
@@ -120,8 +132,9 @@ internal sealed class LyricStage : IDisposable
                 translated = new CanvasTextLayout(ds, line.Translation, format, width, 0);
                 height += Max(size * .83f, translated.LayoutBounds.H());
             }
-            rows[i] = new() { Line = line, Text = text, Translation = translated, Height = height, TextHeight = textHeight, Top = y, Size = size, Scale = .97f };
-            y += height + (line.Backing ? size * .35f : Max(0, .76f * size + prefs.LineGap - 24));
+            rows[i] = new() { Line = line, Text = text, Translation = translated, Height = height,
+                TextHeight = textHeight, Top = y + gap / 2, Gap = gap, Size = size, Scale = .97f };
+            y += height + gap;
         }
         generation = -1;
         Follow();
@@ -160,7 +173,13 @@ internal sealed class LyricStage : IDisposable
         float reveal = revealAt is { } start ? reduced ? 1 : Ease((now - start) / .22, .2, .3) : 0;
         Animating = revealAt != null && reveal < 1;
         alpha *= reveal;
-        bool jump = generation != seek || waiting || reduced;
+        // Use elapsed time for the closed-form spring. A stalled render thread
+        // must not play back missing frames after the audio clock has moved on.
+        float elapsed = previousFrame == 0 ? dt : (float)Clamp(now - previousFrame, 0, .35);
+        bool jump = generation != seek || waiting || reduced || Abs(position - previousPosition) >= 350 ||
+            !Browsing && Abs(active - index) > 1;
+        previousFrame = now;
+        previousPosition = position;
         if (generation != seek || AutoFollowDue(now)) Follow();
         if (index != active) changedAt = now;
         generation = seek;
@@ -207,7 +226,7 @@ internal sealed class LyricStage : IDisposable
             else
             {
                 // Closed form damped step, independent of the display refresh rate.
-                float t = Min(dt, .06f);
+                float t = elapsed;
                 if (Browsing || now - changedAt >= Min(8, distance) * .022)
                 {
                     float omega = Browsing ? 28 : 12.8f;
@@ -221,9 +240,14 @@ internal sealed class LyricStage : IDisposable
                 row.Light += ((hot ? 1 : 0) - row.Light) * (1 - MathF.Exp(-t * 12));
                 Animating |= Abs(row.Offset - target) > .15 || Abs(row.Light - (hot ? 1 : 0)) > .01;
             }
-            if (alpha <= 0 || row.Offset > view.Bottom + 18 || row.Offset + row.Height < view.Y - 18) continue;
+            if (alpha <= 0 || row.Offset > view.Bottom + 18 || row.Offset + row.Height < view.Y - 18)
+            {
+                if (row.Blur != null) row.DropBlur();
+                continue;
+            }
             var box = new Rect(view.X + padding, row.Offset, width, row.Height);
-            var area = box.Inset(-padding * .6f);
+            double side = prefs.FontSize * .32;
+            var area = new Rect(box.X - side, box.Y - row.Gap / 2, box.Width + 2 * side, box.Height + row.Gap);
             hits.Add((area, row.Line.Start));
             bool hover = !highlighted && view.Contains(cursor) && area.Contains(cursor);
             if (hover)
@@ -237,10 +261,21 @@ internal sealed class LyricStage : IDisposable
             float a = (float)Lerp(hover ? .92 : Browsing ? .72 : .37, 1, row.Light) * .96f;
             if (blur > .25)
             {
-                using var list = new CanvasCommandList(ds);
-                using (var draw = list.CreateDrawingSession()) DrawLine(draw, row, width, a, position, false, true);
-                using var fx = new GaussianBlurEffect { Source = list, BlurAmount = blur, Optimization = EffectOptimization.Speed };
-                ds.DrawImage(fx, box.X(), box.Y());
+                // The shaped, unswept text is immutable for this layout. Keep
+                // only visible rows cached and composite their live opacity.
+                if (row.Blur == null)
+                {
+                    row.InactiveText = new CanvasCommandList(ds);
+                    using (var draw = row.InactiveText.CreateDrawingSession()) DrawLine(draw, row, width, 1, position, false, true);
+                    row.Blur = new GaussianBlurEffect
+                    {
+                        Source = row.InactiveText, Optimization = EffectOptimization.Speed, BlurAmount = blur,
+                        CacheOutput = row.Height < 512 && width < 4096
+                    };
+                }
+                else if (Abs(row.Blur.BlurAmount - blur) > .01f) row.Blur.BlurAmount = blur;
+                var source = new Rect(-18, -18, width + 36, row.Height + 36);
+                ds.DrawImage(row.Blur, box.X() - 18, box.Y() - 18, source, a);
             }
             else
             {
