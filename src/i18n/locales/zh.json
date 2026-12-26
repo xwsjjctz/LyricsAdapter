@@ -330,6 +330,8 @@
   "shortcut.toggleMuteDesc": "切换静音状态",
   "shortcut.togglePlaybackMode": "切换播放顺序",
   "shortcut.togglePlaybackModeDesc": "在顺序、随机、单曲循环之间切换",
+  "shortcut.toggleWindowOrientation": "切换横竖屏",
+  "shortcut.toggleWindowOrientationDesc": "在横屏和竖屏窗口之间切换",
   "shortcut.toggleFocusMode": "进入/退出专注模式",
   "shortcut.toggleFocusModeDesc": "切换专注模式界面",
   "shortcut.focusSearch": "聚焦搜索框",

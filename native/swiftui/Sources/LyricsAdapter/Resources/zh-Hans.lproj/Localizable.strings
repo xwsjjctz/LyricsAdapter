@@ -176,6 +176,7 @@
 "shortcut.volumeDown10" = "音量减少10%";
 "shortcut.toggleMute" = "静音切换";
 "shortcut.togglePlaybackMode" = "切换播放顺序";
+"shortcut.toggleWindowOrientation" = "切换横竖屏";
 "shortcut.toggleFocusMode" = "进入/退出专注模式";
 "shortcut.focusSearch" = "聚焦搜索框";
 "shortcut.importMusic" = "导入音乐";
@@ -189,7 +190,6 @@
 "shortcut.cyclePlaylists" = "切换歌单";
 
 /* Playlist Switcher */
-"switcher.hint" = "点击切换歌单，按 Escape 关闭";
 "switcher.trackCount" = "%d 首歌曲";
 
 /* Plugins */

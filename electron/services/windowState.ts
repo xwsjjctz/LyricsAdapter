@@ -69,6 +69,13 @@ export function rememberWindowState(window: BrowserWindow): void {
 
 const pendingPresets = new WeakMap<BrowserWindow, WindowPreset>();
 
+export function toggleWindowOrientation(window: BrowserWindow): void {
+  if (window.isDestroyed()) return;
+  const { width, height } = window.getBounds();
+  const current = pendingPresets.get(window) ?? (width <= height ? 'portrait' : 'landscape');
+  applyWindowPreset(window, current === 'portrait' ? 'landscape' : 'portrait');
+}
+
 /** Apply the latest choice after native fullscreen/zoom/restore has completed. */
 export function applyWindowPreset(window: BrowserWindow, preset: WindowPreset): void {
   if (window.isDestroyed()) return;
@@ -91,7 +98,7 @@ export function applyWindowPreset(window: BrowserWindow, preset: WindowPreset): 
     window.setMinimumSize(Math.min(WINDOW_MIN_SIZE.width, area.width), Math.min(WINDOW_MIN_SIZE.height, area.height));
     // Let macOS interpolate the origin and size together, including when an
     // edge of the work area prevents the window from staying centered.
-    const { prefersReducedMotion } = systemPreferences.getAnimationSettings();
+    const prefersReducedMotion = systemPreferences.getAnimationSettings?.().prefersReducedMotion;
     window.setBounds({
       ...size,
       x: center(bounds.x, bounds.width, size.width, area.x, area.width),

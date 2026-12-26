@@ -27,6 +27,48 @@ final class LibraryStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testSwitcherAlternatesRecentVisitsAndFreezesOrderUntilCommit() throws {
+        let folder = try workspace()
+        let session = legacy(folder)
+        let url = folder.appending(path: "session.json")
+        try JSONEncoder().encode(session).write(to: url)
+        let player = Player(sessionURL: url)
+        defer { player.terminate() }
+        let local = Shelf.source(.local)
+        let a = player.visiblePlaylistShelves[0]
+        let b = player.visiblePlaylistShelves[1]
+        player.browse(b)
+        player.browse(a)
+        player.cyclePlaylist(reverse: false, modifier: .command)
+        XCTAssertEqual(player.cycleOrder, [a, b, local])
+        XCTAssertEqual(player.cycleChoice, b)
+        XCTAssertEqual(player.shelf, a)
+        player.cyclePlaylist(reverse: false, modifier: .command)
+        XCTAssertEqual(player.cycleChoice, local)
+        player.cyclePlaylist(reverse: true, modifier: .command)
+        XCTAssertEqual(player.cycleChoice, b)
+        player.commitCycle()
+        XCTAssertEqual(player.shelf, b)
+        player.cyclePlaylist(reverse: false, modifier: .command)
+        XCTAssertEqual(player.cycleChoice, a)
+        player.cycleChoice = nil
+        player.cyclePlaylist(reverse: false, modifier: .control)
+        XCTAssertEqual(player.cycleModifier, .control)
+        XCTAssertEqual(player.cycleChoice, a)
+        player.commitCycle()
+        XCTAssertEqual(player.shelf, a)
+        player.cyclePlaylist(reverse: false, modifier: .command)
+        XCTAssertEqual(player.cycleChoice, b)
+        player.togglePlaylistVisibility(b)
+        player.commitCycle()
+        XCTAssertEqual(player.shelf, a)
+        player.cyclePlaylist(reverse: false, modifier: .command)
+        XCTAssertEqual(player.cycleChoice, local)
+        XCTAssertEqual(player.current, session.local[1])
+        XCTAssertEqual(player.active, session.active)
+    }
+
+    @MainActor
     func testHiddenPlaylistKeepsPlaybackAndCanBeRestoredAfterRestart() throws {
         let folder = try workspace()
         let db = folder.appending(path: "library.sqlite")

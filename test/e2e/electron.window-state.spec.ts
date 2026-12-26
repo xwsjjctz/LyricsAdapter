@@ -57,6 +57,19 @@ test('restores custom window sizes across exits and applies macOS menu presets w
       time: node.currentTime, volume: node.volume, paused: node.paused, src: node.currentSrc,
     }));
     const before = await audioState();
+    await page.keyboard.press('ControlOrMeta+Shift+O');
+    await expect.poll(size).toEqual(await fitted(1200, 800));
+    await page.keyboard.press('ControlOrMeta+K');
+    const input = page.locator('.command-palette__input');
+    await expect(input).toBeFocused();
+    await page.keyboard.press('Tab');
+    await input.fill('orientation');
+    await expect(page.locator('.command-palette__kbd').first()).toContainText('O');
+    await page.screenshot({ path: testInfo.outputPath('orientation-command.png') });
+    await page.keyboard.press('Enter');
+    await expect(input).toHaveCount(0);
+    await expect.poll(size).toEqual(await fitted(385, 800));
+    expect(await audioState()).toEqual(before);
     if (process.platform === 'darwin') {
       const menu = await app!.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.map(item => ({
         label: item.label, role: item.role, children: item.submenu?.items.map(child => ({ id: child.id, label: child.label, role: child.role })),

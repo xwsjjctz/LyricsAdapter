@@ -32,6 +32,7 @@ export interface ElectronBridge {
 
   minimizeWindow: IpcInvoker<'window-minimize'>;
   maximizeWindow: IpcInvoker<'window-maximize'>;
+  toggleWindowOrientation: IpcInvoker<'window-toggle-orientation'>;
   closeWindow: IpcInvoker<'window-close'>;
   isMaximized: IpcInvoker<'window-is-maximized'>;
   isFullScreen: IpcInvoker<'window-is-fullscreen'>;

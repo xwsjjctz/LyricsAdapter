@@ -1,27 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
 
+extension RemoteSong {
+    static func online(_ song: PluginSong, from pluginID: String,
+                       using service: PluginService = .shared) -> RemoteSong? {
+        let mid = song.songmid, media = song.mediaMid
+        return RemoteSong(library: .online, key: pluginID + "/" + mid, title: song.songname,
+                          artist: song.singer.map(\.name).joined(separator: " / "),
+                          album: song.albumname ?? "", duration: song.interval ?? 0,
+                          artworkURL: song.coverURL) { quality in
+            let stream = try await service.resolveStream(pluginID: pluginID, songmid: mid,
+                                                         quality: quality, mediaMid: media)
+            return StreamRequest(url: stream.url, headers: stream.headers, quality: stream.quality,
+                                 lyrics: { try await service.lyrics(pluginID: pluginID, songmid: mid).fields })
+        }
+    }
+}
+
 extension RemotePlaylist {
     static func online(_ songs: [PluginSong], from pluginID: String,
                        using service: PluginService = .shared) -> Self {
-        Self(songs.compactMap { song in
-            let mid = song.songmid, media = song.mediaMid
-            return RemoteSong(library: .online, key: pluginID + "/" + mid, title: song.songname,
-                              artist: song.singer.map(\.name).joined(separator: " / "),
-                              album: song.albumname ?? "", duration: song.interval ?? 0,
-                              artworkURL: song.coverURL) { quality in
-                let stream = try await service.resolveStream(pluginID: pluginID, songmid: mid,
-                                                             quality: quality, mediaMid: media)
-                return StreamRequest(url: stream.url, headers: stream.headers, quality: stream.quality,
-                                     lyrics: { try await service.lyrics(pluginID: pluginID, songmid: mid).fields })
-            }
-        })
+        Self(songs.compactMap { RemoteSong.online($0, from: pluginID, using: service) })
     }
 }
 
 /// Search is explicit. Resolving an audio URL is deferred until play or download.
 struct OnlineSearchPanel: View {
     @Environment(Player.self) private var player
+    @State private var results: [RemoteSong] = []
     @State private var query = ""
     @State private var source = ""
     @State private var plugins: [PluginInfo] = []
@@ -55,8 +61,35 @@ struct OnlineSearchPanel: View {
             }
             if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
             if plugins.isEmpty { Button("管理音乐源插件") { player.panel = .settings } }
-            Spacer()
+            if results.isEmpty {
+                Spacer()
+            } else {
+                List(results, id: \.track.id) { entry in
+                    Button {
+                        player.addOnlineSong(entry, playNow: true)
+                    } label: {
+                        HStack {
+                            Text(entry.track.title)
+                            Spacer()
+                            Text(entry.track.artist).foregroundStyle(.secondary)
+                        }.lineLimit(1).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("添加到在线曲库") { player.addOnlineSong(entry, playNow: false) }
+                        Menu("下载") {
+                            ForEach([PluginQuality.k128, .k320, .flac], id: \.self) { quality in
+                                Button(quality == .flac ? "FLAC" : "\(quality.rawValue)kbps") {
+                                    player.download(entry.track, quality: quality, from: RemotePlaylist([entry]))
+                                }
+                            }
+                        }.disabled(player.downloadProgress != nil)
+                    }
+                }
+                .scrollContentBackground(.hidden)
+            }
         }
+        .onChange(of: source) { results = [] }
         .padding(20)
         .task {
             do {
@@ -74,13 +107,16 @@ struct OnlineSearchPanel: View {
         let id = source
         guard task == nil, !text.isEmpty, !id.isEmpty else { return }
         status = ""
+        results = []
         task = Task {
             defer { task = nil }
             do {
                 let songs = try await PluginService.shared.search(pluginID: id, query: text)
                 try Task.checkCancellation()
                 guard !songs.isEmpty else { status = "没有找到歌曲"; return }
-                player.showRemote(.online(songs, from: id), library: .online)
+                var seen = Set<String>()
+                results = songs.filter { seen.insert($0.songmid).inserted }
+                    .compactMap { RemoteSong.online($0, from: id) }
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
             }

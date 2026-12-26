@@ -38,10 +38,13 @@ struct RemotePlaylist {
     private var resolvers: [Track.ID: RemoteSong.Resolver] = [:]
 
     init(_ entries: [RemoteSong] = []) {
-        for entry in entries where resolvers[entry.track.id] == nil {
-            tracks.append(entry.track)
-            resolvers[entry.track.id] = entry.resolve
-        }
+        for entry in entries { append(entry) }
+    }
+
+    mutating func append(_ entry: RemoteSong) {
+        guard resolvers[entry.track.id] == nil else { return }
+        tracks.append(entry.track)
+        resolvers[entry.track.id] = entry.resolve
     }
 
     func resolver(for track: Track) -> RemoteSong.Resolver? { resolvers[track.id] }

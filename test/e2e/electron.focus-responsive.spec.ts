@@ -295,7 +295,18 @@ for (const renderer of ['amll', 'legacy'] as const) {
       const volume = page.getByTestId('focus-volume-slider');
       await volume.focus(); await volume.press('Home'); await volume.press('ArrowRight');
       await expect.poll(async () => (await audioState()).volume).toBeCloseTo(.01 ** 2, 5);
-      await page.getByTestId('focus-play-button').click();
+      const playButton = page.getByTestId('focus-play-button');
+      await playButton.hover();
+      const width = async () => (await playButton.boundingBox())!.width;
+      const restingWidth = await width();
+      await page.mouse.down();
+      try {
+        await expect.poll(width).toBeCloseTo(restingWidth * 0.93, 1);
+        await page.screenshot({ path: testInfo.outputPath('portrait-pressed.png') });
+      } finally {
+        await page.mouse.up();
+      }
+      await expect(playButton).toHaveCSS('transform', 'none');
       await expect.poll(async () => (await audioState()).paused).toBe(false);
       await page.getByTestId('focus-play-button').click();
       await expect.poll(async () => (await audioState()).paused).toBe(true);

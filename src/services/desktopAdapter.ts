@@ -106,6 +106,7 @@ export interface DesktopAPI {
   // Window control APIs
   minimizeWindow?: Bridge['minimizeWindow'];
   maximizeWindow?: Bridge['maximizeWindow'];
+  toggleWindowOrientation?: Bridge['toggleWindowOrientation'];
   closeWindow?: Bridge['closeWindow'];
   isMaximized?: Bridge['isMaximized'];
   isFullScreen?: Bridge['isFullScreen'];
@@ -371,6 +372,10 @@ class ElectronAdapter implements FullDesktopAPI {
   // Window control methods
   async minimizeWindow(): Promise<void> {
     return this.api.minimizeWindow();
+  }
+
+  async toggleWindowOrientation(): Promise<void> {
+    return this.api.toggleWindowOrientation();
   }
 
   async maximizeWindow(): Promise<void> {

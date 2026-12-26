@@ -330,6 +330,8 @@
   "shortcut.toggleMuteDesc": "음소거 켜기/끄기 전환",
   "shortcut.togglePlaybackMode": "재생 모드 전환",
   "shortcut.togglePlaybackModeDesc": "순서, 셔플, 1곡 반복 전환",
+  "shortcut.toggleWindowOrientation": "창 방향 전환",
+  "shortcut.toggleWindowOrientationDesc": "가로 창과 세로 창 사이를 전환합니다",
   "shortcut.toggleFocusMode": "집중 모드 전환",
   "shortcut.toggleFocusModeDesc": "집중 모드 보기 전환",
   "shortcut.focusSearch": "검색 상자에 포커스",

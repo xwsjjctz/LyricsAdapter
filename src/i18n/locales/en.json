@@ -330,6 +330,8 @@
   "shortcut.toggleMuteDesc": "Toggle mute on/off",
   "shortcut.togglePlaybackMode": "Toggle Playback Mode",
   "shortcut.togglePlaybackModeDesc": "Cycle through order, shuffle, and repeat-one",
+  "shortcut.toggleWindowOrientation": "Switch Window Orientation",
+  "shortcut.toggleWindowOrientationDesc": "Switch between landscape and portrait window sizes",
   "shortcut.toggleFocusMode": "Enter/Exit Focus Mode",
   "shortcut.toggleFocusModeDesc": "Toggle focus mode view",
   "shortcut.focusSearch": "Focus Search",

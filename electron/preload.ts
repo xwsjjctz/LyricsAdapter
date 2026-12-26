@@ -183,6 +183,7 @@ const bridge = {
 
   minimizeWindow: invoker('window-minimize'),
   maximizeWindow: invoker('window-maximize'),
+  toggleWindowOrientation: invoker('window-toggle-orientation'),
   closeWindow: async (alreadyFlushed = false) => invoke('window-close', alreadyFlushed),
   isMaximized: invoker('window-is-maximized'),
   isFullScreen: invoker('window-is-fullscreen'),

@@ -237,7 +237,7 @@ struct ShelfSwitcher: View {
     }
 
     var body: some View {
-        let shelves = player.visibleShelves
+        let shelves = player.cycleOrder.filter(Set(player.visibleShelves).contains)
         // Same artwork bounds as playlistSwitcher.mm, based on the shorter edge.
         let iconSize = min(96, max(56, min(size.width, size.height) * 0.12)).rounded()
         let wellPad: CGFloat = iconSize >= 84 ? 10 : 8
@@ -251,101 +251,76 @@ struct ShelfSwitcher: View {
         let innerWidth = CGFloat(shelves.count) * wellSize
             + CGFloat(max(0, shelves.count - 1)) * tileSpacing + 12
         let viewportWidth = min(innerWidth, maxDockWidth - hPadding * 2)
-        let selectedShelf = shelves.contains(choice) ? choice : (shelves.first ?? choice)
-        let selectedCount = player.catalog.count(selectedShelf)
         let dockRadius: CGFloat = 32
         let liftOffset = min(36, max(12, size.height * 0.045))
         let spring: Animation? = reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.15)
 
-        return VStack(spacing: 12) {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: tileSpacing) {
-                        ForEach(shelves, id: \.self) { shelf in
-                            let selected = choice == shelf
-                            let title = shelfTitle(shelf)
-                            VStack(spacing: 6) {
-                                ZStack {
-                                    if selected {
-                                        RoundedRectangle(cornerRadius: wellRadius, style: .continuous)
-                                            .fill(Color.white.opacity(0.18))
-                                            .overlay {
-                                                RoundedRectangle(cornerRadius: wellRadius, style: .continuous)
-                                                    .inset(by: 0.5)
-                                                    .strokeBorder(
-                                                        LinearGradient(
-                                                            colors: [.white.opacity(0.42), .white.opacity(0.14)],
-                                                            startPoint: .top,
-                                                            endPoint: .bottom
-                                                        ),
-                                                        lineWidth: 0.9
-                                                    )
-                                            }
-                                            .shadow(color: .black.opacity(0.16), radius: 8, y: 2)
-                                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                                    }
-                                    tileArtwork(shelf: shelf,
-                                                iconSize: iconSize, iconRadius: iconRadius)
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: tileSpacing) {
+                    ForEach(shelves, id: \.self) { shelf in
+                        let selected = choice == shelf
+                        let title = shelfTitle(shelf)
+                        VStack(spacing: 6) {
+                            ZStack {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: wellRadius, style: .continuous)
+                                        .fill(Color.white.opacity(0.18))
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: wellRadius, style: .continuous)
+                                                .inset(by: 0.5)
+                                                .strokeBorder(
+                                                    LinearGradient(
+                                                        colors: [.white.opacity(0.42), .white.opacity(0.14)],
+                                                        startPoint: .top,
+                                                        endPoint: .bottom
+                                                    ),
+                                                    lineWidth: 0.9
+                                                )
+                                        }
+                                        .shadow(color: .black.opacity(0.16), radius: 8, y: 2)
+                                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
                                 }
-                                .frame(width: wellSize, height: wellSize)
+                                tileArtwork(shelf: shelf,
+                                            iconSize: iconSize, iconRadius: iconRadius)
+                            }
+                            .frame(width: wellSize, height: wellSize)
 
-                                Text(title)
-                                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                                    .opacity(selected ? 1.0 : 0.78)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .frame(width: wellSize)
-                            }
-                            .contentShape(RoundedRectangle(cornerRadius: wellRadius, style: .continuous))
-                            .onTapGesture {
-                                player.cycleChoice = nil
-                                player.browse(shelf)
-                            }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("\(title), \(songCountLabel(player.catalog.count(shelf)))")
-                            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-                            .id(shelf)
+                            Text(title)
+                                .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                                .opacity(selected ? 1.0 : 0.78)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(width: wellSize)
                         }
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.top, 8)
-                    .padding(.bottom, 4)
-                    .frame(minWidth: viewportWidth)
-                }
-                .scrollIndicators(.never)
-                .frame(width: viewportWidth, height: wellSize + 34)
-                .animation(spring, value: choice)
-                .onChange(of: choice, initial: true) {
-                    if let spring {
-                        withAnimation(spring) { proxy.scrollTo(choice, anchor: .center) }
-                    } else {
-                        proxy.scrollTo(choice, anchor: .center)
+                        .contentShape(RoundedRectangle(cornerRadius: wellRadius, style: .continuous))
+                        .onTapGesture {
+                            player.commitCycle(shelf)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(title), \(songCountLabel(player.catalog.count(shelf)))")
+                        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                        .id(shelf)
                     }
                 }
-                .onChange(of: shelves.count) {
+                .padding(.horizontal, 6)
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+                .frame(minWidth: viewportWidth)
+            }
+            .scrollIndicators(.never)
+            .frame(width: viewportWidth, height: wellSize + 34)
+            .animation(spring, value: choice)
+            .onChange(of: choice, initial: true) {
+                if let spring {
+                    withAnimation(spring) { proxy.scrollTo(choice, anchor: .center) }
+                } else {
                     proxy.scrollTo(choice, anchor: .center)
                 }
             }
-
-            VStack(spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(shelfTitle(selectedShelf))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(songCountLabel(selectedCount))
-                        .font(.system(size: 11, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.10), in: Capsule())
-                }
-                Text(tr("switcher.hint", fallback: "松开 ⌘ 确认 · Shift 反向 · Esc 取消"))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+            .onChange(of: shelves.count) {
+                proxy.scrollTo(choice, anchor: .center)
             }
         }
         .padding(.horizontal, hPadding)

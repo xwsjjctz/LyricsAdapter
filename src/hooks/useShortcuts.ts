@@ -137,6 +137,7 @@ export const useShortcuts = ({
     // Check each shortcut
     for (const [action, _config] of Object.entries(shortcuts)) {
       if (shortcutManager.matchesShortcut(action as ShortcutAction, event)) {
+        if (action === 'toggleWindowOrientation' && (!getDesktopAPI()?.toggleWindowOrientation || event.repeat)) return;
         logger.debug('[Shortcuts] Matched action:', action);
         event.preventDefault();
         handleAction(action as ShortcutAction);
@@ -221,6 +222,10 @@ export const useShortcuts = ({
 
       case 'toggleFocusMode':
         setIsFocusMode(!isFocusMode);
+        break;
+
+      case 'toggleWindowOrientation':
+        void getDesktopAPI()?.toggleWindowOrientation?.();
         break;
 
       case 'toggleCommandPalette':

@@ -104,7 +104,9 @@ struct Catalog {
         }
     }
 
-    var libraryShelves: [Shelf] { [.source(.local), .source(.online)] }
+    var libraryShelves: [Shelf] {
+        online.tracks.isEmpty ? [.source(.local)] : [.source(.local), .source(.online)]
+    }
     var cloudShelves: [Shelf] { CloudProviderChoice.allCases.map(Shelf.cloud).filter { remoteLists[$0] != nil } }
     var playlistShelves: [Shelf] {
         playlists.map { .playlist($0.id) } + cloudShelves + providerOrder.map(Shelf.provider)

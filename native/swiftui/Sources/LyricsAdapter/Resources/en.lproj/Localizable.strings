@@ -176,6 +176,7 @@
 "shortcut.volumeDown10" = "Volume Down 10%";
 "shortcut.toggleMute" = "Toggle Mute";
 "shortcut.togglePlaybackMode" = "Toggle Playback Mode";
+"shortcut.toggleWindowOrientation" = "Switch Window Orientation";
 "shortcut.toggleFocusMode" = "Enter/Exit Focus Mode";
 "shortcut.focusSearch" = "Focus Search";
 "shortcut.importMusic" = "Import Music";
@@ -189,7 +190,6 @@
 "shortcut.cyclePlaylists" = "Switch Playlists";
 
 /* Playlist Switcher */
-"switcher.hint" = "Click to switch playlist, press Escape to close";
 "switcher.trackCount" = "%d tracks";
 
 /* Plugins */

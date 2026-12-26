@@ -92,7 +92,8 @@ export function registerApplicationMenu(getWindow: () => BrowserWindow | null, p
     },
     {
       role: 'windowMenu', label: t('menu.window'),
-      submenu: [preset('landscape'), preset('portrait'), separator, role('minimize', 'minimize'), role('zoom', 'zoom'),
+      submenu: [preset('landscape'), preset('portrait'), action('toggleWindowOrientation', 'shortcut.toggleWindowOrientation'),
+        separator, role('minimize', 'minimize'), role('zoom', 'zoom'),
         separator, role('front', 'front')],
     },
   ]));

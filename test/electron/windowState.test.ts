@@ -14,7 +14,7 @@ vi.mock('electron', () => ({
   systemPreferences: { getAnimationSettings: mocks.animationSettings },
 }));
 
-import { applyWindowPreset, fitWindowSize, getInitialWindowState, rememberWindowState, WINDOW_STATE_KEY } from '../../electron/services/windowState';
+import { applyWindowPreset, fitWindowSize, getInitialWindowState, rememberWindowState, toggleWindowOrientation, WINDOW_STATE_KEY } from '../../electron/services/windowState';
 
 function windowStub() {
   const state = { normal: { x: 100, y: 100, width: 720, height: 700 },
@@ -95,6 +95,18 @@ describe('window size persistence and presets', () => {
     mocks.animationSettings.mockReturnValue({ prefersReducedMotion: true });
     applyWindowPreset(window, 'portrait');
     expect(stub.setBounds).toHaveBeenCalledExactlyOnceWith({ x: 268, y: 50, width: 385, height: 800 }, false);
+  });
+  it('toggles from current window proportions and honors pending fullscreen requests', () => {
+    const { window, state, stub } = windowStub();
+    state.bounds.width = state.bounds.height;
+    toggleWindowOrientation(window);
+    expect(stub.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 1200 }), true);
+    state.fullscreen = true;
+    applyWindowPreset(window, 'landscape');
+    toggleWindowOrientation(window);
+    state.fullscreen = false;
+    window.emit('leave-full-screen');
+    expect(stub.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 385 }), true);
   });
   it('returns to the same pixel after switching between even and odd widths', () => {
     const { window, state, stub } = windowStub();

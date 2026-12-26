@@ -48,6 +48,7 @@ export interface AppCommandDeps {
   /** Present only while a track is playing: scroll (or switch source) to it. */
   locateCurrentTrack?: (() => void) | undefined;
   toggleFocusMode: () => void;
+  toggleWindowOrientation?: (() => void) | undefined;
   togglePlaybackMode: () => void;
   toggleMute: () => void;
   isDark: boolean;
@@ -258,7 +259,7 @@ function settingsCommands(deps: AppCommandDeps, t: TFunction): PaletteCommand[] 
 
 function navigationCommands(deps: AppCommandDeps, t: TFunction): PaletteCommand[] {
   const onList = deps.libraryLayout === 'list';
-  return [
+  const commands: PaletteCommand[] = [
     {
       id: 'navigation.layout', title: t(onList ? 'palette.command.useWallLayout' : 'palette.command.useListLayout'),
       icon: onList ? 'auto_awesome_mosaic' : 'view_list', group: 'navigation',
@@ -266,6 +267,15 @@ function navigationCommands(deps: AppCommandDeps, t: TFunction): PaletteCommand[
       run: () => deps.setLibraryLayout(onList ? 'wall' : 'list'),
     },
   ];
+  if (deps.toggleWindowOrientation) {
+    commands.push({
+      id: 'navigation.orientation', title: t('shortcut.toggleWindowOrientation'), icon: 'open_in_full',
+      group: 'navigation', shortcut: 'toggleWindowOrientation',
+      keywords: ['portrait', 'landscape', 'orientation', 'window', '横屏', '竖屏', '窗口'],
+      run: deps.toggleWindowOrientation,
+    });
+  }
+  return commands;
 }
 
 /** The full feature list, ordered by group as the palette shows it. */
