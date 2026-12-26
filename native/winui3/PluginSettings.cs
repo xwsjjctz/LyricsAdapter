@@ -21,9 +21,27 @@ internal sealed partial class MainWindow
     {
         if (!PluginManager.Available)
         {
-            body.Children.Add(Text(Tr("未包含插件运行时。请使用完整构建。", "Plugin runtime unavailable. Use the full build.")));
+            body.Children.Add(Text(Tr("此构建未启用插件。", "Plugin support is disabled in this build.")));
             return;
         }
+        var runtime = Text("", 12, 400, .75);
+        void UpdateRuntime(int? percent)
+        {
+            runtime.Text = percent switch
+            {
+                100 => Tr("正在校验并解压 Node.js…", "Verifying and extracting Node.js…"),
+                int n => Tr($"正在下载 Node.js  ·  {n}%", $"Downloading Node.js  ·  {n}%"),
+                _ when PluginRuntime.Cached => Tr($"已缓存 Node.js {PluginRuntime.Version}", $"Node.js {PluginRuntime.Version} cached"),
+                _ => Tr("首次检查或运行插件时将从 nodejs.org 下载 Node.js（约 36 MiB）。",
+                    "The first plugin check or run downloads Node.js from nodejs.org (about 36 MiB).")
+            };
+        }
+        var queue = DispatcherQueue;
+        void Changed(int? percent) => queue.TryEnqueue(() => { if (!token.IsCancellationRequested) UpdateRuntime(percent); });
+        PluginRuntime.DownloadProgress += Changed;
+        token.Register(() => PluginRuntime.DownloadProgress -= Changed);
+        UpdateRuntime(null);
+        body.Children.Add(runtime);
         var status = Text("", 12, 400, .8);
         var actions = Stack(7, Orientation.Horizontal);
         var local = Btn(Tr("打开插件包", "Open package"), () => { });

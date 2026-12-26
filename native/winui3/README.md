@@ -12,15 +12,23 @@
 .\native\winui3\Build.ps1 -NoPlugins -NoTaskbar -Run
 ```
 
-完整构建还需 Visual Studio 2022 或更新版本的 MSVC x64 工具，以及根目录的 npm 依赖。插件宿主会在首次构建时下载并校验 [.nvmrc](../../.nvmrc) 指定的 Windows x64 版 Node.js，仅放入忽略的 `.artifacts` 目录。播放本地音乐时不启动 Node.js。
+完整构建还需 Visual Studio 2022 或更新版本的 MSVC x64 工具、[仓库指定的 Node.js](../../.nvmrc) 和根目录的 npm 依赖。构建时用本机 Node.js 和 esbuild 打包插件适配脚本。发布包只携带该脚本。
 
 ```powershell
 npm ci
 .\native\winui3\Build.ps1 -Run
 .\native\winui3\Build.ps1 -Publish
+.\native\winui3\Build.ps1 -Publish -SystemWinUI
 ```
 
-`-Publish` 生成包含运行时的 `native/winui3/.artifacts/publish/win-x64`。复制整个目录后打开 `LyricsAdapter.WinUI.exe`。要临时查看流光，可运行以下命令。加上 `-Portrait` 可查看窄屏布局。
+两个 Release 版本均包含裁剪后的 .NET 10、Win2D、任务栏歌词和插件适配脚本。输出位于 `native/winui3/.artifacts/publish/`。复制完整子目录或解压压缩包，运行 `LyricsAdapter.WinUI.exe`。
+
+| 构建选项 | 输出目录 | 使用条件 |
+| --- | --- | --- |
+| `-Publish` | `win-x64` | 便携版，自带 WinUI 和所需的 Windows App SDK 组件 |
+| `-Publish -SystemWinUI` | `win-x64-system` | 精简版，使用已安装的 Windows App Runtime 2.7.2 x64 或兼容版本 |
+
+加上 `-Archive zip`、`-Archive 7z` 或 `-Archive both` 可按本次 MSBuild 发布清单压缩。7z 格式需要构建机安装 7-Zip。调试时使用 `-Configuration Debug` 保留调试支持。要临时查看流光，可运行以下命令。加上 `-Portrait` 可查看窄屏布局。
 
 ```powershell
 .\native\winui3\Build.ps1 -Run -Preview -Focus -Flow
@@ -47,6 +55,12 @@ npm ci
 - 后续启动读取 `%LOCALAPPDATA%\LyricsAdapter.WinUI3\library.sqlite`。两个客户端的播放状态独立。修改标签会导出副本，移出曲库不删除音频。
 - `--preview` 从 Electron 重新读取快照，初始静音，不保存曲库和设置。`--flow` 与 `--wall` 可在预览中覆盖背景和布局。`--focus` 和 `--portrait` 控制初始视图和窗口尺寸。
 - 云端账户需要重新授权。Windows 端使用当前用户的 DPAPI 保存配置和凭据。音乐插件需在设置中审阅、确认安装。独立进程和 Node 权限限制无法保证任意第三方代码的安全，只安装可信插件。
+
+### 插件首次使用
+
+本地音乐播放、浏览设置和列出 Electron 插件不会下载 Node.js。首次查看插件清单、请求官方目录或调用已安装的插件时，客户端从 nodejs.org 下载固定版本的 Windows x64 压缩包（约 36 MiB）。[运行时管理器](Core/Plugins/PluginRuntime.cs) 校验压缩包的 SHA-256，只提取 `node.exe` 和 `LICENSE` 到 `%LOCALAPPDATA%\LyricsAdapter.WinUI3\Runtimes\node-v24.19.0-win-x64`，约占 89 MiB。它不安装 npm，也不修改 `PATH`。
+
+每次启动插件进程前都会再次校验可执行文件。缓存有效时可离线启动，本身依赖网络的插件功能仍需联网。关闭面板可取消当前下载。下载或校验失败时，重新执行原操作即可重试。升级运行时版本时，需同步核对官方压缩包和可执行文件的长度及 SHA-256。
 
 ## 当前渲染路径
 

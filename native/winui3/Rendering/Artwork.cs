@@ -17,6 +17,7 @@ internal sealed class Artwork(CanvasDevice device, Action invalidate) : IDisposa
     private bool disposed;
     private long age;
     public static string Asset(string name) => Path.Combine(AppContext.BaseDirectory, "Assets", name);
+    public static readonly string Icon = Asset("icon.ico");
     // Hold the painted background until the actual next cover is ready.
     // A temporary icon during decoding would cause two consecutive fades.
     public CanvasBitmap? Backdrop(Song song)
@@ -27,7 +28,7 @@ internal sealed class Artwork(CanvasDevice device, Action invalidate) : IDisposa
     public CanvasBitmap? Get(Song? song, int edge = 320)
     {
         var src = song?.Cover;
-        if (string.IsNullOrEmpty(src)) return FileImage(Asset("default.webp"), 320) ?? FileImage(Asset("icon.png"), 320);
+        if (string.IsNullOrEmpty(src)) return FileImage(Asset("default.webp"), 320) ?? FileImage(Icon, 320);
         return FileImage(src, edge, song?.Remote?.Art) ?? (edge > 320 ? FileImage(src, 320, song?.Remote?.Art) : null) ?? FileImage(Asset("default.webp"), 320);
     }
     public CanvasBitmap? FileImage(string file, int edge, string? url = null)
@@ -55,10 +56,13 @@ internal sealed class Artwork(CanvasDevice device, Action invalidate) : IDisposa
                 using var stream = File.OpenRead(file);
                 using var input = stream.AsRandomAccessStream();
                 var decoder = await BitmapDecoder.CreateAsync(input);
-                if ((long)decoder.PixelWidth * decoder.PixelHeight > 100_000_000) throw new InvalidDataException("Cover dimensions");
-                double scale = Math.Min(1d, edge / (double)Math.Max(decoder.PixelWidth, decoder.PixelHeight));
-                uint w = Math.Max(1, (uint)(decoder.PixelWidth * scale)), h = Math.Max(1, (uint)(decoder.PixelHeight * scale));
-                var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                // The bundled Windows icon already contains a 256px PNG as its last frame.
+                IBitmapFrame frame = file == Icon && decoder.FrameCount > 1
+                    ? await decoder.GetFrameAsync(decoder.FrameCount - 1) : decoder;
+                if ((long)frame.PixelWidth * frame.PixelHeight > 100_000_000) throw new InvalidDataException("Cover dimensions");
+                double scale = Math.Min(1d, edge / (double)Math.Max(frame.PixelWidth, frame.PixelHeight));
+                uint w = Math.Max(1, (uint)(frame.PixelWidth * scale)), h = Math.Max(1, (uint)(frame.PixelHeight * scale));
+                var pixels = await frame.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
                     new BitmapTransform { ScaledWidth = w, ScaledHeight = h, InterpolationMode = BitmapInterpolationMode.Fant },
                     ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb);
                 return (w, h, bytes: pixels.DetachPixelData());

@@ -29,6 +29,10 @@ internal sealed partial class MainWindow
     }
     private string Explain(Exception ex) => ex switch
     {
+        PluginRuntimeException { InnerException: InvalidDataException } =>
+            Tr("Node.js 校验失败，已停止启动插件。请重试。", "Node.js verification failed. The plugin was not started. Please retry."),
+        PluginRuntimeException =>
+            Tr("无法准备 Node.js。请检查网络和磁盘空间后重试。", "Could not prepare Node.js. Check your connection and disk space, then retry."),
         OperationCanceledException => Tr("请求超时或已取消。", "Request timed out or cancelled."),
         UnauthorizedAccessException or HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized }
             => Tr("访问被拒绝，请检查账户或重新授权。", "Access denied. Check your account or sign in again."),

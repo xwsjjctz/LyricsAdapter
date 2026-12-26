@@ -3,6 +3,8 @@
 param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
     [switch]$Publish,
+    [switch]$SystemWinUI,
+    [ValidateSet('zip', '7z', 'both')][string]$Archive,
     [switch]$Run,
     [switch]$Preview,
     [switch]$Focus,
@@ -15,57 +17,77 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-function Get-PluginRuntime {
-    # Use the repository's Node release without changing PATH, nvm, or the
-    # Electron installation. Pin the archive as well as the extracted binary.
-    $version = (Get-Content -LiteralPath '../../.nvmrc' -Raw).Trim()
-    if ($version -ne '24.19.0') { throw 'Update the Node package checksums in Build.ps1 to match .nvmrc.' }
-    $archiveHash = '57f71ab3652e797d84acddc79c81cc9ff1c6ddb2a1974cdb83f00fee9bff4c73'
-    $binaryHash = '3602f2bb1a10f2cbab4c36886218a33c1ab3db87290e73b033c46c77147d0237'
-    $dir = New-Item -ItemType Directory -Force -Path '.artifacts/node'
-    $node = Join-Path $dir.FullName 'node.exe'
-    if ((Test-Path -LiteralPath $node) -and (Test-Path -LiteralPath (Join-Path $dir.FullName 'LICENSE')) -and
-        (Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash -eq $binaryHash) { return }
-    $name = "node-v$version-win-x64"
-    $file = Join-Path $dir.FullName "$name.zip"
-    if (!(Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $archiveHash) {
-        Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/v$version/$name.zip" -OutFile $file
-    }
-    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $archiveHash) { throw 'Invalid Node archive.' }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [System.IO.Compression.ZipFile]::OpenRead($file)
+function New-WinUIArchive([string]$Folder, [string]$FileList, [string]$Format) {
+    # Use MSBuild's precise publish list. Files from a different build (or a
+    # local profile a developer placed here) never enter the distribution.
+    $dir = Split-Path -Parent $Folder
+    $out = Join-Path $dir "LyricsAdapter-$(Split-Path -Leaf $Folder).$Format"
+    $temp = Join-Path $dir "$([guid]::NewGuid()).$Format"
     try {
-        foreach ($part in @('node.exe', 'LICENSE')) {
-            [System.IO.Compression.ZipFileExtensions]::ExtractToFile(
-                $zip.GetEntry("$name/$part"), (Join-Path $dir.FullName $part), $true)
+        if ($Format -eq 'zip') {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::Open($temp, [IO.Compression.ZipArchiveMode]::Create)
+            try {
+                foreach ($file in (Get-Content -LiteralPath $FileList -Encoding UTF8)) {
+                    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                        $zip, (Join-Path $Folder $file), $file.Replace('\', '/'), [IO.Compression.CompressionLevel]::Optimal)
+                }
+            } finally { $zip.Dispose() }
+        } else {
+            $tool = Get-Command 7z.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            $exe = if ($tool) { $tool.Source } else { Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
+            if (!(Test-Path -LiteralPath $exe)) { throw 'Install 7-Zip or use -Archive zip.' }
+            Push-Location -LiteralPath $Folder
+            try {
+                & $exe a -t7z -mx=9 -md=64m -ms=on -mmt=2 -bsp0 -scsUTF-8 $temp "@$FileList"
+                if ($LASTEXITCODE) { throw '7-Zip packaging failed.' }
+            } finally { Pop-Location }
         }
-    } finally { $zip.Dispose() }
-    if ((Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash -ne $binaryHash) { throw 'Invalid Node runtime.' }
+        Move-Item -LiteralPath $temp -Destination $out -Force
+        Write-Host ('{0}  {1:N2} MiB' -f $out, ((Get-Item -LiteralPath $out).Length / 1MB))
+    } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force }
+    }
 }
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
+    if ($Archive) { $Publish = $true }
     if ($Flow -and !$Preview) { throw '-Flow overrides the current setting only in -Preview mode.' }
     if (!$NoPlugins) {
         if (!(Test-Path -LiteralPath '../../node_modules/esbuild/package.json')) {
             throw 'Run npm ci at the repository root, or pass -NoPlugins for a local-only build.'
         }
-        Get-PluginRuntime
+        if (!(Get-Command node -CommandType Application -ErrorAction SilentlyContinue)) {
+            throw 'Install Node.js for build tooling or use -NoPlugins.'
+        }
     }
     $project = 'LyricsAdapter.WinUI.csproj'
     $properties = @('-p:Platform=x64', "-p:BuildPlugins=$(!$NoPlugins)", "-p:BuildTaskbar=$(!$NoTaskbar)",
-        "-p:SelfContained=$($Publish.IsPresent)")
+        "-p:SelfContained=$($Publish.IsPresent)", "-p:Configuration=$Configuration",
+        "-p:WindowsAppSDKSelfContained=$(!$SystemWinUI)")
     dotnet restore $project --locked-mode @properties
     if ($LASTEXITCODE) { throw 'NuGet restore failed.' }
     if ($Publish) {
-        $target = '.artifacts/publish/win-x64'
-        dotnet publish $project --configuration $Configuration --no-restore @properties --output $target
+        $target = if ($SystemWinUI) { '.artifacts/publish/win-x64-system' } else { '.artifacts/publish/win-x64' }
+        $fileList = Join-Path $PSScriptRoot "$target.files.txt"
+        dotnet publish $project --no-restore @properties --output $target "-p:WinUIFileList=$fileList"
     } else {
-        $target = "bin/x64/$Configuration/net10.0-windows10.0.26100.0/win-x64"
-        dotnet build $project --configuration $Configuration --no-restore @properties
+        $variant = if ($SystemWinUI) { 'system-winui/' } else { '' }
+        $target = "bin/x64/$Configuration/$($variant)net10.0-windows10.0.26100.0/win-x64"
+        dotnet build $project --no-restore @properties
     }
     if ($LASTEXITCODE) { throw 'WinUI build failed.' }
     $app = (Resolve-Path -LiteralPath (Join-Path $target 'LyricsAdapter.WinUI.exe')).Path
+    if ($Publish) {
+        $folder = Split-Path -Parent $app
+        $files = Get-Content -LiteralPath $fileList -Encoding UTF8
+        $size = ($files | ForEach-Object { (Get-Item -LiteralPath (Join-Path $folder $_)).Length } | Measure-Object -Sum).Sum
+        Write-Host ('{0} files, {1:N2} MiB' -f $files.Count, ($size / 1MB))
+        foreach ($format in @('zip', '7z')) {
+            if ($Archive -in @($format, 'both')) { New-WinUIArchive $folder $fileList $format }
+        }
+    }
     Write-Output $app
     if ($Run) {
         $options = @{ FilePath = $app }

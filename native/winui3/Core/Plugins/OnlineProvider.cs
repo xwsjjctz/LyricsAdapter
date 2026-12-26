@@ -101,10 +101,10 @@ public sealed class OnlineProvider(PluginManager plugins)
     public async Task<Captions> Translate(PluginInfo plugin, string translator, Song song, Captions original, string language, CancellationToken ct)
     {
         if (!plugin.Translators.Contains(translator) || original.Lines.Length == 0) throw new InvalidDataException("Translation");
-        var lines = original.Lines.Select((line, i) => new { id = "line" + i, text = line.Text, startMs = line.Start, endMs = line.End }).ToArray();
-        string trackId = Hash(song.Id), revision = Hash(JsonSerializer.Serialize(lines));
-        var document = new { id = trackId, trackId, revision, lines };
-        var result = await plugins.Call(plugin.Id, "translate", [translator, new { document, targetLanguage = language }], ct).ConfigureAwait(false);
+        var lines = original.Lines.Select((line, i) => new TranslationLine("line" + i, line.Text, line.Start, line.End)).ToArray();
+        string trackId = Hash(song.Id), revision = Hash(JsonSerializer.Serialize(lines, PluginJson.Default.TranslationLineArray));
+        var document = new TranslationDocument(trackId, trackId, revision, lines);
+        var result = await plugins.Call(plugin.Id, "translate", [translator, new TranslationRequest(document, language)], ct).ConfigureAwait(false);
         var translated = result.GetProperty("lines").EnumerateArray().ToDictionary(x => x.Str("lineId"), x => x.Str("text"));
         return new(original.Source, original.Lines.Select((l, i) => l with { Translation = translated.TryGetValue("line" + i, out var text) ? text : l.Translation }).ToArray());
     }

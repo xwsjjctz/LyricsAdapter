@@ -6,5 +6,6 @@ await build({
   entryPoints: [path('guest.mjs')],
   outfile: path('../obj/Plugins/guest.mjs'),
   format: 'esm', bundle: true, platform: 'node', target: 'node24',
+  minifySyntax: true, minifyWhitespace: true,
   legalComments: 'inline',
 })

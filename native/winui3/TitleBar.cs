@@ -14,7 +14,7 @@ namespace LyricsAdapter.WinUI;
 
 internal sealed partial class MainWindow
 {
-    private readonly Grid chrome = new() { Height = 32, VerticalAlignment = VerticalAlignment.Top };
+    private readonly Grid chrome = new() { Height = 32, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 0, 138, 0) };
     private readonly Grid dragRegion = new() { Background = new SolidColorBrush(Colors.Transparent) };
     private readonly Button focusCaption = new();
     private readonly RotateTransform chevronRotation = new() { Angle = 180 };
@@ -49,6 +49,7 @@ internal sealed partial class MainWindow
         {
             chrome.XamlRoot.Changed += (_, _) => MeasureCaption();
             MeasureCaption();
+            chrome.DispatcherQueue.TryEnqueue(MeasureCaption);
         };
     }
 
@@ -59,8 +60,8 @@ internal sealed partial class MainWindow
         double scale = chrome.XamlRoot.RasterizationScale;
         // Insets are physical pixels, XAML margins are DIPs. Use the actual
         // caption inset after maximize, restore and per-monitor DPI changes.
-        double left = bar.LeftInset / scale, right = bar.RightInset / scale;
-        if (left == 0 && right == 0) right = 138;
+        double left = Math.Max(0, bar.LeftInset / scale);
+        double right = bar.RightInset > 0 ? bar.RightInset / scale : 138;
         if (chrome.Margin.Left != left || chrome.Margin.Right != right)
             chrome.Margin = new Thickness(left, 0, right, 0);
     }

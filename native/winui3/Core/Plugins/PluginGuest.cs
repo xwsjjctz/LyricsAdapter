@@ -11,13 +11,16 @@ internal sealed class PluginGuest : IDisposable
 {
     private readonly Process child;
     private static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "Plugins");
-    public static bool Available => File.Exists(Path.Combine(Folder, "node.exe")) && File.Exists(Path.Combine(Folder, "guest.mjs"));
+    private static readonly string Script = Path.Combine(Folder, "guest.mjs");
+    public static bool Available => File.Exists(Script);
     public bool Alive => !child.HasExited;
-    public PluginGuest(string? entry = null, string? cache = null)
+    public static Task<FileStream> OpenRuntime(CancellationToken ct) => Available
+        ? PluginRuntime.Open(ct) : throw new NotSupportedException("Plugin support is disabled");
+
+    public PluginGuest(FileStream runtime, string? entry = null, string? cache = null)
     {
-        var script = Path.Combine(Folder, "guest.mjs");
         var utf8 = new UTF8Encoding(false, true);
-        var start = new ProcessStartInfo(Path.Combine(Folder, "node.exe"))
+        var start = new ProcessStartInfo(runtime.Name)
         {
             WorkingDirectory = Folder,
             UseShellExecute = false,
@@ -33,14 +36,14 @@ internal sealed class PluginGuest : IDisposable
         start.Environment["SystemRoot"] = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         start.ArgumentList.Add("--max-old-space-size=320");
         start.ArgumentList.Add("--permission");
-        start.ArgumentList.Add("--allow-fs-read=" + script);
+        start.ArgumentList.Add("--allow-fs-read=" + Script);
         if (entry != null) start.ArgumentList.Add("--allow-fs-read=" + entry);
         if (cache != null)
         {
             start.ArgumentList.Add("--allow-fs-read=" + cache);
             start.ArgumentList.Add("--allow-fs-write=" + cache);
         }
-        start.ArgumentList.Add(script);
+        start.ArgumentList.Add(Script);
         child = Process.Start(start) ?? throw new IOException("Plugin process");
         _ = Drain(child.StandardError.BaseStream);
     }
@@ -50,7 +53,7 @@ internal sealed class PluginGuest : IDisposable
         catch (IOException) { }
         catch (ObjectDisposedException) { }
     }
-    public async Task<JsonElement> Exchange(object request, int limit, double seconds, CancellationToken token)
+    public async Task<JsonElement> Exchange(PluginRequest request, int limit, double seconds, CancellationToken token)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
         budget.CancelAfter(TimeSpan.FromSeconds(seconds));
@@ -58,7 +61,7 @@ internal sealed class PluginGuest : IDisposable
         using var cancel = ct.Register(Stop);
         try
         {
-            string json = JsonSerializer.Serialize(request);
+            string json = JsonSerializer.Serialize(request, PluginJson.Default.PluginRequest);
             if (json.Length > 10 * 1024 * 1024) throw new InvalidDataException("Plugin request too large");
             await child.StandardInput.WriteLineAsync(json.AsMemory(), ct).ConfigureAwait(false);
             await child.StandardInput.FlushAsync(ct).ConfigureAwait(false);

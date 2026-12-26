@@ -22,7 +22,7 @@ public sealed class SecretStore(string root)
         string path = FileFor(id);
         if (!File.Exists(path)) return null;
         var clear = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
-        try { return JsonSerializer.Deserialize<T>(clear) ?? throw new InvalidDataException(); }
+        try { return JsonSerializer.Deserialize(clear, StoreJson.Contract<T>()) ?? throw new InvalidDataException(); }
         finally { CryptographicOperations.ZeroMemory(clear); }
     }
     public void Write<T>(string id, T data)
@@ -31,7 +31,7 @@ public sealed class SecretStore(string root)
         var file = FileFor(id);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temp = file + "." + Guid.NewGuid().ToString("N");
-        byte[] clear = JsonSerializer.SerializeToUtf8Bytes(data);
+        byte[] clear = JsonSerializer.SerializeToUtf8Bytes(data, StoreJson.Contract<T>());
         try
         {
             File.WriteAllBytes(temp, ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser));

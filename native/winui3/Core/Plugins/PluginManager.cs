@@ -19,7 +19,7 @@ public record CatalogItem(string Id, string Name, string? Version, string? Descr
 
 public sealed class PluginManager : IDisposable
 {
-    private sealed record Data(Dictionary<string, string> Secrets, Dictionary<string, string> Settings);
+    internal sealed record Data(Dictionary<string, string> Secrets, Dictionary<string, string> Settings);
     private sealed class Slot(PluginInfo info)
     {
         public PluginInfo Info = info;
@@ -27,7 +27,6 @@ public sealed class PluginManager : IDisposable
         public PluginGuest? Guest;
         public void Stop() { Guest?.Dispose(); Guest = null; }
     }
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string root;
     private readonly SecretStore store;
     private readonly Dictionary<string, Slot> slots = [];
@@ -90,20 +89,22 @@ public sealed class PluginManager : IDisposable
                 yield return (id, version, dir);
         }
     }
-    private static async Task<JsonElement> Inspect(object request, CancellationToken ct, bool package = false)
+    private static async Task<JsonElement> Inspect(PluginRequest request, CancellationToken ct, bool package = false)
     {
-        using var guest = new PluginGuest();
+        using var runtime = await PluginGuest.OpenRuntime(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        using var guest = new PluginGuest(runtime);
         var result = await guest.Exchange(request, (package ? 34 : 8) * 1024 * 1024, package ? 105 : 45, ct).ConfigureAwait(false);
         return result.GetProperty("data");
     }
     public static async Task<CatalogItem[]> Catalog(CancellationToken ct)
     {
-        var result = await Inspect(new { op = "catalog" }, ct).ConfigureAwait(false);
-        return result.Deserialize<CatalogItem[]>(Json) ?? [];
+        var result = await Inspect(new("catalog"), ct).ConfigureAwait(false);
+        return result.Deserialize(PluginJson.Default.CatalogItemArray) ?? [];
     }
     public static async Task<Package> Official(string id, CancellationToken ct)
     {
-        var result = await Inspect(new { op = "package", args = new[] { id } }, ct, true).ConfigureAwait(false);
+        var result = await Inspect(new("package", [id]), ct, true).ConfigureAwait(false);
         return await InspectPackage(result.GetBytesFromBase64(), ct).ConfigureAwait(false);
     }
     public static async Task<Package> Local(string path, CancellationToken ct)
@@ -134,9 +135,9 @@ public sealed class PluginManager : IDisposable
         if (Encoding.UTF8.GetByteCount(manifest.GetRawText()) > ManifestLimit || source.Length is 0 or > CodeLimit ||
             source.Contains((byte)0)) throw new InvalidDataException("Package content");
         _ = new UTF8Encoding(false, true).GetCharCount(source);
-        var m = await Inspect(new { op = "inspect", manifest }, ct).ConfigureAwait(false);
+        var m = await Inspect(new("inspect", Manifest: manifest), ct).ConfigureAwait(false);
         var info = new PluginInfo(m.GetProperty("id").GetString()!, m.GetProperty("name").GetString()!, m.GetProperty("version").GetString()!,
-            m.GetProperty("main").GetString()!, m.GetProperty("capabilities").Deserialize<string[]>() ?? [],
+            m.GetProperty("main").GetString()!, m.GetProperty("capabilities").Deserialize(PluginJson.Default.StringArray) ?? [],
             m.GetProperty("requiresCookie").GetBoolean(), manifest.Clone(), Hash(source), true);
         if (!ValidId(info.Id) || info.Name.Length > 256 || info.Id is "webdav" or "gdrive" or "local")
             throw new InvalidDataException("Plugin id");
@@ -216,6 +217,38 @@ public sealed class PluginManager : IDisposable
             slot.Stop(); slots[id] = new(slot.Info);
         }
     }
+    private async Task<(PluginGuest Guest, Data Before)> Start(Slot slot, string entry, string cache, CancellationToken ct)
+    {
+        var info = slot.Info;
+        void CheckApproval()
+        {
+            ct.ThrowIfCancellationRequested();
+            if (disposed || slots.GetValueOrDefault(info.Id) != slot) throw new OperationCanceledException();
+        }
+        lock (gate)
+        {
+            CheckApproval();
+            if (slot.Guest is { Alive: true } running)
+            {
+                CheckDirectory(root); CheckDirectory(cache);
+                return (running, Load(info.Id));
+            }
+            slot.Stop();
+        }
+        // Do not hold the manager lock over a download. Approvals, credentials
+        // or the package itself may have changed while this request was waiting.
+        using var runtime = await PluginGuest.OpenRuntime(ct).ConfigureAwait(false);
+        lock (gate)
+        {
+            CheckApproval();
+            CheckDirectory(root);
+            Directory.CreateDirectory(cache); CheckDirectory(cache);
+            if (Hash(Read(entry, CodeLimit)) != info.Digest) throw new InvalidDataException("Plugin changed");
+            var before = Load(info.Id);
+            slot.Guest = new PluginGuest(runtime, entry, cache);
+            return (slot.Guest, before);
+        }
+    }
     public async Task<JsonElement> Call(string id, string op, object[] args, CancellationToken ct)
     {
         if (!Actions.Contains(op)) throw new InvalidDataException("Unsupported plugin call");
@@ -233,27 +266,11 @@ public sealed class PluginManager : IDisposable
                 var info = slot.Info;
                 var entry = Entry(info);
                 var cache = Cache(id);
-                Data before;
-                PluginGuest proc;
-                lock (gate)
-                {
-                    if (disposed || slots.GetValueOrDefault(id) != slot) throw new OperationCanceledException();
-                    CheckDirectory(root);
-                    Directory.CreateDirectory(cache); CheckDirectory(cache);
-                    before = Load(id);
-                    if (slot.Guest is { Alive: false }) slot.Stop();
-                    if (slot.Guest == null)
-                    {
-                        CheckDirectory(entry);
-                        if (Hash(Read(entry, CodeLimit)) != info.Digest) throw new InvalidDataException("Plugin changed");
-                        slot.Guest = new PluginGuest(entry, cache);
-                    }
-                    proc = slot.Guest;
-                }
-                var request = new { op, args, entry, cache, digest = info.Digest, manifest = info.Manifest, secrets = before.Secrets, settings = before.Settings };
+                var (proc, before) = await Start(slot, entry, cache, ct).ConfigureAwait(false);
+                var request = new PluginRequest(op, args, info.Manifest, entry, cache, info.Digest, before.Secrets, before.Settings);
                 var result = await proc.Exchange(request, 8 * 1024 * 1024, op == "translate" ? 190 : 45, ct).ConfigureAwait(false);
-                var after = new Data(result.GetProperty("secrets").Deserialize<Dictionary<string, string>>() ?? [],
-                    result.GetProperty("settings").Deserialize<Dictionary<string, string>>() ?? []);
+                var after = new Data(result.GetProperty("secrets").Deserialize(PluginJson.Default.StringMap) ?? [],
+                    result.GetProperty("settings").Deserialize(PluginJson.Default.StringMap) ?? []);
                 static bool Same(Dictionary<string, string> a, Dictionary<string, string> b) =>
                     a.Count == b.Count && a.All(x => x.Value == b.GetValueOrDefault(x.Key));
                 lock (gate)

@@ -13,29 +13,65 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
-    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <WindowsAppSDKSelfContained Condition="'$(WindowsAppSDKSelfContained)'==''">true</WindowsAppSDKSelfContained>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefaultItemExcludes>$(DefaultItemExcludes);Core\**;Tests\**;.artifacts\**</DefaultItemExcludes>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Resolve the same linker tool pack for local builds and release publishes. -->
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
     <KitRoot Condition="'$(KitRoot)'==''">$(MSBuildProgramFiles32)\Windows Kits\10</KitRoot>
     <KitVersion Condition="'$(KitVersion)'==''">10.0.26100.0</KitVersion>
     <Fxc>$(KitRoot)\bin\$(KitVersion)\x64\fxc.exe</Fxc>
     <VsWhere>$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe</VsWhere>
     <TaskbarDir>$(MSBuildProjectDirectory)\..\windows-taskbar-host</TaskbarDir>
     <BuildTaskbar Condition="'$(BuildTaskbar)'=='' And Exists('$(VsWhere)')">true</BuildTaskbar>
-    <NodeDir Condition="'$(NodeDir)'==''">$(MSBuildProjectDirectory)\.artifacts\node</NodeDir>
-    <BuildPlugins Condition="'$(BuildPlugins)'=='' And Exists('$(NodeDir)\node.exe')">true</BuildPlugins>
+    <BuildPlugins Condition="'$(BuildPlugins)'=='' And Exists('..\..\node_modules\esbuild\package.json')">true</BuildPlugins>
   </PropertyGroup>
+  <!-- Resource indexes, generated manifests and activation paths differ. -->
+  <PropertyGroup Condition="'$(WindowsAppSDKSelfContained)'=='false'">
+    <OutputPath>bin\$(Platform)\$(Configuration)\system-winui\</OutputPath>
+    <IntermediateOutputPath>obj\$(Platform)\$(Configuration)\system-winui\</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(SelfContained)'=='true' And '$(Configuration)'=='Release'">
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <!-- The player reads the WASAPI session meter through COM. -->
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <DebuggerSupport>false</DebuggerSupport>
+    <TrimmerRemoveSymbols>true</TrimmerRemoveSymbols>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PublishTrimmed)'=='true'">
+    <!-- Keep full COM interface layouts in NAudio and the models inspected
+         by reflection in the third-party metadata and lyric parsers. -->
+    <TrimmableAssembly Include="Microsoft.InteractiveExperiences.Projection" />
+  </ItemGroup>
+  <!-- The portable Release package has no PDBs or attached debugger.
+       Exclude only debugger/dump helpers, including the versioned DAC copy,
+       before the SDK writes its dependency manifest. -->
+  <Target Name="ExcludeRuntimeDebugTools" AfterTargets="ResolveRuntimePackAssets"
+          Condition="'$(PublishTrimmed)'=='true' And '$(DebuggerSupport)'=='false'">
+    <ItemGroup>
+      <RuntimeDebugTool Include="@(RuntimePackAsset)"
+          Condition="'%(RuntimePackAsset.Filename)'=='Microsoft.DiaSymReader.Native.amd64'
+                  Or '%(RuntimePackAsset.Filename)'=='mscordbi'
+                  Or '%(RuntimePackAsset.Filename)'=='createdump'
+                  Or $([System.String]::Copy('%(RuntimePackAsset.Filename)').StartsWith('mscordaccore'))" />
+      <RuntimePackAsset Remove="@(RuntimeDebugTool)" />
+      <ReferenceCopyLocalPaths Remove="@(RuntimeDebugTool)" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
     <ProjectReference Include="Core\LyricsAdapter.Core.csproj" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <!-- Provides framework identity for -SystemWinUI. Keep one restore graph for both packages. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.2" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <Content Include="..\..\assets\app-icon\icon-win.ico" Link="Assets\icon.ico" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\..\assets\app-icon\icon.png" Link="Assets\icon.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\swiftui\Sources\LyricsAdapter\Covers\default.webp" Link="Assets\default.webp" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\swiftui\Sources\LyricsAdapter\Covers\wall-background.jpg" Link="Assets\wall-background.jpg" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
@@ -59,14 +95,18 @@
                              RelativePath="$(AssemblyName).pri" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
+  <Target Name="WriteWinUIFileList" AfterTargets="Publish" Condition="'$(WinUIFileList)'!=''">
+    <WriteLinesToFile File="$(WinUIFileList)" Lines="@(ResolvedFileToPublish->'%(RelativePath)')"
+                      Encoding="UTF-8" Overwrite="true" />
+  </Target>
   <ItemGroup Condition="'$(BuildPlugins)'=='true'">
-    <PluginInput Include="Plugins\*.mjs;..\..\electron\services\plugins\*.ts;..\..\src\shared\*.ts" />
-    <Content Include="$(NodeDir)\node.exe;$(NodeDir)\LICENSE;obj\Plugins\guest.mjs" Link="Plugins\%(Filename)%(Extension)"
+    <PluginInput Include="Plugins\*.mjs;..\..\.nvmrc;..\..\package-lock.json;..\..\electron\services\plugins\*.ts;..\..\src\shared\*.ts" />
+    <Content Include="obj\Plugins\guest.mjs" Link="Plugins\guest.mjs"
              CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="BuildPluginGuest" BeforeTargets="PrepareForBuild" Condition="'$(BuildPlugins)'=='true'"
           Inputs="@(PluginInput)" Outputs="obj\Plugins\guest.mjs">
-    <Exec Command="&quot;$(NodeDir)\node.exe&quot; Plugins\build.mjs" />
+    <Exec Command="node Plugins\build.mjs" />
   </Target>
   <ItemGroup>
     <Shader Include="Shaders\*.hlsl" />

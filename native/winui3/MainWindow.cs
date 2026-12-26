@@ -87,7 +87,7 @@ internal sealed partial class MainWindow : Window
         root.Loaded += (_, _) => FocusCanvas();
         Content = root;
         ConfigureTitleBar();
-        AppWindow.SetIcon(Artwork.Asset("icon.ico"));
+        AppWindow.SetIcon(Artwork.Icon);
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         var scale = (float)GetDpiForWindow(hwnd) / 96;
         int width = (int)Math.Min((Flag("--portrait") ? 446 : 1240) * scale, work.Width * .9);

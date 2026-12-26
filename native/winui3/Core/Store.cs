@@ -28,8 +28,8 @@ public static class Paths
 public sealed class Store : IDisposable
 {
     private readonly SqliteConnection db;
-    private record Route(string Id, string Name, string? Current, double Position, double Scroll, string Search, string Group, string Category, string[]? Items);
-    private record State(Preferences Options, string Active, string View, Route[] Routes, bool Imported);
+    internal record Route(string Id, string Name, string? Current, double Position, double Scroll, string Search, string Group, string Category, string[]? Items);
+    internal record State(Preferences Options, string Active, string View, Route[] Routes, bool Imported);
     public Store(string root)
     {
         Directory.CreateDirectory(root);
@@ -65,12 +65,12 @@ public sealed class Store : IDisposable
             Save(initial);
             return initial;
         }
-        var state = JsonSerializer.Deserialize<State>(json) ?? throw new InvalidDataException();
+        var state = JsonSerializer.Deserialize(json, StoreJson.Default.State) ?? throw new InvalidDataException();
         var library = new Library { Options = state.Options, Imported = state.Imported };
         library.Options.Normalize();
         using (var songs = Command("SELECT data FROM songs ORDER BY seq"))
         using (var rows = songs.ExecuteReader())
-            while (rows.Read()) library.Local.Songs.Add(JsonSerializer.Deserialize<Song>(rows.GetString(0)) ?? throw new InvalidDataException());
+            while (rows.Read()) library.Local.Songs.Add(JsonSerializer.Deserialize(rows.GetString(0), StoreJson.Default.Song) ?? throw new InvalidDataException());
         var byId = library.Local.Songs.ToDictionary(s => s.Id);
         foreach (var route in state.Routes)
         {
@@ -110,12 +110,12 @@ public sealed class Store : IDisposable
             var p = cmd.Parameters.Add("$song", SqliteType.Text);
             foreach (var t in library.Local.Songs)
             {
-                p.Value = JsonSerializer.Serialize(t);
+                p.Value = JsonSerializer.Serialize(t, StoreJson.Default.Song);
                 cmd.ExecuteNonQuery();
             }
         }
         using var session = Command("INSERT OR REPLACE INTO session VALUES(1,$data)", tx);
-        session.Parameters.AddWithValue("$data", JsonSerializer.Serialize(state));
+        session.Parameters.AddWithValue("$data", JsonSerializer.Serialize(state, StoreJson.Default.State));
         session.ExecuteNonQuery();
         tx.Commit();
         library.DirtyTracks = false;

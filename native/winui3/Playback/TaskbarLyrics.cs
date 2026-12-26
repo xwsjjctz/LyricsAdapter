@@ -5,9 +5,20 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Channels;
 
 namespace LyricsAdapter.WinUI.Playback;
+
+internal sealed record TaskbarState(string ArtworkSource, string Title, string Artist, string Line, string NextLine,
+    int? LineCursor, int? LineProgress, bool IsPlaying, string PlacementMode, double? ManualPosition);
+internal sealed record TaskbarUpdate(string Type, TaskbarState State);
+internal sealed record TaskbarVisibility(string Type, bool Visible);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(TaskbarUpdate))]
+[JsonSerializable(typeof(TaskbarVisibility))]
+internal sealed partial class TaskbarJson : JsonSerializerContext { }
 
 // The shipped Win32 host is shared with Electron. Protocol v2 counts grapheme
 // clusters (not UTF-16 offsets) and expects a file: URI for local artwork.
@@ -141,26 +152,18 @@ internal sealed class TaskbarLyrics : IDisposable
             Line? line = i >= 0 ? lyrics.Lines[i] : null;
             var (cursor, progress) = Progress(line, ms);
             var position = library.Options.TaskbarPlacement == "manual" ? library.Options.TaskbarPosition : null;
-            var state = new
-            {
-                artworkSource = track.Cover is { } path && Path.IsPathFullyQualified(path) ? new Uri(path).AbsoluteUri : "",
-                title = track.Title,
-                artist = track.Artist,
-                line = line?.Text ?? "",
-                nextLine = i + 1 < lyrics.Lines.Length ? lyrics.Lines[i + 1].Text : "",
-                lineCursor = cursor,
-                lineProgress = progress,
-                isPlaying = player.Playing,
-                placementMode = position == null ? "auto" : "manual",
-                manualPosition = position
-            };
-            string update = JsonSerializer.Serialize(new { type = "update", state });
+            var state = new TaskbarState(
+                track.Cover is { } path && Path.IsPathFullyQualified(path) ? new Uri(path).AbsoluteUri : "",
+                track.Title, track.Artist, line?.Text ?? "",
+                i + 1 < lyrics.Lines.Length ? lyrics.Lines[i + 1].Text : "",
+                cursor, progress, player.Playing, position == null ? "auto" : "manual", position);
+            string update = JsonSerializer.Serialize(new TaskbarUpdate("update", state), TaskbarJson.Default.TaskbarUpdate);
             if (update != last) { messages.Writer.TryWrite(update); last = update; }
         }
         if (visible != (track != null))
         {
             visible = track != null;
-            messages.Writer.TryWrite(JsonSerializer.Serialize(new { type = "visibility", visible }));
+            messages.Writer.TryWrite(JsonSerializer.Serialize(new TaskbarVisibility("visibility", visible), TaskbarJson.Default.TaskbarVisibility));
         }
     }
     public void Dispose()
