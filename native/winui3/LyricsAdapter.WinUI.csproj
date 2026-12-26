@@ -49,6 +49,16 @@
           Outputs="obj\Fonts\MaterialSymbolsRounded.ttf;obj\Fonts\MaterialSymbolsRounded.svg">
     <Exec Command="uv run --script Fonts\prepare.py" />
   </Target>
+  <!-- Unpackaged publishing can skip the compiled application dictionary and
+       its resource index. Both are needed to resolve styles before activation. -->
+  <Target Name="PublishApplicationResources" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(TargetDir)App.xbf" Exclude="@(ResolvedFileToPublish)"
+                             RelativePath="App.xbf" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="$(TargetDir)$(AssemblyName).pri" Exclude="@(ResolvedFileToPublish)"
+                             RelativePath="$(AssemblyName).pri" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
   <ItemGroup Condition="'$(BuildPlugins)'=='true'">
     <PluginInput Include="Plugins\*.mjs;..\..\electron\services\plugins\*.ts;..\..\src\shared\*.ts" />
     <Content Include="$(NodeDir)\node.exe;$(NodeDir)\LICENSE;obj\Plugins\guest.mjs" Link="Plugins\%(Filename)%(Extension)"
