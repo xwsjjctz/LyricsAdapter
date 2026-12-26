@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using System.Diagnostics;
+using Windows.Foundation;
+using Windows.Graphics;
+using Windows.UI.ViewManagement;
+using LyricsAdapter.Core;
+using LyricsAdapter.WinUI.Playback;
+using LyricsAdapter.WinUI.Rendering;
+using static LyricsAdapter.WinUI.Rendering.Paint;
+
+namespace LyricsAdapter.WinUI;
+
+internal sealed partial class MainWindow : Window
+{
+    private readonly Grid root = new() { IsTabStop = true, UseSystemFocusVisuals = false };
+    private static bool Flag(string value) => Environment.GetCommandLineArgs().Skip(1).Contains(value, StringComparer.OrdinalIgnoreCase);
+    private readonly bool preview = Paths.Preview;
+    private bool startInFocus = Flag("--focus");
+    private bool previewSwitcher = Flag("--preview") && Flag("--switcher");
+    private readonly CanvasControl canvas = new();
+    private readonly Canvas transport = new();
+    private readonly Dictionary<string, Button> targets = [];
+    private readonly Stopwatch clock = Stopwatch.StartNew();
+    private readonly DispatcherQueueTimer timer;
+    private readonly UISettings uiSettings = new();
+    private readonly AccessibilitySettings access = new();
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly Library lib;
+    private readonly Store? store;
+    private readonly Player player;
+    private readonly nint hwnd;
+    private Scene? scene;
+    private bool closed, hidden, dragFiles;
+    private double savedAt, lastFrame, themeAt;
+    private double Now => clock.Elapsed.TotalSeconds;
+    private Preferences Pref => lib.Options;
+    private string Tr(string zh, string en) => Pref.English ? en : zh;
+    private bool Focusing => scene?.Focus.Open == true;
+    private Rendering.Layout Layout => new((float)canvas.ActualWidth, (float)canvas.ActualHeight, lib.View.Group.Length > 0);
+    private string? warning;
+    private readonly record struct Theme(bool Light, bool Wall, bool Focus, bool Language, bool Panel);
+    private Theme? applied;
+
+    public MainWindow()
+    {
+        Title = "LyricsAdapter";
+        hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        try
+        {
+            if (preview)
+            {
+                lib = ElectronImport.Read(Paths.Electron, Paths.Roaming);
+                Pref.Muted = true;
+                Pref.Taskbar = false;
+                if (Flag("--flow")) Pref.Flow = true;
+                if (Flag("--wall")) Pref.List = false;
+            }
+            else
+            {
+                store = new Store(Paths.Root);
+                lib = store.Load();
+            }
+        }
+        catch (Exception ex)
+        {
+            Paths.Log("library initialization", ex);
+            store?.Dispose(); store = null;
+            lib = new Library();
+            warning = "曲库读取失败，本次不会保存。请检查数据库或备份。";
+        }
+        player = new(lib, DispatcherQueue);
+        player.Changed += () => { SyncTargets(); Invalidate(); };
+        player.Error += Notify;
+        root.Background = new SolidColorBrush(Rgb(21, 18, 29));
+        root.Children.Add(canvas);
+        root.Children.Add(transport);
+        root.Children.Add(shade);
+        root.Children.Add(chrome);
+        root.Loaded += (_, _) => FocusCanvas();
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState == WindowActivationState.Deactivated) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!closed && root.XamlRoot is { } xaml && FocusManager.GetFocusedElement(xaml) == null)
+                    FocusCanvas();
+            });
+        };
+        Content = root;
+        ConfigureTitleBar();
+        AppWindow.SetIcon(Artwork.Icon);
+        var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        var scale = (float)GetDpiForWindow(hwnd) / 96;
+        int width = (int)Math.Min((Flag("--portrait") ? 446 : 1240) * scale, work.Width * .9);
+        int height = (int)Math.Min(810 * scale, work.Height * .92);
+        AppWindow.MoveAndResize(new RectInt32(work.X + (work.Width - width) / 2, work.Y + (work.Height - height) / 2, width, height));
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.PreferredMinimumWidth = (int)(345 * scale);
+            presenter.PreferredMinimumHeight = (int)(420 * scale);
+        }
+        AppWindow.Changed += (_, _) =>
+        {
+            bool wasHidden = hidden;
+            hidden = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+            if (wasHidden && !hidden && Focusing) scene?.ResetLyrics();
+            if (!hidden) Invalidate();
+        };
+        canvas.CreateResources += (sender, _) =>
+        {
+            scene?.Dispose();
+            scene = new Scene(sender.Device, lib, player, Invalidate);
+            scene.Refresh();
+            ResizePanel();
+            UpdateAccessibility();
+            if (startInFocus && lib.Current != null)
+            {
+                startInFocus = false;
+                scene.Focus.Set(true, Now, Pref.Glass, true);
+                ActivateControls();
+            }
+            if (warning != null) Notify(warning);
+            StyleWindow();
+        };
+        canvas.Draw += Render;
+        canvas.SizeChanged += (_, e) =>
+        {
+            if (Focusing && (e.PreviousSize.Width <= e.PreviousSize.Height) != (e.NewSize.Width <= e.NewSize.Height))
+                ActivateControls();
+            if (cycleShelf != null) Cycle(0);
+            else ResizePanel();
+            Invalidate();
+        };
+        InstallInput();
+        Closed += Shutdown;
+        timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(16);
+        timer.Tick += Tick;
+        timer.Start();
+        InitializeServices();
+        InitializeUpdates();
+        player.RefreshLyrics();
+        RepairMetadata();
+    }
+
+    private void FocusCanvas()
+    {
+        if (!closed && !PanelOpen && root.IsLoaded) root.Focus(FocusState.Programmatic);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+    private void UpdateAccessibility()
+    {
+        if (scene == null) return;
+        scene.Reduced = !uiSettings.AnimationsEnabled;
+        scene.Opaque = access.HighContrast || !uiSettings.AdvancedEffectsEnabled;
+    }
+
+    private void Render(CanvasControl sender, CanvasDrawEventArgs e)
+    {
+        if (scene == null || closed) return;
+        var time = Now;
+        if (PanelOpen && scene.PanelOpacity < 1) PlacePanel(time);
+        scene.Draw(e.DrawingSession, Layout, time);
+        if (dragFiles) e.DrawingSession.DrawRoundedRectangle(Layout.Screen.Inset(6), 20, 20, Blue, 4);
+        lastFrame = Now;
+        SyncTargets();
+        chrome.Opacity = 1 - scene.StartupOpacity;
+    }
+    private void Tick(DispatcherQueueTimer sender, object args)
+    {
+        if (closed) return;
+        player.Tick();
+        double now = Now;
+        if (now - themeAt > 1) { themeAt = now; UpdateAccessibility(); }
+        if (now - savedAt > 7 && (player.Playing || lib.DirtyTracks)) Save();
+        ServiceTick(now);
+        bool animate = !hidden && (scene?.NeedsFrame == true || player.Pending || player.Playing);
+        var interval = TimeSpan.FromMilliseconds(animate ? 16 : player.Playing ? 65 : 90);
+        if (timer.Interval != interval) timer.Interval = interval;
+        if (scene == null || hidden) return;
+        if (previewSwitcher && scene.Ready && scene.StartupOpacity == 0)
+        {
+            previewSwitcher = false;
+            if (!PanelOpen && !Focusing) Cycle(1);
+        }
+        if (scene.VolumePopup && !scene.EditingVolume && !onSpeaker &&
+            !scene.VolumeRect.Contains(scene.Pointer) && now > volumeUntil) { scene.HideVolume(); Invalidate(); }
+        if (scene.NeedsFrame || scene.Due(now) || player.ShowLoading || player.Playing && (Focusing || now - lastFrame >= .032))
+            Invalidate();
+    }
+    private void Invalidate()
+    {
+        if (!closed && !hidden) canvas.Invalidate();
+    }
+    private void Save()
+    {
+        savedAt = Now;
+        if (store == null) return;
+        try { store.Save(lib); }
+        catch (Exception ex)
+        {
+            Paths.Log("save", ex);
+            Notify(Tr("无法保存曲库，请检查磁盘。", "Could not save library."));
+        }
+    }
+    private void Shutdown(object sender, WindowEventArgs e)
+    {
+        closed = true;
+        timer.Stop(); lifetime.Cancel();
+        player.Tick(); Save();
+        DisposeServices();
+        player.Dispose(); store?.Dispose();
+        scene?.Dispose(); scene = null;
+        canvas.RemoveFromVisualTree();
+        ApplyPendingUpdate();
+    }
+    private void Notify(string message)
+    {
+        if (scene == null) { warning = message; return; }
+        scene.Status = message;
+        scene.StatusUntil = Now + 3.8;
+        Invalidate();
+    }
+    private void Refresh(bool deselect = true)
+    {
+        scene?.Refresh(deselect);
+        StyleWindow();
+        Invalidate();
+    }
+    private void StyleWindow()
+    {
+        var theme = new Theme(Pref.Light, !Pref.List, Focusing, Pref.English, PanelOpen);
+        if (theme == applied) return;
+        applied = theme;
+        bool light = Pref.Light && Pref.List && !Focusing;
+        root.RequestedTheme = Pref.Light ? ElementTheme.Light : ElementTheme.Dark;
+        UpdateCaption(light);
+        FocusCanvas();
+    }
+    private void TransportFeedback(string id, bool? pressed)
+    {
+        if (closed || scene == null || scene.Reduced || !Focusing || !Layout.Portrait) return;
+        scene.AnimateIcon(id, pressed, Now);
+        timer.Interval = TimeSpan.FromMilliseconds(16);
+        Invalidate();
+    }
+    private void ActivateTransport(string id)
+    {
+        TransportFeedback(id, null);
+        switch (id)
+        {
+            case "play": player.Toggle(); break;
+            case "previous": player.Step(-1); break;
+            case "next": player.Step(1); break;
+            case "mute": player.ToggleMute(); break;
+            case "mode": player.Mode(); break;
+        }
+    }
+    private void SyncTargets()
+    {
+        if (scene == null || closed) return;
+        // Visible glyphs live on the shared drawing surface. Real WinUI button
+        // peers keep pointer, keyboard and narrator activation in sync.
+        var current = scene.Buttons().ToArray();
+        foreach (string id in targets.Keys)
+            if (!current.Any(x => x.Key == id)) targets[id].Visibility = Visibility.Collapsed;
+        foreach (var (id, r) in current)
+        {
+            if (!targets.TryGetValue(id, out var button))
+            {
+                button = new Button
+                {
+                    Padding = new Thickness(0),
+                    Background = new SolidColorBrush(Colors.Transparent),
+                    BorderThickness = new Thickness(0),
+                    CornerRadius = new(14),
+                    MinWidth = 0,
+                    MinHeight = 0
+                };
+                button.Resources["ButtonBackgroundPointerOver"] = ClearBrush();
+                button.Resources["ButtonBackgroundPressed"] = ClearBrush();
+                button.PointerEntered += (_, _) =>
+                {
+                    if (id == "mute" && !Focusing) { onSpeaker = true; ShowVolume(); }
+                    Hold(true);
+                };
+                button.PointerExited += (_, _) =>
+                {
+                    if (id == "mute") { onSpeaker = false; volumeUntil = Now + .5; }
+                    Hold(false);
+                };
+                button.GotFocus += (_, _) => { if (button.FocusState == FocusState.Keyboard) Hold(true, keyboard: true); };
+                button.LostFocus += (_, _) => Hold(false, keyboard: true);
+                button.RegisterPropertyChangedCallback(Button.IsPressedProperty,
+                    (_, _) => TransportFeedback(id, button.IsPressed));
+                button.Click += (_, _) => { ActivateTransport(id); Wake(); };
+                transport.Children.Add(button);
+                targets[id] = button;
+            }
+            string name = id switch
+            {
+                "previous" => Tr("上一首", "Previous"),
+                "next" => Tr("下一首", "Next"),
+                "play" => player.Playing || player.Pending ? Tr("暂停", "Pause") : Tr("播放", "Play"),
+                "mute" => Pref.Muted ? Tr("取消静音", "Unmute") : Tr("静音", "Mute"),
+                _ => Tr("切换播放模式", "Change playback mode")
+            };
+            if (AutomationProperties.GetName(button) != name) AutomationProperties.SetName(button, name);
+            if (button.Visibility != Visibility.Visible) button.Visibility = Visibility.Visible;
+            if (Canvas.GetLeft(button) != r.X) Canvas.SetLeft(button, r.X);
+            if (Canvas.GetTop(button) != r.Y) Canvas.SetTop(button, r.Y);
+            if (button.Width != r.Width) button.Width = r.Width;
+            if (button.Height != r.Height) button.Height = r.Height;
+        }
+    }
+
+    private void ToggleFocus()
+    {
+        if (scene == null || lib.Current == null) return;
+        ClosePanel();
+        scene.HideVolume();
+        scene.Focus.Set(!Focusing, Now, Pref.Glass, scene.Reduced);
+        if (Focusing) scene.FinishSelection();
+        ActivateControls();
+        scene.ResetLyrics();
+        StyleWindow(); Invalidate();
+    }
+    private void ActivateControls()
+    {
+        pointerHold = keyboardHold = false;
+        if (scene != null) scene.ControlsUntil = Focusing && !Layout.Portrait ? Now + 1 : 0;
+    }
+    private void Wake()
+    {
+        if (scene != null && Focusing && !pointerHold && !keyboardHold) scene.ControlsUntil = Now + 1;
+        Invalidate();
+    }
+    private bool pointerHold, keyboardHold;
+    private void Hold(bool state, bool keyboard = false)
+    {
+        if (scene == null || !Focusing || (keyboard ? keyboardHold : pointerHold) == state) return;
+        if (keyboard) keyboardHold = state;
+        else pointerHold = state;
+        scene.ControlsUntil = pointerHold || keyboardHold ? double.MaxValue : Now + 1;
+        Invalidate();
+    }
+    private void ToggleLayout()
+    {
+        ClosePanel();
+        if (Focusing) ToggleFocus();
+        scene?.ToggleLayout(); StyleWindow(); Invalidate();
+    }
+    private void Browse(Shelf shelf)
+    {
+        ClosePanel();
+        if (shelf.IsCatalogError) { RefreshShelf(shelf); return; }
+        if (shelf.IsProvider && !lib.Collections.Contains(shelf)) return;
+        if (lib.View != shelf) CancelShelfLoad();
+        if (Focusing) ToggleFocus();
+        lib.View = shelf;
+        Refresh();
+        if (shelf.ReadOnly && (!shelf.Loaded || shelf.Failed) && !shelf.Loading) shelfTask = LoadShelf(shelf);
+    }
+    private void Locate()
+    {
+        if (lib.Current == null) return;
+        if (!CurrentAccount(lib.Current)) return;
+        lib.RestorePlayingShelf();
+        Browse(lib.Active);
+        if (scene?.Visible.All(t => t.Id != lib.Current.Id) == true)
+        {
+            lib.View.Search = lib.View.Group = lib.View.Category = "";
+            Refresh();
+        }
+        if (scene == null) return;
+        int index = scene.Visible.ToList().FindIndex(t => t.Id == lib.Current.Id);
+        if (index >= 0) scene.Locate(index);
+        else Notify(Tr("当前歌曲已不在列表中", "This track is no longer in the list."));
+    }
+    partial void InitializeServices();
+    partial void ServiceTick(double now);
+    partial void DisposeServices();
+}
