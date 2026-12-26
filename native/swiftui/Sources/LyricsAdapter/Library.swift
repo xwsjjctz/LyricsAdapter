@@ -46,7 +46,7 @@ enum Library: String, Codable, CaseIterable {
 }
 
 enum Importer {
-    static let formats = ["mp3", "flac"]
+    static let formats = ["mp3", "flac", "m4a"]
 
     struct Scan {
         var files: [URL] = []

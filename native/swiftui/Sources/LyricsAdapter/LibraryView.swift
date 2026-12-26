@@ -711,7 +711,7 @@ private struct TrackMenu: View {
     let track: Track
 
     var body: some View {
-        if Importer.formats.contains(track.url.pathExtension.lowercased()) {
+        if AudioTagEditor.editableFormats.contains(track.url.pathExtension.lowercased()) {
             Button("编辑歌曲信息…") { player.editing = track }
         }
         Button("选择多首歌曲") { player.select(track) }

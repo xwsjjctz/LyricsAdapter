@@ -100,7 +100,7 @@ struct WebDAVClient: Sendable {
                     guard folders.insert(url).inserted else { continue }
                     guard folders.count <= maxFolders else { throw WebDAVError.limit }
                     subfolders.append(url)
-                } else if ["mp3", "flac"].contains(url.pathExtension.lowercased()), files.insert(url).inserted {
+                } else if Importer.formats.contains(url.pathExtension.lowercased()), files.insert(url).inserted {
                     guard files.count <= maxSongs else { throw WebDAVError.limit }
                     tracks.append(url)
                 }

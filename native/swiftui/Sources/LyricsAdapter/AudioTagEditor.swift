@@ -5,11 +5,14 @@ import Darwin
 import Foundation
 
 enum AudioTagEditor {
+    static let editableFormats = ["mp3", "flac"]
+
     /// Same keys as FLACTags. Leave QRC, YRC and line lyrics separate for CaptionFile.
     static func fields(at url: URL, includeLyrics: Bool = true) async -> [String: String] {
         guard isLocalFile(url), !Task.isCancelled else { return [:] }
         switch url.pathExtension.lowercased() {
         case "flac": return FLACTags.fields(at: url, includeLyrics: includeLyrics)
+        case "m4a": return await M4AMetadata.fields(at: url, includeLyrics: includeLyrics)
         case "mp3":
             guard let input = try? Source(url) else { return [:] }
             defer { try? input.file.close() }
@@ -24,7 +27,7 @@ enum AudioTagEditor {
         try Task.checkCancellation()
         let format = source.pathExtension.lowercased()
         guard isLocalFile(source), isLocalFile(destination), source.standardizedFileURL != destination.standardizedFileURL,
-              format == "mp3" || format == "flac", destination.pathExtension.lowercased() == format else {
+              editableFormats.contains(format), destination.pathExtension.lowercased() == format else {
             throw Failure.invalidPath
         }
         let values = [("TITLE", title), ("ARTIST", artist), ("ALBUM", album)]

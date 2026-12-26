@@ -243,7 +243,7 @@
 "cloud.clearConnection" = "清除连接";
 "cloud.useSavedConnection" = "使用已存连接";
 "cloud.testAndSave" = "测试并保存";
-"cloud.webdavFootnote" = "只读扫描 MP3 和 FLAC。连接信息仅保存在本机钥匙串。";
+"cloud.webdavFootnote" = "只读扫描 MP3、FLAC 和 M4A。连接信息仅保存在本机钥匙串。";
 "cloud.webdav.scanning" = "正在扫描…";
 "cloud.webdav.accessingKeychain" = "正在访问钥匙串…";
 "cloud.webdav.cleared" = "已清除 WebDAV 连接。";

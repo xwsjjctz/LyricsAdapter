@@ -458,10 +458,11 @@ enum Panel {
                 switch request.quality {
                 case .flac: ext = "flac"
                 case .k128, .k320: ext = "mp3"
-                default: ext = request.url.pathExtension.lowercased()
+                case .m4a: ext = "m4a"
+                case nil: ext = request.url.pathExtension.lowercased()
                 }
                 guard Importer.formats.contains(ext) else {
-                    message = "下载地址未提供可识别的 MP3 或 FLAC 格式。"
+                    message = "下载地址未提供可识别的 MP3、FLAC 或 M4A 格式。"
                     return
                 }
                 let picker = NSSavePanel()
@@ -612,7 +613,7 @@ enum Panel {
             }
             importStatus = nil
             if additions.isEmpty {
-                message = "没有新增曲目。请检查是否已导入，或选择可播放的 MP3、FLAC 文件。"
+                message = "没有新增曲目。请检查是否已导入，或选择可播放的 MP3、FLAC 或 M4A 文件。"
                 return
             }
             catalog.append(additions)

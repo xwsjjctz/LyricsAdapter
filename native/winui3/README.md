@@ -1,0 +1,157 @@
+# LyricsAdapter for Windows
+
+与 [SwiftUI 客户端](../swiftui/README.md) 同级的 Windows x64 原生客户端。使用 C#、.NET 10、WinUI 3、Win2D 和 Windows MediaPlayer。默认打开曲库并暂停在上次的播放位置。
+
+## 安装与更新
+
+运行本地构建生成的 `LyricsAdapter-win-x64-Setup.exe`，或在原生版发布后从 [GitHub Releases](https://github.com/xwsjjctz/LyricsAdapter/releases) 下载同名安装包。安装完成后从开始菜单打开 **LyricsAdapter**。安装程序面向当前用户，程序位于 `%LOCALAPPDATA%\LyricsAdapter.Desktop`。开始菜单快捷方式放在发布者子目录，能与 Electron 版并存。原有 Windows 原生版的数据目录保持不变。
+
+- 安装版启动约 20 秒后检查更新，随后每 6 小时检查一次。默认后台下载，在应用正常退出后安装，不会打断播放。可在「设置 → 通用」关闭自动检查或自动下载。
+- 在「设置 → 通用 → 软件更新」或「Ctrl+K → 功能 → 检查更新」查看版本、发行说明和下载进度。下载完成后可选择立即重启。下载失败时可重试。
+- 当前版本为 `0.*` 或带预发布后缀时接收预发布与正式版，其他版本只接收正式版。更新来自本仓库的 GitHub Releases。客户端定时查询，无需常驻服务或用户令牌。
+- 便携版手动升级。退出旧版本，将新压缩包解到新目录并运行 `LyricsAdapter.exe`，或运行原生安装器切换到自动更新。不要将文件解压到 Electron 的安装目录。
+
+## 本地构建
+
+需安装 .NET 10 SDK、Windows SDK 10.0.26100.0（含 FXC）和 [uv](https://docs.astral.sh/uv/)。字体转换使用仓库已有的 [Material Symbols Rounded](../../assets/material-symbols-rounded.woff2)，由 uv 读取 [脚本](Fonts/prepare.py) 中声明的 Python 依赖，不会安装系统字体。
+
+在仓库根目录执行以下命令。精简构建可直接体验曲库、播放和专注模式。
+
+```powershell
+.\native\winui3\Build.ps1 -NoPlugins -NoTaskbar -Run
+```
+
+完整构建还需 Visual Studio 2022 或更新版本的 MSVC x64 工具、[仓库指定的 Node.js](../../.nvmrc) 和根目录的 npm 依赖。构建时用本机 Node.js 和 esbuild 打包插件适配脚本。发布包只携带该脚本。
+
+```powershell
+npm ci
+.\native\winui3\Build.ps1 -Run
+.\native\winui3\Build.ps1 -Publish
+.\native\winui3\Build.ps1 -Publish -SystemWinUI
+.\native\winui3\Build.ps1 -Installer -Archive 7z
+```
+
+两个 Release 版本均包含裁剪后的 .NET 10、Win2D、任务栏歌词和插件适配脚本。输出位于 `native/winui3/.artifacts/publish/`。复制完整子目录或解压压缩包，运行 `LyricsAdapter.exe`。
+
+| 构建选项 | 输出目录 | 使用条件 |
+| --- | --- | --- |
+| `-Publish` | `win-x64` | 便携版，自带 WinUI 和所需的 Windows App SDK 组件 |
+| `-Publish -SystemWinUI` | `win-x64-system` | 精简版，使用已安装的 Windows App Runtime 2.7.2 x64 或兼容版本 |
+| `-Installer` | `win-x64`、`installer` | 完整 Release 版和 [Velopack 安装器](https://docs.velopack.io/packaging/operating-systems/windows)，包含 .NET、WinUI、任务栏宿主和插件适配脚本 |
+
+加上 `-Archive zip`、`-Archive 7z` 或 `-Archive both` 可按本次 MSBuild 发布清单压缩。7z 格式需要构建机安装 7-Zip。若旧版本还在运行，添加 `-PublishLabel glass` 可将目录和压缩包都输出到 `.artifacts/publish-glass/`，避免覆盖旧文件。调试时使用 `-Configuration Debug` 保留调试支持。要临时查看流光，可运行以下命令。加上 `-Portrait` 可查看窄屏布局。
+
+```powershell
+.\native\winui3\Build.ps1 -Run -Preview -Focus -Flow
+.\native\winui3\Build.ps1 -Run -Preview -Switcher
+```
+
+### 发布到 GitHub
+
+[Installer.ps1](Installer.ps1) 将与 SDK 同版本的 vpk 放入本地 `.artifacts`，只打包 MSBuild 当次发布清单列出的文件。版本来自仓库根目录的 `package.json`。本地可传入 `-PreviousPackage <前一版本的完整 nupkg>` 和 `-ReleaseNotes <说明.md>`。构建命令仅生成文件，不会创建 Release。
+
+[发布工作流](../../.github/workflows/release.yml) 验证 Electron 产物后调用 [Release.ps1](Release.ps1)，将原生安装器、便携 7z、`releases.win.json`、完整包和可用的差分包一同上传到草稿，上传完成才公开。首个原生版本提供完整包。后续版本优先下载符合通道条件并带 GitHub SHA-256 摘要的旧完整包作为差分基准，客户端无法使用差分时退回完整包。Electron 继续使用自己的安装器和 `latest.yml`。
+
+签名可选。在 GitHub Actions 中同时配置 `WIN_SIGN_PFX`（Base64 编码的 PFX）和 `WIN_SIGN_PASSWORD`，由临时 Windows 构建机导入证书并使用 [Velopack 的 Windows 签名选项](https://docs.velopack.io/packaging/signing)。只设置其中一项会中止打包。两项均为空时生成未签名的原生安装器和更新包，Windows 可能显示未知发布者。便携压缩包直接取自发布目录。
+
+## 操作
+
+| 入口 | 作用 |
+| --- | --- |
+| 右上角箭头、封面或 Ctrl+Enter | 进入或退出专注模式 |
+| Ctrl+K 或右击空白处 | 打开命令面板。音乐库可切换来源，搜索歌曲、歌手、专辑或歌单 |
+| 按住 Ctrl 并按反引号 | 打开歌单切换器，继续按反引号切换，Shift 反向，松开 Ctrl 确认，Esc 取消 |
+| 悬停在播放栏扬声器上 | 展开音量胶囊。上下拖动调节音量，点击扬声器切换静音 |
+| Tab 或 Shift+Tab（面板内） | 在音乐库和功能之间切换。上下键选择，回车执行或打开子菜单，空搜索框按退格键返回 |
+| Ctrl+, | 打开设置。点击通用、插件、云端、实验性或快捷键跳转，也可连续滚动浏览 |
+| Esc | 取消快捷键录入、返回上级、清空搜索或关闭面板 |
+| Ctrl+I 或 Ctrl+Shift+I | 导入文件或文件夹，也可以拖放 MP3 和 FLAC |
+| Ctrl+L、Ctrl+F、Ctrl+O | 切换列表和海报墙、筛选、定位当前歌曲 |
+| 空格、M、左右方向键 | 播放或暂停、静音、前后跳转 5 秒 |
+| Ctrl+左右方向键 | 上一首或下一首 |
+| 滚动或点按歌词 | 临时浏览，或跳到对应时间 |
+
+标题栏参照 [Electron Windows 分支](../../src/components/TitleBar.tsx)，系统保留最小化、最大化和关闭。应用仅提供紧挨系统按钮的 46 × 32 专注按钮。画布和 XAML 控件使用同源 Material Symbols 字形。
+
+[命令面板](CommandPalette.cs) 的功能页提供主题、布局、导入和各个设置分区的直达入口。[设置](SettingsSheet.cs) 中的保存路径用于下载音频副本，留空时每次选择文件夹。切换设置分区时保留未保存的云端输入，关闭设置后丢弃。任务栏歌词、逐字和偏移量在「实验性」的 Windows 选项中。
+
+## 用户数据
+
+- 首次运行通过 [ElectronImport](Core/ElectronImport.cs) 只读导入 `%USERPROFILE%\.la\state.sqlite3` 中的本地歌曲引用、播放进度、播放模式、主题和专注模式偏好。只在路径、文件大小和修改时间吻合时复用 Electron 的索引、封面和缓存歌词。已有 Windows 会话不会被重复导入覆盖。
+- 后续启动读取 `%LOCALAPPDATA%\LyricsAdapter.WinUI3\library.sqlite`。两个客户端的播放状态独立。修改标签会导出副本，移出曲库不删除音频。
+- `--preview` 从 Electron 重新读取快照，初始静音，不保存曲库和设置，也不加载个人插件、连接云端或检查应用更新。`--flow` 与 `--wall` 可在预览中覆盖背景和布局。`--focus` 和 `--portrait` 控制初始视图和窗口尺寸。
+- 云端账户需要重新授权。Windows 端使用当前用户的 DPAPI 保存配置和凭据。音乐插件需在设置中审阅、确认安装。独立进程和 Node 权限限制无法保证任意第三方代码的安全，只安装可信插件。
+
+### 插件首次使用
+
+123 网盘（WebDAV）与 Google Drive 可分别同步，两者可以同时显示。本地歌单、云端曲库和插件歌单可独立筛选、切换和管理显示状态。远端歌曲只保留在当前会话，重启后需要重新同步云端曲库。
+
+已启用、已登录并支持歌单的音乐插件在启动和账号变化时请求歌单目录。打开歌单后按每页 30 首拉取并去重。首次实际调用会触发下述 Node.js 下载。普通切换与刷新不影响播放队列。退出或更换账号会清理对应来源的播放记录，若正在播放该账号的歌曲则回到暂停的本地曲库。
+
+本地音乐播放、浏览设置和列出 Electron 插件不会下载 Node.js。在命令面板中输入关键词只搜索本地索引，启用音乐插件后可选择「在线搜索」将当前关键词发送给列出的音源。首次查看插件清单、请求官方目录或调用已安装的插件时，客户端从 nodejs.org 下载固定版本的 Windows x64 压缩包（约 36 MiB）。[运行时管理器](Core/Plugins/PluginRuntime.cs) 校验压缩包的 SHA-256，只提取 `node.exe` 和 `LICENSE` 到 `%LOCALAPPDATA%\LyricsAdapter.WinUI3\Runtimes\node-v24.19.0-win-x64`，约占 89 MiB。它不安装 npm，也不修改 `PATH`。
+
+每次启动插件进程前都会再次校验可执行文件。缓存有效时可离线启动，本身依赖网络的插件功能仍需联网。关闭面板可取消当前下载。下载或校验失败时，重新执行原操作即可重试。升级运行时版本时，需同步核对官方压缩包和可执行文件的长度及 SHA-256。
+
+## 当前渲染路径
+
+- [FocusBackdrop](Rendering/FocusBackdrop.cs) 的经典背景等比裁切封面、延伸边缘并按窗口缩放模糊半径。动态背景从 32 × 32 调色色图生成 [曲面](Rendering/ArtworkMesh.cs)，由 [Direct2D 像素着色器](Shaders/Fluid.hlsl) 驱动。背景换歌淡入 1 秒，快速切换会保留正在显示的混合画面。
+- [歌词解析器](Core/Lyrics.cs) 支持 LRC、增强 LRC、TTML、QRC、YRC。[LyricStage](Rendering/LyricStage.cs) 使用 DirectWrite 布局、逐字扫光、长音强调、非当前行模糊和弹簧跟随。
+- [Materials](Rendering/Materials.cs) 从应用的离屏画面生成中心与边缘两层模糊。播放栏、音量胶囊、搜索与设置使用常规玻璃，专注控制条和切换器使用清透玻璃。[玻璃着色器](Shaders/Glass.hlsl) 按实时圆角和 DPI 计算边缘折射、色散和高光。设置导航的选中区单独折射，滑动时跟随当前分区。系统关闭透明效果或启用高对比度时使用实色。
+- [插件适配层](Plugins/guest.mjs) 复用 Electron 的协议、运行时与官方目录校验。[任务栏歌词](Playback/TaskbarLyrics.cs) 复用仓库既有的 Win32 宿主。
+
+## 初期选型记录
+
+下方保留实现前评估的候选库、视觉参数和验收思路。已接入的依赖以 [WinUI 项目](LyricsAdapter.WinUI.csproj) 和 [Core 项目](Core/LyricsAdapter.Core.csproj) 为准。
+
+| 模块 | 首选 | 取舍 |
+| --- | --- | --- |
+| 主窗口、设置、键盘与辅助功能 | [WinUI 3](https://learn.microsoft.com/en-us/windows/apps/winui)、[CommunityToolkit.Mvvm](https://learn.microsoft.com/en-us/dotnet/communitytoolkit/mvvm/) | 以 Windows 11 x64 为首轮目标。WPF 也能用下述解析和背景库，但本方案优先复用 WinUI 的合成、输入和 Win2D 集成。C++/WinRT 留给需要底层互操作的模块。 |
+| 曲库 | [ItemsRepeater](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/items-repeater) + 自定义虚拟布局、[Microsoft.Data.Sqlite](https://learn.microsoft.com/en-us/dotnet/standard/data/sqlite/) | 海报位置和缩略图缓存供界面、玻璃取景共用。浏览和播放槽位独立，重启暂停。按[存储说明](../../docs/architecture/persistence-current-state.md)只读导入旧状态，使用独立数据库，凭据重新授权。 |
+| 播放、系统媒体键 | Windows.Media.Playback.MediaPlayer + MediaSource | 优先用[自动 SMTC 集成](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/system-media-transport-controls)，避免重复会话。先验证本地 MP3/FLAC，再验证 WebDAV 和在线源的请求头、Range、跳播及换址续播。用 [IRandomAccessStream](https://learn.microsoft.com/en-us/uwp/api/windows.media.core.mediasource.createfromstream) 适配需自行管理请求的源。 |
+| 标签 | [ATL](https://github.com/Zeugma440/atldotnet) 先做只读评估 | 对照[现有逐字标签处理](../../electron/services/metadata/wordLyricsTagService.ts)，验证 MP3 TXXX、FLAC 自定义 QRC/YRC、封面和未知字段。验证前保留原有写入路径。 |
+| 插件、任务栏 | 按需启动独立 Node 进程，复用 [PluginGuest](../../electron/plugin-host/pluginGuest.ts)；保留 [Win32 任务栏宿主](../windows-taskbar-host/win32/Main.cpp) | 适配插件传输、取消和凭据回写。普通本地播放不依赖 Node。按[现有协议](../../electron/native/windowsTaskbarHost.ts)推送任务栏状态并接收控制指令。 |
+| 部署 | [.NET 10 LTS](https://dotnet.microsoft.com/en-us/platform/support/policy)、[Windows App SDK 自包含部署](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps) 和 [Velopack](https://docs.velopack.io/integrating/overview) | x64 安装版自带运行时。精简便携版复用系统 Windows App Runtime。 |
+
+## 歌词与流光
+
+[AMLL](https://amll.dev/guides/overview/intro.html) 提供 Web 组件。Windows 版以本项目的显示行为为对照，主界面不嵌入浏览器。下面三个项目分别处理不同问题。
+
+1. **解析**。优先接入 [Lyricify Lyrics Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper)（Apache-2.0）的本地解析器，包括 [QRC、YRC、LRC 和 TTML](https://github.com/WXRIW/Lyricify-Lyrics-Helper/tree/f4d2fd713c9923d746bdc3644138e5ac90816ab8/Lyricify.Lyrics.Helper/Parsers)。只使用解析能力。保留显式行区间、每个音节的起止、空格、译文、对唱和背景声部，内部统一用整数毫秒。按[现有解析器](../../src/shared/lrcParser.ts)处理包裹在 XML 中的 QRC 和错误标注的逐字数据，无法得到有效逐字时间时回退到同步 LRC。纯文本估时仅供专注页。
+2. **歌词动画**。参考 BetterLyrics（GPL-3.0）的 [LyricsAnimator](https://github.com/jayfunc/BetterLyrics/blob/f94f0d8b90f748d40e527047cbefbe37352f6e56/src/BetterLyrics.DotNet/BetterLyrics.Core/Helpers/Lyrics/LyricsAnimator.cs) 和 [LyricsRenderer](https://github.com/jayfunc/BetterLyrics/tree/f94f0d8b90f748d40e527047cbefbe37352f6e56/src/BetterLyrics.DotNet/BetterLyrics.WinUI3/BetterLyrics.WinUI3/Renderer/LyricsRenderer)。这是完整播放器。建议自有时间轴和绘制层，用 Win2D / DirectWrite 整行排版，按字形簇和换行位置生成渐变高亮遮罩，避免逐字符控件破坏连字。只绘制可见行与缓冲区。播放时钟驱动扫光，弹簧仅控制视觉位置、缩放和上浮。跳播重定位，暂停冻结扫光，译文到达时保留当前行锚点。
+3. **动态背景**。优先评估 [Lyricify Backgrounds](https://github.com/WXRIW/Lyricify-Backgrounds)（Apache-2.0）的 Apple Music Inspired · iOS，已有网格形变、旋转、模糊、封面切换和横竖屏。其 [WinUI 宿主](https://github.com/WXRIW/Lyricify-Backgrounds/blob/cbef8a667c02a01707c78c7e76dc67d65cf161ed/Lyricify.Backgrounds.AppleMusicInspired.Ios.WinUI/AppleMusicIosSession.cs) 自己管理 SwapChainPanel。要让控制条折射流光，应评估将 [D3D11 渲染器](https://github.com/WXRIW/Lyricify-Backgrounds/blob/cbef8a667c02a01707c78c7e76dc67d65cf161ed/Lyricify.Backgrounds.AppleMusicInspired.Ios.WinUI/AppleMusicIosRenderer.cs) 改为输出同设备离屏纹理。原型先用静态封面打通合成，再接动态背景。
+
+初始值沿用 [Electron 歌词配置](../../src/components/focus-mode/FocusAmlLyrics.tsx)、[横屏锚点](../../src/components/focus-mode/focusModeScale.ts) 与 [SwiftUI 配置](../swiftui/Sources/LyricsAdapter/MelismaFocus.swift)。横屏当前行中心在视口高度 46%，竖屏行顶在 10%。未激活主行缩放到 97%，播放中的未激活和声缩放到 75%，扫光宽度参数为 0.5，手动滚动后 3 秒恢复跟随。歌词提前量只应用一次，点击跳播做逆向换算。
+
+## 液态玻璃
+
+[macOS 版](../swiftui/Sources/LyricsAdapter/PlayerGlass.swift) 使用 AppKit 的 NSGlassEffectView。Windows 首选移植[现有光学参数和滤镜](../../src/components/ui/LiquidGlass.tsx)，复用[镜片图集](../../assets/glass-lens.png)、[生成算法](../../scripts/generateGlassLens.cpp)和[描边、明暗材质](../../src/styles/liquidGlass.css)。下表是现有 Windows 视觉基线，迁移时按 DPI 校准。
+
+| 用途 | 圆角 | 内部模糊 | 边缘模糊 | 折射深度 | 饱和度 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 播放栏、音量浮层 | 22 | 12 | 2 | 12 | 1.40 |
+| 专注控制条 | 24 | 3 | 0.75 | 18 | 1.25 |
+| 搜索、设置面板 | 8 | 20 | 2 | 7 | 1.40 |
+| 歌单切换器 | 8 | 6 | 1 | 7 | 1.25 |
+
+**取景限制**。[Win2D 效果表](https://microsoft.github.io/Win2D/WinUI3/html/N_Microsoft_Graphics_Canvas_Effects.htm) 将 DisplacementMapEffect 和 PixelShaderEffect 标为 NoComposition。[SwapChainPanel 文档](https://learn.microsoft.com/en-us/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.swapchainpanel?view=windows-app-sdk-2.0) 也说明 CompositionBackdropBrush 无法采样其内容。直接在动态背景控件上叠 Acrylic 会丢失预期的折射。
+
+**建议的合成顺序**
+
+1. 专注页先画流光、封面和歌词到离屏纹理。曲库页由海报布局和封面缓存重绘播放栏下方的局部区域，包含模糊与折射所需的外扩边界。同步滚动偏移、封面动画和遮挡关系，避免逐帧截图。普通 XAML 列表和设置浮层若无法准确重放背景，先降级为磨砂材质。
+2. 在 [Win2D 离屏目标](https://microsoft.github.io/Win2D/WinUI3/html/M_Microsoft_Graphics_Canvas_CanvasRenderTarget_CreateFromDirect3D11Surface.htm)上调饱和度，分别模糊内部和边缘。按九宫格展开镜片，保持圆角与两像素保护边。R/G 作为[位移](https://learn.microsoft.com/en-us/windows/win32/direct2d/displacement-map)方向，比例初值为深度的两倍，B 混合清晰边缘。再加色调、高光和阴影。首版用 Win2D 内置效果，性能测量后再考虑合并成 HLSL。
+3. 最后叠加可聚焦的 XAML 按钮和滑块，文字与图标不参与折射。进入专注模式时由同一进度控制玻璃边界、圆角、封面移动和背景交接，支持中途反向。高对比度或关闭透明时使用实色，减少动画时保留逐字进度。
+
+### 第三方玻璃实现取舍
+
+| 项目 | 适合参考的部分 | 局限 |
+| --- | --- | --- |
+| [pratikone/liquid-glass-WinUI](https://github.com/pratikone/liquid-glass-WinUI/blob/57d846163ceae7e893ac5aab39e9daa0128f8ed0/Views/MainPage.xaml.cs) | Win2D 局部采样、模糊和位移示例 | 演示从图片取景，动态内容需自行接入。用本项目镜片替换湍流。 |
+| [WinUI.LiquidGlass](https://github.com/Millennium-Science-Technology-R-D-Inst/WinUI.Composition.Hlsl) | 成套原生控件、光学效果与弹簧交互 | 自定义着色器依赖[未公开的 Composition ABI](https://github.com/Millennium-Science-Technology-R-D-Inst/WinUI.Composition.Hlsl/blob/master/docs/design/runtime-safety.md)，只作对照。 |
+| [luckyelysia/LiquidGlassWinUI](https://github.com/luckyelysia/LiquidGlassWinUI) | XAML 材质画刷及参数调节 | 项目说明限定 x64 和 Windows App SDK 2.2.0，依赖内部钩子。 |
+| [JamesLinYJ/LiquidGlassWinUI3](https://github.com/JamesLinYJ/LiquidGlassWinUI3) | 公开 API 下的桌面背景模糊、高光和阴影 | 项目说明明确没有逐像素折射，适合作为低成本效果参考。 |
+
+## 首轮原型验收
+
+- 用同一封面、同一播放时间对照两端。先以棋盘格和滚动海报检查边缘向内弯折、中央清晰度、明暗主题和连续缩放，再对照专注模式展开与收回。检查 100%、150%、200% DPI 和跨显示器移动。
+- 用自写样例检查中英混排、换行、长音、同时开唱、零时长空格、译文迟到和错误逐字数据。逐项比较解析时间、点击跳播、暂停、快速切歌及任务栏显示。单独验证没有重复应用歌词提前量。
+- 在集显上分别记录静止、滚动、展开和逐字播放的帧时间、GPU 占用、显存及最小化后的空闲开销。60 Hz 每帧预算约 16.7 ms，120 Hz 约 8.3 ms。记录实测结果后再决定是否需要自定义着色器。

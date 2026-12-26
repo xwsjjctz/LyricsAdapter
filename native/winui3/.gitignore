@@ -1,0 +1,30 @@
+# MSBuild, generated XAML, DirectWrite fonts, shaders and plugin bundles
+bin/
+obj/
+.artifacts/
+publish/
+AppPackages/
+BundleArtifacts/
+TestResults/
+*.cso
+*.pdb
+*.msix
+*.msixbundle
+
+# Visual Studio and local diagnostics
+.vs/
+*.user
+*.suo
+*.log
+*.dmp
+*.binlog
+
+# Keep local profiles, SQLite sidecar files and credentials out of commits.
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.pfx
+*.laplugin
+Secrets/
+Backups/

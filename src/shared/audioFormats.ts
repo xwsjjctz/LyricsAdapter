@@ -1,8 +1,8 @@
 /**
  * Formats local import accepts. Playback, downloads and the cloud library read
- * more containers than this; importing a local file is limited to these two.
+ * more containers than this; keep the picker and folder scanner in sync.
  */
-export const IMPORTABLE_AUDIO_EXTENSIONS = ['.mp3', '.flac'] as const;
+export const IMPORTABLE_AUDIO_EXTENSIONS = ['.mp3', '.flac', '.m4a'] as const;
 
 /** `accept` value for a file input. */
 export const IMPORTABLE_AUDIO_ACCEPT = IMPORTABLE_AUDIO_EXTENSIONS.join(',');

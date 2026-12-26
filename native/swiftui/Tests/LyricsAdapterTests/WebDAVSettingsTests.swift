@@ -52,7 +52,7 @@ final class WebDAVSettingsTests: XCTestCase {
         store.locked = false
         form.start(.connect, onConnect: callback)
         await form.operation?.value
-        XCTAssertEqual(results.map(\.count), [3])
+        XCTAssertEqual(results.map(\.count), [4])
         XCTAssertEqual(store.saved?.root.absoluteString, "https://dav.invalid/dav/")
         XCTAssertEqual(form.password, "")
         XCTAssertFalse(form.hasDraft)
@@ -64,7 +64,7 @@ final class WebDAVSettingsTests: XCTestCase {
         form.start(.reconnect, onConnect: callback)
         await form.operation?.value
         XCTAssertEqual(store.reads, 1)
-        XCTAssertEqual(results.map(\.count), [3, 3])
+        XCTAssertEqual(results.map(\.count), [4, 4])
         XCTAssertEqual(results.first, results.last)
         XCTAssertEqual(form.server, "https://dav.invalid/dav/")
         XCTAssertFalse(form.hasDraft)
@@ -77,7 +77,7 @@ final class WebDAVSettingsTests: XCTestCase {
         store.locked = false
         form.start(.clear, onConnect: callback)
         await form.operation?.value
-        XCTAssertEqual(results.map(\.count), [3, 3, 0])
+        XCTAssertEqual(results.map(\.count), [4, 4, 0])
         XCTAssertNil(store.saved)
         XCTAssertTrue(form.server.isEmpty && form.username.isEmpty && form.password.isEmpty)
         XCTAssertFalse(form.hasDraft)

@@ -49,7 +49,7 @@ export interface Track {
 export interface SyncedLyricLine {
   time: number; // in seconds
   text: string;
-  /** Optional character/word-level timing, used by QRC and YRC karaoke lyrics. */
+  /** Optional character/word-level timing, used by enhanced LRC, QRC and YRC. */
   words?: LyricWord[] | undefined;
 }
 

@@ -65,7 +65,9 @@ test('macOS menus import music, perform app actions and follow live language and
     const settings = page.getByRole('dialog', { name: '设置', exact: true });
     await expect(settings.getByRole('link', { name: '快捷键', exact: true })).toHaveAttribute('aria-current', 'location');
     const row = settings.getByText('进入/退出专注模式', { exact: true }).locator('..');
-    await row.getByRole('button', { name: 'Cmd/Ctrl+Enter', exact: true }).click();
+    const shortcut = row.getByRole('button', { name: '点击编辑', exact: true });
+    await expect(shortcut).toHaveText('Cmd/Ctrl+Enter');
+    await shortcut.click();
     await settings.locator('[data-shortcut-recorder]').press('Meta+Shift+L');
     await expect.poll(() => label('menu-toggleFocusMode')).toContain('⌘⇧L');
     // Recording hands focus back to the sheet, so Escape still closes it.
