@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using LyricsAdapter.Core;
+using LyricsAdapter.WinUI.Rendering;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
+using Windows.System;
+using Windows.UI.Core;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
+using static System.Math;
+
+namespace LyricsAdapter.WinUI;
+
+internal sealed partial class MainWindow
+{
+    private double volumeUntil;
+    private enum Drag { None, Seek, Volume, Item, Thumb, Scroll }
+    private Drag drag;
+    private Point start, last;
+    private int initial = -1;
+    private bool moved, importing;
+    private void ShowVolume()
+    {
+        if (scene == null) return;
+        scene.VolumePopup = true; volumeUntil = Now + 1.35; Invalidate();
+    }
+    private static bool Down(VirtualKey key) => (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;
+    private void InstallInput()
+    {
+        root.AllowDrop = true;
+        root.DragOver += (_, e) =>
+        {
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            dragFiles = true; Invalidate();
+        };
+        root.DragLeave += (_, _) => { dragFiles = false; Invalidate(); };
+        root.Drop += async (_, e) =>
+        {
+            dragFiles = false; Invalidate();
+            if (e.DataView.Contains(StandardDataFormats.StorageItems))
+            {
+                try { ImportPaths((await e.DataView.GetStorageItemsAsync()).Select(i => i.Path).ToArray()); }
+                catch (Exception ex) { Paths.Log("drop", ex); Notify(Tr("无法导入文件", "Import failed")); }
+            }
+        };
+        root.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(KeyDown), true);
+        root.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(KeyUp), true);
+        canvas.PointerWheelChanged += Wheel;
+        canvas.PointerPressed += Pressed;
+        canvas.PointerMoved += Moved;
+        canvas.PointerReleased += Released;
+        canvas.PointerCanceled += (_, _) => CancelDrag();
+        canvas.PointerCaptureLost += (_, _) => CancelDrag();
+        canvas.PointerExited += (_, _) => { if (scene != null) scene.Pointer = new(-100, -100); Invalidate(); };
+        canvas.RightTapped += (_, e) =>
+        {
+            if (scene == null) return;
+            if (Focusing) { Palette(false); return; }
+            var pt = e.GetPosition(canvas);
+            int i = scene.SongAt(pt);
+            if (i >= 0) ContextMenu(scene.Visible[i], pt);
+            else if (scene.ShelfAt(pt) is { } shelf) ShelfMenu(shelf, pt);
+            else Palette(false);
+        };
+    }
+
+    private void Wheel(object sender, PointerRoutedEventArgs e)
+    {
+        if (scene == null || PanelOpen) return;
+        var pointer = e.GetCurrentPoint(canvas);
+        double amount = -pointer.Properties.MouseWheelDelta * .74;
+        if (scene.VolumeHit(pointer.Position) || scene.IsBar(pointer.Position))
+        {
+            player.SetVolume(Pref.Volume - amount / 1800);
+            if (!Focusing && Layout.Width >= 680) ShowVolume();
+            else Wake();
+        }
+        else if (Focusing) scene.ScrollLyrics(amount);
+        else scene.Scroll(amount, pointer.Position.X < Layout.Sidebar);
+        Invalidate(); e.Handled = true;
+    }
+    private void Pressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (scene == null || !scene.Ready || PanelOpen) return;
+        var pointer = e.GetCurrentPoint(canvas);
+        if (!pointer.Properties.IsLeftButtonPressed) return;
+        FocusCanvas();
+        moved = false;
+        last = start = pointer.Position;
+        initial = scene.SongAt(start);
+        if (scene.VolumeHit(start)) { drag = Drag.Volume; scene.EditingVolume = true; }
+        else if (scene.SeekHit(start)) drag = Drag.Seek;
+        else if (!Focusing && scene.Thumb.Width > 0 && scene.Thumb.Inset(-4).Contains(start)) drag = Drag.Thumb;
+        else if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch) drag = Drag.Scroll;
+        else drag = Drag.Item;
+        canvas.CapturePointer(e.Pointer);
+        scene.Dragging = true;
+        if (drag is Drag.Seek or Drag.Volume) UpdateDrag(start);
+        e.Handled = true;
+    }
+    private void Moved(object sender, PointerRoutedEventArgs e)
+    {
+        if (scene == null || PanelOpen) return;
+        var p = e.GetCurrentPoint(canvas).Position;
+        scene.Pointer = p;
+        if (Focusing && (!Layout.Portrait || p.Y > Layout.Height - 234)) Wake();
+        if (scene.VolumePopup && scene.VolumeRect.Inset(-18).Contains(p)) volumeUntil = Now + 1;
+        if (drag != Drag.None) UpdateDrag(p);
+        Invalidate();
+    }
+    private void UpdateDrag(Point p)
+    {
+        if (scene == null) return;
+        moved |= Abs(p.X - start.X) + Abs(p.Y - start.Y) > 5;
+        switch (drag)
+        {
+            case Drag.Seek: scene.Preview = Rendering.Scene.FractionAt(p, scene.SeekTrack) * player.Duration; break;
+            case Drag.Volume: player.SetVolume(Rendering.Scene.FractionAt(p, scene.VolumeTrack)); break;
+            case Drag.Thumb: scene.ScrollThumb(p.Y - last.Y); break;
+            case Drag.Scroll when moved:
+                if (Focusing) scene.ScrollLyrics(last.Y - p.Y); else scene.Scroll(last.Y - p.Y);
+                break;
+            case Drag.Item when moved && !Focusing && initial >= 0 && lib.View == lib.Local:
+                scene.DropIndex = scene.SongAt(p); break;
+        }
+        last = p; Invalidate();
+    }
+    private void CancelDrag()
+    {
+        drag = Drag.None;
+        if (scene == null) return;
+        scene.Dragging = false; scene.Preview = null; scene.EditingVolume = false; scene.DropIndex = -1;
+        Invalidate();
+    }
+    private void Released(object sender, PointerRoutedEventArgs e)
+    {
+        if (scene == null || drag == Drag.None) return;
+        var action = drag;
+        var drop = scene.DropIndex;
+        double? seek = scene.Preview;
+        CancelDrag();
+        canvas.ReleasePointerCapture(e.Pointer);
+        if (action == Drag.Seek && seek != null) player.Seek(seek.Value);
+        else if (action == Drag.Item && moved && drop >= 0 && initial >= 0 && lib.View.Songs.Count == scene.Visible.Count)
+        {
+            lib.Move(lib.View, initial, drop); Refresh();
+        }
+        else if (!moved && action is Drag.Scroll or Drag.Item) Click(start);
+        Invalidate();
+    }
+    private void Click(Point p)
+    {
+        if (scene == null) return;
+        if (scene.Selection.Count > 0 && !Focusing && scene.SelectArea.Contains(p))
+        {
+            switch ((int)(Rendering.Scene.FractionAt(p, scene.SelectArea) * 4))
+            {
+                case 1: scene.Selection.UnionWith(scene.Visible.Select(s => s.Id)); break;
+                case 2: Remove(scene.Selection); break;
+                case 3: scene.Selection.Clear(); break;
+            }
+            return;
+        }
+        if (scene.OnArt(p)) { ToggleFocus(); return; }
+        if (scene.IsBar(p)) return;
+        if (Focusing)
+        {
+            if (Layout.Lyrics.Contains(p) && scene.LyricAt(p) is { } ms)
+            {
+                scene.ResetLyrics();
+                player.Seek((ms - (lib.Current?.AdvanceMs ?? 0)) / 1000d, true);
+            }
+            else Wake();
+            return;
+        }
+        if (scene.ShelfAt(p) is { } shelf) { Browse(shelf); return; }
+        if (scene.LocateArea.Contains(p)) { Locate(); return; }
+        if (scene.ImportArea.Contains(p))
+        {
+            if (lib.View.Search != "") { lib.View.Search = ""; Refresh(); }
+            else if (lib.View == lib.Local) Import(false);
+            else if (lib.View == lib.Cloud) Settings(2);
+            else if (lib.View == lib.Online) Online("");
+            else Palette(false);
+            return;
+        }
+        if (Pref.List && p.Y < Layout.RowsTop && p.X > Layout.Sidebar) { Palette(false); return; }
+        int i = scene.SongAt(p);
+        if (i < 0) return;
+        var s = scene.Visible[i];
+        if (scene.Selection.Count > 0 || Down(VirtualKey.Control))
+        {
+            if (!scene.Selection.Add(s.Id)) scene.Selection.Remove(s.Id);
+        }
+        else player.Play(lib.View, s, scene.Visible);
+    }
+
+    private async void Import(bool folder)
+    {
+        ClosePanel();
+        try
+        {
+            if (folder)
+            {
+                var pick = new FolderPicker(); pick.FileTypeFilter.Add("*");
+                InitializeWithWindow.Initialize(pick, hwnd);
+                if (await pick.PickSingleFolderAsync() is { } dir) ImportPaths([dir.Path]);
+            }
+            else
+            {
+                var pick = new FileOpenPicker();
+                pick.FileTypeFilter.Add(".mp3"); pick.FileTypeFilter.Add(".flac");
+                InitializeWithWindow.Initialize(pick, hwnd);
+                var files = await pick.PickMultipleFilesAsync();
+                if (files.Count > 0) ImportPaths(files.Select(f => f.Path).ToArray());
+            }
+        }
+        catch (Exception ex) { Paths.Log("file picker", ex); Notify(Tr("无法打开选择器", "File picker unavailable")); }
+    }
+    private async void RepairMetadata()
+    {
+        var stop = lifetime.Token;
+        foreach (var song in lib.Local.Songs.Where(s => s.Duration <= 0 || string.IsNullOrWhiteSpace(s.Artist) || !File.Exists(s.Cover)).ToArray())
+        {
+            if (stop.IsCancellationRequested) return;
+            try
+            {
+                var next = await Task.Run(() => Metadata.Read(song.FilePath, song), stop);
+                if (stop.IsCancellationRequested || !lib.Local.Songs.Contains(song)) continue;
+                lib.Update(next);
+                Refresh(false);
+                if (next.Id == lib.Current?.Id) player.RefreshLyrics();
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) { Paths.Log("metadata", ex); }
+        }
+    }
+    private async void ImportPaths(string[] paths)
+    {
+        if (importing) return;
+        importing = true;
+        var stop = lifetime.Token;
+        try
+        {
+            string[] known = lib.Local.Songs.Select(t => t.FilePath).ToArray();
+            Notify(Tr("正在读取音乐…", "Reading files…"));
+            var found = await Task.Run(() => Metadata.Scan(paths, known, stop), stop);
+            if (stop.IsCancellationRequested) return;
+            if (found.Count > 0)
+            {
+                lib.Local.Songs.AddRange(found);
+                lib.DirtyTracks = true;
+                if (lib.Current == null) { lib.Select(lib.Local, found[0]); player.RefreshLyrics(); }
+                lib.Local.Search = lib.Local.Group = lib.Local.Category = "";
+                Browse(lib.Local);
+                Save();
+            }
+            Notify(Tr($"已导入 {found.Count} 首", $"Imported {found.Count} tracks"));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { Paths.Log("import", ex); Notify(Tr("导入失败", "Import failed")); }
+        finally { importing = false; }
+    }
+    private void Remove(HashSet<string> ids)
+    {
+        if (lib.Remove(lib.View, ids)) player.Reconcile();
+        Refresh(); Save();
+    }
+}

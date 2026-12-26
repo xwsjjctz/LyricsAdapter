@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using LyricsAdapter.Core;
+using Microsoft.UI.Xaml.Controls;
+using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
+using WinRT.Interop;
+
+namespace LyricsAdapter.WinUI;
+
+internal sealed partial class MainWindow
+{
+    private Func<string, string, MediaRequest> Connection(Song song)
+    {
+        if (song.Remote?.Connection is not { } key || !connections.TryGetValue(key, out var resolve))
+            throw new UnauthorizedAccessException();
+        return resolve;
+    }
+    private Task<MediaRequest> Resolve(Song song, CancellationToken ct)
+    {
+        if (song.Source == Origin.Online) return Providers.Resolve(song, Pref.Quality, ct);
+        return Task.FromResult(Connection(song)(song.Remote!.Key, song.FilePath));
+    }
+    private async Task<(IRandomAccessStream Stream, string Mime)> OpenRemote(Song song, CancellationToken ct)
+    {
+        var request = await Resolve(song, ct);
+        var (data, mime) = await MediaStream.Open(request, ct).ConfigureAwait(false);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            return (data.AsRandomAccessStream(), mime);
+        }
+        catch { data.Dispose(); throw; }
+    }
+    private Task<Captions> RemoteLyrics(Song song, CancellationToken ct)
+    {
+        if (song.Source == Origin.Online) return Providers.CaptionsFor(song, ct);
+        return CloudFiles.Sidecar(song, key => Connection(song)(key, song.FilePath), ct);
+    }
+    partial void DownloadMenu(MenuFlyout menu, Song song)
+    {
+        Item(menu, Tr("保存音频副本…", "Save audio copy…"), () => DownloadTrack(song));
+        Item(menu, Tr("选择歌词文件…", "Choose lyrics…"), () => PickLyrics(song));
+    }
+    private async void DownloadTrack(Song song)
+    {
+        var picker = new FolderPicker(); picker.FileTypeFilter.Add("*");
+        try
+        {
+            InitializeWithWindow.Initialize(picker, hwnd);
+            if (await picker.PickSingleFolderAsync() is not { } folder || closed) return;
+            var bar = new ProgressBar { IsIndeterminate = true };
+            var body = Stack(14);
+            body.Children.Add(Text(song.Title, 16, 600)); body.Children.Add(bar);
+            body.Children.Add(Btn(Tr("取消", "Cancel"), ClosePanel));
+            var ct = ShowPanel(Tr("保存音频副本", "Save audio copy"), body, 218, 480);
+            var media = await Resolve(song, ct);
+            var ext = media.Mime.ToLowerInvariant() switch
+            {
+                "audio/flac" or "audio/x-flac" => ".flac",
+                "audio/aac" => ".aac",
+                "audio/mp4" or "audio/x-m4a" => ".m4a",
+                "audio/wav" or "audio/x-wav" => ".wav",
+                "audio/ogg" => ".ogg",
+                "audio/aiff" => ".aiff",
+                "audio/x-ms-wma" => ".wma",
+                _ => ".mp3"
+            };
+            var baseName = string.Join(" - ", new[] { song.Artist, song.Title }.Where(s => s.Length > 0));
+            foreach (var c in Path.GetInvalidFileNameChars()) baseName = baseName.Replace(c, '_');
+            baseName = baseName[..Math.Min(baseName.Length, 140)].Trim(' ', '.');
+            if (baseName.Length == 0) baseName = "Track";
+            var path = Path.Combine(folder.Path, baseName + ext);
+            for (int i = 2; File.Exists(path) && i < 1000; i++) path = Path.Combine(folder.Path, baseName + " (" + i + ")" + ext);
+            var progress = new Progress<double>(fraction => { if (!ct.IsCancellationRequested) { bar.IsIndeterminate = false; bar.Value = fraction * 100; } });
+            await RemoteHttp.Download(media, path, progress, ct);
+            if (ct.IsCancellationRequested) return;
+            ClosePanel();
+            if (ext is ".flac" or ".mp3") ImportPaths([path]);
+            else Notify(Tr("副本已保存", "Audio copy saved"));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { Paths.Log("download", ex); if (!closed) { ClosePanel(); Notify(Explain(ex)); } }
+    }
+}

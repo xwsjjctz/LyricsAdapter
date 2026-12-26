@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using LyricsAdapter.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Windows.System;
+
+namespace LyricsAdapter.WinUI;
+
+internal sealed partial class MainWindow
+{
+    private PluginManager? pluginManager;
+    private PluginManager Manager => pluginManager ??= new(Paths.Root);
+    private OnlineProvider Providers => new(Manager);
+    private ComboBox Choice(string name, string[] labels, int selected = 0)
+    {
+        var picker = new ComboBox
+        {
+            ItemsSource = labels,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            SelectedIndex = Math.Clamp(selected, 0, Math.Max(0, labels.Length - 1)),
+            CornerRadius = new(9)
+        };
+        AutomationProperties.SetName(picker, name);
+        return picker;
+    }
+    private ComboBox Quality()
+    {
+        string[] codes = ["128", "320", "flac", "m4a"];
+        var picker = Choice(Tr("在线音质", "Audio quality"), ["128 kbps", "320 kbps", "FLAC", "M4A"], Array.IndexOf(codes, Pref.Quality));
+        picker.SelectionChanged += (_, _) => { if (picker.SelectedIndex >= 0) Pref.Quality = codes[picker.SelectedIndex]; };
+        return picker;
+    }
+    private void NoProvider(bool translation = false)
+    {
+        var body = Stack(15);
+        body.Children.Add(Text(translation ? Tr("请先启用提供歌词翻译的插件。", "Enable a lyrics translation provider first.") :
+            Tr("请先选择一个可信的音乐源插件。可以从本机 Electron 安装目录导入。", "Choose a trusted music source. Existing Electron plugins can be imported.")));
+        body.Children.Add(Btn(Tr("插件管理", "Manage plugins"), () => Settings(3), true));
+        ShowPanel(translation ? Tr("歌词翻译", "Translation") : Tr("在线音乐", "Online music"), body, 245, 488);
+    }
+    partial void Online(string query)
+    {
+        PluginInfo[] sources;
+        try { sources = Manager.Installed.Where(x => x.Music && x.Enabled).ToArray(); }
+        catch (Exception ex) { Notify(Explain(ex)); return; }
+        if (!PluginManager.Available || sources.Length == 0) { NoProvider(); return; }
+        var body = Stack(12);
+        var source = Choice(Tr("音源", "Source"), sources.Select(x => x.Name).ToArray(), Array.FindIndex(sources, s => s.Id == Pref.Provider));
+        var input = Field(Tr("歌曲、艺术家或专辑", "Song, artist or album"), query, Tr("输入关键词，留空查看推荐", "Leave blank for recommendations"));
+        var status = Text("", 13, 400, .8);
+        var search = Btn(Tr("搜索", "Search"), () => { }, true);
+        var playlists = Btn(Tr("在线歌单", "Playlists"), () => { });
+        var results = Stack(5);
+        body.Children.Add(Pair(source, Quality()));
+        body.Children.Add(input);
+        body.Children.Add(Pair(playlists, search));
+        body.Children.Add(status);
+        body.Children.Add(results);
+        var token = ShowPanel(Tr("在线音乐", "Online music"), ScrollBox(body), 460, 540);
+        void Run(string? playlist = null)
+        {
+            WithStatus(search, status, token, async ct =>
+            {
+                var plugin = sources[source.SelectedIndex];
+                Pref.Provider = plugin.Id;
+                var songs = await Providers.Search(plugin.Id, input.Text.Trim(), playlist, ct);
+                ct.ThrowIfCancellationRequested();
+                if (songs.Count == 0) { status.Text = Tr("没有找到匹配的歌曲。", "No matching tracks."); return; }
+                lib.ReplaceRemote(lib.Online, songs);
+                Browse(lib.Online);
+            });
+        }
+        search.Click += (_, _) => Run();
+        source.SelectionChanged += (_, _) => { results.Children.Clear(); status.Text = ""; };
+        playlists.Click += (_, _) => WithStatus(playlists, status, token, async ct =>
+        {
+            string selected = sources[source.SelectedIndex].Id;
+            var entries = await Providers.Playlists(selected, ct);
+            if (ct.IsCancellationRequested || selected != sources[source.SelectedIndex].Id) return;
+            results.Children.Clear();
+            foreach (var list in entries) results.Children.Add(Btn(list.Name, () => Run(list.Key)));
+            status.Text = entries.Length > 0 ? "" : Tr("没有可用歌单", "No playlists available");
+        });
+        input.KeyDown += (_, e) => { if (e.Key == VirtualKey.Enter) { e.Handled = true; Run(); } };
+        DispatcherQueue.TryEnqueue(() => { if (!token.IsCancellationRequested) input.Focus(FocusState.Programmatic); });
+    }
+    private void Translation()
+    {
+        if (lib.Current is not { } song || player.Captions is not { Lines.Length: > 0 } original) return;
+        try
+        {
+            var options = Manager.Installed.Where(p => p.Enabled).SelectMany(p => p.Translators.Select(id => (Plugin: p, Id: id))).ToArray();
+            if (options.Length == 0) { NoProvider(true); return; }
+            var picker = Choice(Tr("翻译插件", "Translation provider"), options.Select(p => p.Plugin.Name + " · " + p.Id).ToArray());
+            var language = Choice(Tr("目标语言", "Target language"), ["简体中文", "English", "日本語", "한국어"], Pref.English ? 1 : 0);
+            var body = Stack(12);
+            body.Children.Add(picker);
+            body.Children.Add(language);
+            body.Children.Add(Text(Tr("翻译会将当前歌曲的歌词文本和时间戳交给所选插件。插件可能会请求外部翻译服务。",
+                "Sends this track's lyrics and timing to the selected plugin. It may contact an external translation service."), 13, 400, .82));
+            var status = Text("");
+            body.Children.Add(status);
+            var start = Btn(Tr("翻译当前歌词", "Translate lyrics"), () => { }, true);
+            body.Children.Add(Pair(Btn(Tr("恢复原文", "Original"), () => { player.RefreshLyrics(); ClosePanel(); }), start));
+            var token = ShowPanel(Tr("歌词翻译", "Lyrics translation"), ScrollBox(body), 364, 506);
+            start.Click += (_, _) => WithStatus(start, status, token, async ct =>
+            {
+                var choice = options[picker.SelectedIndex];
+                string target = new[] { "zh", "en", "ja", "ko" }[language.SelectedIndex];
+                var translated = await Providers.Translate(choice.Plugin, choice.Id, song, original, target, ct);
+                if (ct.IsCancellationRequested) return;
+                player.SetTranslation(original, translated);
+                ClosePanel();
+            });
+        }
+        catch (Exception ex) { Notify(Explain(ex)); }
+    }
+}

@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System.Numerics;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
+using Microsoft.Graphics.Canvas.Text;
+using Windows.Foundation;
+using LyricsAdapter.Core;
+using LyricsAdapter.WinUI.Playback;
+using static LyricsAdapter.WinUI.Rendering.Geometry;
+using static LyricsAdapter.WinUI.Rendering.Paint;
+using static System.Math;
+
+namespace LyricsAdapter.WinUI.Rendering;
+
+internal sealed partial class Scene : IDisposable
+{
+    private readonly Library library;
+    private readonly Player player;
+    private readonly Materials fx;
+    private readonly FocusBackdrop backdrop;
+    private readonly SymbolOutlines symbols;
+    private readonly Artwork art;
+    private readonly LyricStage lyrics = new();
+    private readonly CanvasDevice device;
+    private CanvasRenderTarget? scene, composed;
+    private Preferences P => library.Options;
+    private Song? Track => library.Current;
+    private Layout l;
+    private double now, previous, boot = -1;
+    private float dt, zoom, controls;
+    private bool disposed;
+    private Rect cover;
+    public readonly FocusMotion Focus = new();
+    public bool Reduced, Opaque, Dragging;
+    public Point Pointer = new(-100, -100);
+    public Rect Panel;
+    public bool Switching;
+    public string Status = "";
+    public double StatusUntil, ControlsUntil;
+    public bool NeedsFrame { get; private set; }
+    public bool Due(double time) =>
+        (now < StatusUntil && time >= StatusUntil) ||
+        (Focus.Open && (now < ControlsUntil && time >= ControlsUntil || lyrics.AutoFollowDue(time)));
+    public bool Ready => boot >= 0 && now - boot > .35;
+    public bool IsBar(Point point) => Focus.Open ? controls > .05 && l.Footer.Contains(point) : Track != null && l.Bar.Contains(point);
+    public bool OnArt(Point point) => Track != null && (Focus.Open ? cover.Contains(point) : new Rect(l.Bar.X, l.Bar.Y, l.Width < 560 ? l.Bar.Width - 120 : 184, l.Bar.Height).Contains(point));
+    public void ScrollLyrics(double amount) => lyrics.Browse(amount, now);
+    public int? LyricAt(Point p) => lyrics.Hit(p);
+    public void ResetLyrics() => lyrics.Follow();
+    public float ControlOpacity => Focus.Open ? controls * Phase(Focus.Fraction(now), .55, .92) : 1 - Phase(Focus.Fraction(now), 0, .13);
+    public float StartupOpacity => boot < 0 ? 1 : Reduced ? 1 - Phase(now - boot, .35, .36) : 1 - Ease(Phase(now - boot, .417, .91), .4, .2);
+    public Scene(CanvasDevice device, Library library, Player player, Action invalidate)
+    {
+        this.device = device; this.library = library; this.player = player;
+        art = new(device, invalidate); fx = new(); backdrop = new(device); symbols = new(device);
+    }
+
+    public void Draw(CanvasDrawingSession ds, Layout layout, double time)
+    {
+        if (disposed || layout.Width < 250 || layout.Height < 280) return;
+        if (boot < 0) boot = time;
+        now = time; dt = (float)Clamp(time - previous, .001, .068); previous = time;
+        if (scene == null || layout != l || scene.Dpi != ds.Dpi)
+        {
+            l = layout;
+            scene?.Dispose(); composed?.Dispose();
+            scene = new(device, l.Width, l.Height, ds.Dpi);
+            composed = new(device, l.Width, l.Height, ds.Dpi);
+            flight = null;
+        }
+        fx.Opaque = Opaque;
+        double p = Track == null ? 0 : Focus.Fraction(now);
+        bool moving = Focus.Moving(now);
+        bool show = Focus.Open && (ControlsUntil > now || Dragging);
+        controls = Reduced ? (show ? 1 : 0) : Clamp(controls + (show ? 1 : -1) * dt * 6, 0, 1);
+        float z = player.Playing && !Reduced ? 1 : 0;
+        zoom += Clamp(z - zoom, -dt / 6, dt / 6);
+        NeedsFrame = moving || StartupOpacity > 0 || (controls > 0 && controls < 1) || flight != null;
+        using (var baseLayer = scene.CreateDrawingSession())
+        {
+            baseLayer.Clear(P.Light ? Rgb(255, 248, 252) : Rgb(21, 18, 29));
+            if (p < 1) DrawLibrary(baseLayer);
+        }
+        CanvasRenderTarget output = composed!;
+        using (var draw = output.CreateDrawingSession())
+        {
+            draw.Clear(Black());
+            if (p < 1) draw.DrawImage(scene);
+            if (Track != null)
+            {
+                if (p < 1 && (!Focus.Glass || p <= 0))
+                {
+                    fx.Glass(draw, scene, l.Bar, 22, Material.Bar, P.Light);
+                    DrawBar(draw);
+                }
+                if (p > 0) DrawFocus(draw, p);
+            }
+            if (Selection.Count > 0 && p <= 0) DrawSelection(draw);
+        }
+        ds.DrawImage(output);
+        if (Track != null && p > 0 && controls > 0)
+        {
+            float a = controls * Phase(p, l.Portrait ? .48 : .56, .92);
+            if (!l.Portrait) fx.Glass(ds, output, l.Footer, 24 * l.Scale, Material.Focus, false, a);
+            using var layer = ds.CreateLayer(a);
+            DrawFocusControls(ds);
+        }
+        else if (VolumePopup && Track != null && p <= 0)
+        {
+            fx.Glass(ds, output, VolumeRect, 22, Material.Bar, P.Light);
+            Slider(ds, VolumeTrack, P.Muted ? 0 : P.Volume, false, false, true);
+        }
+        if (Panel.Width > 0)
+        {
+            ds.FillRectangle(l.Screen, Black(Switching ? .28 : .19));
+            fx.Glass(ds, output, Panel, Switching ? 32 : 23, Switching ? Material.Switcher : Material.Sheet, P.Light);
+        }
+        if (now < StatusUntil && Status.Length > 0)
+        {
+            var badge = Box(l.Width / 2, 65, Min(l.Width - 26, Max(210, Status.Length * 14 + 42)), 42);
+            ds.FillRoundedRectangle(badge, 19, 19, Rgb(30, 30, 35, .96));
+            ds.Label(Status, badge.Inset(6), 13, White(), 550, CanvasHorizontalAlignment.Center);
+        }
+        if (StartupOpacity > 0) Splash(ds);
+    }
+    private void Splash(CanvasDrawingSession ds)
+    {
+        var t = now - boot;
+        float size = Clamp(Min(l.Width, l.Height) * .12f, 88, 112);
+        using (var layer = ds.CreateLayer(StartupOpacity))
+        {
+            using var g = Gradient(ds, l.Screen, Rgb(255, 197, 209), Rgb(124, 198, 252));
+            ds.FillRectangle(l.Screen, g);
+            if (art.FileImage(Artwork.Asset("wall-background.jpg"), 640) is { } bg) ds.Cover(bg, l.Screen);
+        }
+        float progress = Reduced ? 0 : Ease(Phase(t, .35, .91), .2, .3, .7);
+        size *= 1 + .85f * progress;
+        using var iconAlpha = ds.CreateLayer(1 - progress);
+        var box = Box(l.Width / 2, l.Height / 2, size, size);
+        ds.Shadow(box, size * .23f, 24, 18, .15f);
+        ds.Cover(art.Get(null), box, size * .23f);
+    }
+
+    private void DrawFocus(CanvasDrawingSession ds, double p)
+    {
+        var song = Track!;
+        var image = art.Get(song, 1024);
+        bool glass = Focus.Glass;
+        var aperture = glass ? Mix(l.Bar, l.Screen, Ease(p, .28, .42)) : l.Screen;
+        float travel = glass ? Ease(p, .45, .32) : 1;
+        float radius = glass ? 22 * (1 - Ease(Phase(p, .30, 1), .55, .35)) : 0;
+        var matrix = ds.Transform;
+        if (!glass) ds.Transform = Matrix3x2.CreateTranslation(0, l.Height * (1 - Ease(p, .4, .2)));
+        if (glass && p < .94)
+            fx.Glass(ds, scene!, aperture, radius, Material.Bar, P.Light, 1 - Phase(p, .90, .94),
+                1 - Ease(Phase(p, .25, .90), .4, .6), Ease(Phase(p, 0, .9), .30, .45));
+        float opacity = glass ? MathF.Pow(Phase(p, .14, .90), 2.2f) : .5f + .5f * Smooth((float)p);
+        if (opacity > 0)
+        {
+            using var shape = CanvasGeometry.CreateRoundedRectangle(ds, aperture, radius, radius);
+            using var clip = ds.CreateLayer(opacity, shape);
+            backdrop.Draw(ds, l.Screen, song.Id, art.Backdrop(song), P, now, dt, player.Playing, Reduced,
+                P.Flow && !Reduced ? player.Level(dt) : 0, opacity);
+        }
+        NeedsFrame |= backdrop.Animating || Abs(zoom - (player.Playing && !Reduced ? 1 : 0)) > .002;
+        float labelWidth = l.Portrait ? l.Width - 142 : Min(340 * l.Scale, l.Width * .40f);
+        var align = l.Portrait ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Center;
+        using var titleFormat = Format(l.Title, 700, align);
+        titleFormat.WordWrapping = CanvasWordWrapping.Wrap;
+        titleFormat.VerticalAlignment = CanvasVerticalAlignment.Top;
+        using var title = new CanvasTextLayout(ds, song.Title, titleFormat, labelWidth, l.Title * 2.85f);
+        float titleHeight = Clamp(title.LayoutBounds.H(), l.Title * 1.2f, l.Title * 2.85f);
+        float spacing = l.Portrait ? 4 : 8 * l.Scale;
+        float artistH = l.Artist * (l.Portrait ? 1.4f : 1.55f);
+        float albumH = song.Album.Length == 0 ? 0 : l.Portrait ? 20 : 24 * l.Scale;
+        float height = titleHeight + spacing + artistH + albumH;
+        var target = l.Artwork(height, player.Captions.Lines.Length > 0 || player.Captions.Source == "");
+        cover = Mix(l.Source, target, travel);
+        if (player.Captions.Lines.Length > 0)
+        {
+            var view = l.Lyrics;
+            if (l.Portrait) view.Height = Max(40, view.Height - 234 * controls);
+            lyrics.Draw(ds, view, player.Captions, P, player.CaptionMs, player.SeekGeneration, l.Portrait, player.Playing, Reduced, now, dt,
+                glass ? Phase(p, l.Portrait ? .68 : .58, .92) : (float)p, Pointer);
+            NeedsFrame |= lyrics.Animating;
+        }
+        using (var alpha = ds.CreateLayer(glass ? Phase(p, 0, .14) : (float)p))
+        {
+            double x = l.Portrait ? target.Right + 14 : target.MidX() - labelWidth / 2;
+            double y = l.Portrait ? target.MidY() - height / 2 : target.Bottom + l.MetadataGap;
+            float scale = (float)Lerp(12.5 / l.Title, 1, travel);
+            var original = ds.Transform;
+            float rest = 1 - travel;
+            float indent = l.Portrait ? 0 : Max(0, (labelWidth - title.LayoutBounds.W()) / 2);
+            double arc = l.Portrait ? 0 : (target.Width + labelWidth) * .7 * travel * rest * rest;
+            float tx = (float)Lerp(l.Bar.X + 72 - indent * scale, x, travel) + (float)arc;
+            float ty = (float)Lerp(l.Bar.MidY() - 21.5, y, travel);
+            ds.Transform = Matrix3x2.CreateScale(scale) * Matrix3x2.CreateTranslation(tx, ty) * original;
+            ds.DrawTextLayout(title, 0, 0, White(.97));
+            ds.Label(song.Artist, new(0, titleHeight + spacing, labelWidth, artistH), l.Artist, White(.8), 600, align);
+            if (albumH > 0) ds.Label(song.Album, new(0, titleHeight + spacing + artistH + 4, labelWidth, albumH), l.Portrait ? 12 : 14 * l.Scale,
+                White(.52 * Phase(p, .68, .93)), 500, align);
+            ds.Transform = original;
+        }
+        float corner = (float)Lerp(12, l.Portrait ? 12 : 16 * l.Scale, travel);
+        ds.Shadow(cover, corner, 40 * travel, 20 * travel, .48f * travel);
+        ds.Cover(image, cover, corner, 1, 1 + .10f * Smooth(zoom));
+        ds.Transform = matrix;
+    }
+    public void Dispose()
+    {
+        disposed = true;
+        lyrics.Dispose(); fx.Dispose(); backdrop.Dispose(); symbols.Dispose(); art.Dispose();
+        composed?.Dispose(); scene?.Dispose();
+    }
+}

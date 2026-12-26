@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
+using Microsoft.Graphics.Canvas.Svg;
+using System.Numerics;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
+using Windows.UI;
+
+namespace LyricsAdapter.WinUI.Rendering;
+
+// Code points from assets/material-symbols-rounded.woff2. Explicit code points
+// also work in FontIcon (which does not shape CSS-style ligature names).
+internal static class Symbols
+{
+    public const string Family = "ms-appx:///Assets/MaterialSymbolsRounded.ttf#Material Symbols Rounded";
+    public const string ExpandMore = "\uE5CF", Close = "\uE5CD", Search = "\uEF7A", Settings = "\uE8B8";
+    public const string Play = "\uE037", Pause = "\uE034", Previous = "\uE045", Next = "\uE044";
+    public const string VolumeUp = "\uE050", VolumeDown = "\uE04D", Muted = "\uE04F";
+    public const string Shuffle = "\uE043", Repeat = "\uE040", RepeatOne = "\uE041";
+    public const string Music = "\uE405", Album = "\uE019", Artist = "\uE01A", Cloud = "\uF15C";
+    public const string Online = "\uE64C", Playlist = "\uE03D", Add = "\uE145", Folder = "\uE2C8", Upload = "\uE9FC";
+    public const string Locate = "\uE55C", Cards = "\uE991", List = "\uE896", Light = "\uE518", Dark = "\uE51C";
+    public const string Working = "\uE9D0";
+
+    public static FontIcon Icon(string glyph, double size) => new()
+    {
+        FontFamily = new FontFamily(Family),
+        Glyph = glyph,
+        FontSize = size,
+        IsTextScaleFactorEnabled = false
+    };
+
+}
+
+internal sealed class SymbolOutlines(CanvasDevice device) : IDisposable
+{
+    private readonly CanvasSvgDocument font = CanvasSvgDocument.LoadFromXml(device,
+        File.ReadAllText(Artwork.Asset("MaterialSymbolsRounded.svg")));
+    private readonly Dictionary<string, CanvasGeometry> shapes = [];
+
+    public void Draw(CanvasDrawingSession ds, string glyph, Rect area, float size, Color color)
+    {
+        if (!shapes.TryGetValue(glyph, out var path))
+        {
+            using var element = font.FindElementById($"g{(int)glyph[0]:X4}");
+            using var attribute = (CanvasSvgPathAttribute)element.GetAttribute("d");
+            shapes[glyph] = path = attribute.CreatePathGeometry(CanvasFilledRegionDetermination.Winding);
+        }
+        var before = ds.Transform;
+        ds.Transform = Matrix3x2.CreateScale(size / 960) * Matrix3x2.CreateTranslation(area.MidX(), area.MidY()) * before;
+        ds.FillGeometry(path, color);
+        ds.Transform = before;
+    }
+    public void Dispose()
+    {
+        foreach (var shape in shapes.Values) shape.Dispose();
+        font.Dispose();
+    }
+}

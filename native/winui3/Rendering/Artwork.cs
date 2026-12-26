@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using LyricsAdapter.Core;
+using Microsoft.Graphics.Canvas;
+using Windows.Graphics.Imaging;
+using Windows.Graphics.DirectX;
+
+namespace LyricsAdapter.WinUI.Rendering;
+
+// Decode at the size requested by the surface. Never retain an entire library
+// worth of full resolution covers. All cache ownership stays on the UI thread.
+internal sealed class Artwork(CanvasDevice device, Action invalidate) : IDisposable
+{
+    private readonly Dictionary<(string, int), (CanvasBitmap Image, long Age)> cache = [];
+    private readonly HashSet<(string, int)> pending = [], failed = [];
+    private readonly SemaphoreSlim readers = new(4);
+    private readonly CancellationTokenSource lifetime = new();
+    private bool disposed;
+    private long age;
+    public static string Asset(string name) => Path.Combine(AppContext.BaseDirectory, "Assets", name);
+    // Hold the painted background until the actual next cover is ready.
+    // A temporary icon during decoding would cause two consecutive fades.
+    public CanvasBitmap? Backdrop(Song song)
+    {
+        if (song.Cover is not { Length: > 0 } file || failed.Contains((file, 320))) return Get(null);
+        return FileImage(file, 320, song.Remote?.Art);
+    }
+    public CanvasBitmap? Get(Song? song, int edge = 320)
+    {
+        var src = song?.Cover;
+        if (string.IsNullOrEmpty(src)) return FileImage(Asset("default.webp"), 320) ?? FileImage(Asset("icon.png"), 320);
+        return FileImage(src, edge, song?.Remote?.Art) ?? (edge > 320 ? FileImage(src, 320, song?.Remote?.Art) : null) ?? FileImage(Asset("default.webp"), 320);
+    }
+    public CanvasBitmap? FileImage(string file, int edge, string? url = null)
+    {
+        var key = (file, edge);
+        if (cache.TryGetValue(key, out var val))
+        {
+            cache[key] = (val.Image, ++age);
+            return val.Image;
+        }
+        if (!disposed && !failed.Contains(key) && pending.Count < 72 && pending.Add(key)) Decode(file, edge, url);
+        return null;
+    }
+    private async void Decode(string file, int edge, string? url)
+    {
+        var key = (file, edge);
+        await readers.WaitAsync();
+        try
+        {
+            if (disposed) return;
+            if (url != null && !File.Exists(file)) await OnlineProvider.CacheArtwork(url, file, lifetime.Token);
+            if (disposed) return;
+            var data = await Task.Run(async () =>
+            {
+                using var stream = File.OpenRead(file);
+                using var input = stream.AsRandomAccessStream();
+                var decoder = await BitmapDecoder.CreateAsync(input);
+                if ((long)decoder.PixelWidth * decoder.PixelHeight > 100_000_000) throw new InvalidDataException("Cover dimensions");
+                double scale = Math.Min(1d, edge / (double)Math.Max(decoder.PixelWidth, decoder.PixelHeight));
+                uint w = Math.Max(1, (uint)(decoder.PixelWidth * scale)), h = Math.Max(1, (uint)(decoder.PixelHeight * scale));
+                var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                    new BitmapTransform { ScaledWidth = w, ScaledHeight = h, InterpolationMode = BitmapInterpolationMode.Fant },
+                    ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb);
+                return (w, h, bytes: pixels.DetachPixelData());
+            });
+            if (disposed) return;
+            var bitmap = CanvasBitmap.CreateFromBytes(device, data.bytes, (int)data.w, (int)data.h, DirectXPixelFormat.B8G8R8A8UIntNormalized);
+            cache[key] = (bitmap, ++age);
+            if (cache.Count > 100)
+            {
+                var oldest = cache.MinBy(x => x.Value.Age);
+                cache.Remove(oldest.Key);
+                oldest.Value.Image.Dispose();
+            }
+        }
+        catch (OperationCanceledException) when (disposed) { }
+        catch (Exception ex)
+        {
+            failed.Add(key);
+            Paths.Log("artwork", ex);
+        }
+        finally
+        {
+            readers.Release();
+            pending.Remove(key);
+            if (!disposed) invalidate();
+        }
+    }
+    public void Dispose()
+    {
+        disposed = true;
+        lifetime.Cancel(); lifetime.Dispose();
+        foreach (var x in cache.Values) x.Image.Dispose();
+        cache.Clear();
+    }
+}
