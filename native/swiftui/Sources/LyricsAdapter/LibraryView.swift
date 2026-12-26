@@ -49,7 +49,7 @@ struct LibraryView: View {
                     .accessibilityHidden(page != requested)
                     .transition(.identity)
             }
-            LocateCurrentButton(page: requested, viewport: viewport(requested), width: size.width)
+            LocateCurrentButton(page: requested, viewport: viewport(requested), layout: LibraryListLayout(window: size))
                 .zIndex(2)
         }
         .clipped()
@@ -127,11 +127,14 @@ struct LibraryView: View {
                                 Button("导入文件") { player.chooseFiles() }.buttonStyle(.borderedProminent)
                                 Button("导入文件夹") { player.chooseFiles(directory: true) }
                             }
-                        } else if player.shelf == .source(.cloud) {
-                            Text("云端曲库为空").font(.title2.bold())
-                            Button("连接 WebDAV") { player.panel = .settings }.buttonStyle(.borderedProminent)
+                        } else if case let .provider(id) = player.shelf, player.loadingSongs == id {
+                            ProgressView("正在加载歌单…")
+                        } else if case let .provider(id) = player.shelf, player.failedSongs == id {
+                            Text("无法加载歌单，请检查网络或登录状态")
+                            Button("重试") { player.retryPlaylistSongs() }
                         } else if player.shelf == .source(.online) {
                             Text("在线音乐").font(.title2.bold())
+                            if !page.list || !layout.landscape { PlaylistFailures() }
                             Button("在线搜索") { player.panel = .online }.buttonStyle(.borderedProminent)
                         } else {
                             Text("此歌单还没有曲目").font(.title2.bold())
@@ -252,7 +255,7 @@ private struct TrackBrowser: View {
             }
             .padding(.top, layout.titleBar)
             .padding(.horizontal, banner ? layout.inset : 0)
-            .frame(maxWidth: banner && layout.landscape ? 1200 : .infinity)
+            .frame(maxWidth: banner && layout.landscape ? LibraryListLayout.maxListWidth : .infinity)
             .frame(maxWidth: .infinity)
             .background(alignment: .top) {
                 if banner, layout.landscape, let first = songs.first {
@@ -627,7 +630,8 @@ private struct LocateCurrentButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let page: BrowserPage
     let viewport: LibraryViewport
-    let width: CGFloat
+    let layout: LibraryListLayout
+    private var width: CGFloat { layout.window.width }
 
     private var shouldShow: Bool {
         guard let current = player.current else { return false }
@@ -691,7 +695,7 @@ private struct LocateCurrentButton: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .padding(.trailing, 24)
+        .padding(.trailing, page.list ? layout.locateInset(banner: page.route.filter.grouping == .all) : 24)
         .padding(.bottom, player.selecting ? 168 : 110)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: show)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: player.selecting)

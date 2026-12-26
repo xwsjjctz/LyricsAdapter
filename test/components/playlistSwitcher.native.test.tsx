@@ -60,9 +60,9 @@ describe('PlaylistSwitcher on native macOS glass', () => {
     expect(lastState()).toEqual({
       open: true, darkMode: true, label: 'playlistSwitcher.label', hint: 'playlistSwitcher.hint', selected: 1,
       cards: [
-        { name: 'Playlist 0', detail: '10 tracks', symbol: 'internaldrive', cover: null },
+        { name: 'Playlist 0', detail: '10 tracks', symbol: 'internaldrive', cover: expect.stringMatching(/default-cover\.jpg$/) },
         { name: 'Playlist 1', detail: '10 tracks', symbol: 'music.note.list', cover: 'cover://playlist/1?size=192' },
-        { name: 'Playlist 2', detail: '10 tracks', symbol: 'music.note.list', cover: null },
+        { name: 'Playlist 2', detail: '10 tracks', symbol: 'music.note.list', cover: expect.stringMatching(/default-cover\.jpg$/) },
       ],
     });
   });

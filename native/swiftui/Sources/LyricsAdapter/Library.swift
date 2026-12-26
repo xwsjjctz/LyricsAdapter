@@ -124,11 +124,12 @@ enum Importer {
         let albumLabel = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
         let missingArtist = ["", "未知歌手", "未知艺术家", "Unknown Artist"].contains(artistLabel)
         let missingAlbum = ["", "未知专辑", "Unknown Album"].contains(albumLabel)
+        let missingDuration = track.duration <= ElectronMigration.placeholderDuration + 0.0005
         // A title equal to the filename is also common on fully tagged files.
         // Only treat it as a legacy fallback when another label is missing.
         let missingTitle = track.title.allSatisfy(\.isWhitespace)
-            || ((missingArtist || missingAlbum) && track.title == url.deletingPathExtension().lastPathComponent)
-        guard missingArtist || missingAlbum || missingTitle else { return track }
+            || ((missingArtist || missingAlbum || missingDuration) && track.title == url.deletingPathExtension().lastPathComponent)
+        guard missingArtist || missingAlbum || missingTitle || missingDuration else { return track }
         if asset == nil {
             guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
                   info.isRegularFile == true, info.isSymbolicLink != true else { return track }
@@ -140,19 +141,28 @@ enum Importer {
         var title = missingTitle ? fields["TITLE"] : track.title
         var artist = missingArtist ? fields["ARTIST"] : track.artist
         var album = missingAlbum ? fields["ALBUM"] : track.album
-        if !Task.isCancelled, title == nil || artist == nil || album == nil {
-            let tags = (try? await (asset ?? AVURLAsset(url: url)).load(.commonMetadata)) ?? []
-            func string(_ key: AVMetadataKey) async -> String? {
-                guard let tag = tags.first(where: { $0.commonKey == key }),
-                      let text = try? await tag.load(.stringValue), !text.allSatisfy(\.isWhitespace) else { return nil }
-                return text
+        var duration = track.duration
+        if !Task.isCancelled, title == nil || artist == nil || album == nil || missingDuration {
+            let resolvedAsset = asset ?? AVURLAsset(url: url)
+            if missingDuration,
+               let loaded = try? await resolvedAsset.load(.duration).seconds,
+               loaded.isFinite, loaded > 0 {
+                duration = loaded
             }
-            if title == nil { title = await string(.commonKeyTitle) }
-            if artist == nil { artist = await string(.commonKeyArtist) }
-            if album == nil { album = await string(.commonKeyAlbumName) }
+            if title == nil || artist == nil || album == nil {
+                let tags = (try? await resolvedAsset.load(.commonMetadata)) ?? []
+                func string(_ key: AVMetadataKey) async -> String? {
+                    guard let tag = tags.first(where: { $0.commonKey == key }),
+                          let text = try? await tag.load(.stringValue), !text.allSatisfy(\.isWhitespace) else { return nil }
+                    return text
+                }
+                if title == nil { title = await string(.commonKeyTitle) }
+                if artist == nil { artist = await string(.commonKeyArtist) }
+                if album == nil { album = await string(.commonKeyAlbumName) }
+            }
         }
         return Track(url: url, title: title ?? track.title, artist: artist ?? track.artist,
-                     album: album ?? track.album, duration: track.duration)
+                     album: album ?? track.album, duration: duration)
     }
 }
 
@@ -176,6 +186,18 @@ actor Artwork {
 
     nonisolated func cached(_ track: Track, pixels: Int) -> CGImage? {
         cache.object(forKey: cacheKey(track, pixels))
+    }
+
+    nonisolated func cachedCover(_ url: URL) -> CGImage? {
+        cache.object(forKey: url.absoluteString as NSString)
+    }
+
+    func cover(_ url: URL) async -> CGImage? {
+        if let image = cachedCover(url) { return image }
+        guard let data = try? await OnlineArtwork.shared.data(for: url), !Task.isCancelled,
+              let image = thumbnail(CGImageSourceCreateWithData(data as CFData, nil), pixels: 192) else { return nil }
+        cache.setObject(image, forKey: url.absoluteString as NSString, cost: image.bytesPerRow * image.height)
+        return image
     }
 
     static func bundled(_ name: String, ext: String = "webp") -> URL? {

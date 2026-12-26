@@ -293,8 +293,13 @@ textarea.no-scrollbar::-webkit-scrollbar {
   container-type: inline-size;
 }
 
+.library-track-header,
+.library-track-scroll-shell {
+  --library-time-width: 72px;
+}
+
 .library-track-grid {
-  grid-template-columns: minmax(0, 1fr) 72px;
+  grid-template-columns: minmax(0, 1fr) var(--library-time-width);
 }
 
 /* Album/artist rail rows: skip painting (and lazy-cover decoding) for rows
@@ -650,10 +655,15 @@ textarea.no-scrollbar::-webkit-scrollbar {
     display: none;
   }
 
+  .library-track-header,
+  .library-track-scroll-shell {
+    --library-time-width: 52px;
+    --library-narrow-padding: 0.75rem;
+  }
+
   .library-track-grid {
-    grid-template-columns: minmax(0, 1fr) 52px;
     column-gap: 0.5rem;
-    padding-inline: 0.75rem;
+    padding-inline: var(--library-narrow-padding);
   }
 }
 
@@ -689,6 +699,12 @@ textarea.no-scrollbar::-webkit-scrollbar {
 .library-track-scroll,
 .library-track-header {
   margin-right: var(--library-scroll-gutter);
+}
+
+/* Keep the locator clear of both the duration and its selection-mode replacement. */
+.library-track-scroll-shell > .library-locate-fab {
+  right: calc(var(--library-bleed, 0px) + var(--library-scroll-gutter) + var(--library-time-width)
+    + var(--library-row-padding, var(--library-narrow-padding, 1rem)));
 }
 
 .library-overlay-scrollbar {
@@ -949,17 +965,6 @@ textarea:focus-visible {
 .library-collection-header__mosaic {
   display: grid;
   grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr));
-}
-.library-collection-header__placeholder {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  color: var(--library-text-muted);
-}
-.library-collection-header__placeholder .material-symbols-rounded {
-  font-size: clamp(32px, 8cqw, 48px);
-  opacity: 0.45;
 }
 .library-collection-header__text {
   flex: 1;

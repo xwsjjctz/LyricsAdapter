@@ -94,7 +94,7 @@ final class AppUpdater {
 
     private static let automaticChecksDefaultsKey = "appUpdater.automaticallyChecksForUpdates"
     private static let automaticDownloadsDefaultsKey = "appUpdater.automaticallyDownloadsUpdates"
-    private static let fallbackVersion = "0.3.0"
+    private static let fallbackVersion = "0.7.4"
 
     static let shared = AppUpdater()
 

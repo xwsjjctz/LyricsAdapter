@@ -206,15 +206,19 @@
   }
 }
 
-/* Let the lyric renderer use the full height between the title and transport
-   areas. It already supplies its own horizontal padding and edge fades. */
+/* Keep the artwork centred above the transport while lyrics fade at the window edge. */
 :where([data-focus-layout="landscape"]) .focus-main {
   grid-template-rows: minmax(0, 1fr);
+  margin-bottom: var(--focus-bottom);
+}
+
+:where([data-focus-layout="landscape"]) .focus-main > .focus-lyrics-viewport {
+  align-self: start;
+  height: calc(100% + var(--focus-bottom));
 }
 
 @media (min-width: 1080px) {
   :where([data-focus-layout="landscape"]) .focus-main {
-    margin-bottom: calc(96px * var(--focus-scale));
     translate: calc(24px * var(--focus-scale)) 0;
     padding-right: calc(32px * var(--focus-scale));
   }

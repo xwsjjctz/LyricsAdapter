@@ -31,6 +31,7 @@ export interface FocusLegacyLyricsProps {
   isPlaying: boolean;
   isVisible: boolean;
   portrait?: boolean;
+  landscapeAnchor?: number;
   fontSize: number;
   lineSpacing: number;
   inactiveBlur: number;
@@ -52,6 +53,7 @@ export default function FocusLegacyLyrics({
   isPlaying,
   isVisible,
   portrait = false,
+  landscapeAnchor = LANDSCAPE_LYRIC_ANCHOR,
   fontSize,
   lineSpacing,
   inactiveBlur,
@@ -126,7 +128,7 @@ export default function FocusLegacyLyrics({
     const lastLineHeight = lineElements[lineElements.length - 1]!.offsetHeight;
     if (!portrait) {
       const padding = Number.parseFloat(getComputedStyle(lyricList).paddingTop) || 0;
-      const anchor = containerHeight * LANDSCAPE_LYRIC_ANCHOR - padding;
+      const anchor = containerHeight * landscapeAnchor - padding;
       return {
         min: anchor - totalContentHeight + lastLineHeight / 2,
         max: anchor - firstLineHeight / 2,
@@ -135,7 +137,7 @@ export default function FocusLegacyLyrics({
     const minOffset = containerHeight * 0.02 - totalContentHeight + firstLineHeight / 2;
     const maxOffset = containerHeight * 0.2 - lastLineHeight / 2;
     return { min: minOffset, max: maxOffset };
-  }, [lineSpacing, portrait]);
+  }, [landscapeAnchor, lineSpacing, portrait]);
 
   useEffect(() => {
     const lyricsElement = lyricsRef.current;
@@ -255,7 +257,7 @@ export default function FocusLegacyLyrics({
     const targetLineHeight = lineElements[lyricScrollTargetIndex]!.offsetHeight;
     const padding = Number.parseFloat(getComputedStyle(lyricList).paddingTop) || 0;
     const anchor = portrait ? container.clientHeight * .1
-      : container.clientHeight * LANDSCAPE_LYRIC_ANCHOR - targetLineHeight / 2;
+      : container.clientHeight * landscapeAnchor - targetLineHeight / 2;
     const targetOffset = anchor - padding - offsetToTarget;
     autoOffsetRef.current = targetOffset;
 
@@ -278,7 +280,7 @@ export default function FocusLegacyLyrics({
       }
     };
     lyricAnimationRef.current = requestAnimationFrame(animate);
-  }, [applyLyricOffset, fontSize, isUserScrolling, isVisible, layoutRevision, lineSpacing, lyricScrollTargetIndex, portrait, track.syncedLyrics, translations]);
+  }, [applyLyricOffset, fontSize, isUserScrolling, isVisible, landscapeAnchor, layoutRevision, lineSpacing, lyricScrollTargetIndex, portrait, track.syncedLyrics, translations]);
 
   useEffect(() => {
     if (!isVisible) return;

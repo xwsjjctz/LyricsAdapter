@@ -10,7 +10,6 @@ private struct LyricPosition: Equatable {
 
 struct LyricViewport: View {
     @Environment(Player.self) private var player
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let layout: FocusLayout
     let controlsVisible: Bool
     let visible: Bool
@@ -31,16 +30,13 @@ struct LyricViewport: View {
         .mask {
             let top = min(portrait ? 24.0 : 72.0, height / 4)
             let bottom = min(portrait ? 36.0 : 72.0, height / 4)
-            let inset = portrait && controlsVisible ? layout.lyricShield(controlsVisible: true).height : 0
             VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
                     .frame(height: top)
                 Color.black
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                     .frame(height: bottom)
-                Color.clear.frame(height: inset)
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: controlsVisible)
         }
     }
 

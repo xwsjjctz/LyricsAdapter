@@ -63,9 +63,11 @@ private struct PlayerCommands: Commands {
             Button(tr("menu.commandPalette")) { player.panel = .music }
                 .optionalShortcut(key(.toggleCommandPalette))
             Divider()
-            ForEach(Library.allCases, id: \.self) { library in
-                Button(libraryTitle(library)) {
-                    player.browse(.source(library))
+            ForEach(player.catalog.shelves, id: \.self) { shelf in
+                if case let .source(library) = shelf {
+                    Button(libraryTitle(library)) { player.browse(shelf) }
+                } else {
+                    Button(player.catalog.title(shelf)) { player.browse(shelf) }
                 }
             }
         }

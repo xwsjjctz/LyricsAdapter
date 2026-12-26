@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { Track } from '../../types';
 import TrackCover from '../TrackCover';
+import { DEFAULT_COVER_ARTWORK_URL, realCoverUrl } from '../../services/covers/coverUrl';
 import { useCoverPalette } from '../../hooks/useCoverPalette';
 import type { PlaylistSwitcherProps } from '../playlist-switcher/types';
 import LibraryCollectionTitle from './LibraryCollectionTitle';
@@ -53,9 +54,10 @@ const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHead
   onDoubleClick,
 }, ref) => {
   const { t } = useTranslation();
-  const mosaic = !collection.coverUrl && tracks.length >= MOSAIC_SIZE ? tracks.slice(0, MOSAIC_SIZE) : null;
+  const cover = realCoverUrl(collection.coverUrl);
+  const mosaic = !cover && tracks.length >= MOSAIC_SIZE ? tracks.slice(0, MOSAIC_SIZE) : null;
   const first = tracks[0];
-  const palette = useCoverPalette(collection.coverUrl || first?.coverUrl);
+  const palette = useCoverPalette(cover || first?.coverUrl);
   const isLoading = progress !== null;
   // Never display an incomplete duration while metadata or tracks are still streaming in.
   const complete = !isLoading && tracks.length >= collection.trackCount;
@@ -74,8 +76,11 @@ const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHead
     <div ref={ref} className="library-collection-header" onDoubleClick={onDoubleClick}
       style={palette ? { '--collection-color': palette[0], '--collection-secondary': palette[1] } as CSSProperties : undefined}>
       <div className="library-collection-header__art" aria-hidden="true">
-        {collection.coverUrl ? (
-          <img src={collection.coverUrl} alt="" draggable={false} />
+        {cover ? (
+          <img src={cover} alt="" draggable={false}
+            onError={event => {
+              if (event.currentTarget.src !== DEFAULT_COVER_ARTWORK_URL) event.currentTarget.src = DEFAULT_COVER_ARTWORK_URL;
+            }} />
         ) : mosaic ? (
           <div className="library-collection-header__mosaic">
             {mosaic.map(track => (
@@ -87,9 +92,7 @@ const LibraryCollectionHeader = forwardRef<HTMLDivElement, LibraryCollectionHead
         ) : first ? (
           <TrackCover trackId={first.id} filePath={first.filePath} fallbackUrl={first.coverUrl} className="h-full w-full object-cover" />
         ) : (
-          <div className="library-collection-header__placeholder">
-            <span className="material-symbols-rounded">music_note</span>
-          </div>
+          <img src={DEFAULT_COVER_ARTWORK_URL} alt="" draggable={false} />
         )}
       </div>
       <div className="library-collection-header__text">

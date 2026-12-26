@@ -24,7 +24,12 @@ struct FocusLayout: Equatable {
     var titleSize: CGFloat { portrait ? 20 : narrow ? 24 : 30 * scale }
     var artistSize: CGFloat { portrait ? 14 : narrow ? 16 : 18 * scale }
     var gap: CGFloat { narrow ? 20 : 28 * scale }
-    var lyricAnchor: CGFloat { portrait ? 0.1 : 0.46 }
+    // Extend the scroll surface behind the controls without moving the
+    // current line or the adjacent cover and metadata.
+    private var contentHeight: CGFloat { max(0, size.height - 144 * scale) }
+    var lyricAnchor: CGFloat {
+        portrait ? 0.1 : 0.46 * contentHeight / max(1, lyricFrame.height)
+    }
     var footer: CGRect {
         let width = min(480, size.width - 40)
         return CGRect(x: (size.width - width) / 2, y: size.height - 234, width: width, height: 210)
@@ -37,12 +42,12 @@ struct FocusLayout: Equatable {
         if portrait { return CGRect(x: 20, y: 156, width: size.width - 40, height: size.height - 156) }
         return CGRect(x: left + firstColumn + columnGap, y: 48 * scale,
                       width: contentWidth - 48 * scale - firstColumn - columnGap,
-                      height: size.height - 144 * scale)
+                      height: size.height - 48 * scale)
     }
     func cover(metadataHeight: CGFloat, hasLyrics: Bool) -> CGRect {
         if portrait { return CGRect(x: 20, y: 56, width: 88, height: 88) }
         let center = hasLyrics ? left + firstColumn / 2 : size.width / 2
-        return CGRect(x: center - edge / 2, y: lyricFrame.midY - (edge + gap + metadataHeight) / 2,
+        return CGRect(x: center - edge / 2, y: lyricFrame.minY + contentHeight / 2 - (edge + gap + metadataHeight) / 2,
                       width: edge, height: edge)
     }
 }

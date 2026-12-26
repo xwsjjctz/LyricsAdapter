@@ -125,7 +125,7 @@
 "palette.modeLabel" = "搜索模式";
 "palette.switchMode" = "⇥ 切换模式";
 "palette.searchMusic" = "搜索歌曲、歌手或专辑";
-"palette.searchAll" = "搜索歌曲、歌手、专辑或功能";
+"palette.searchAll" = "搜索歌曲、歌手、专辑或歌单";
 "palette.searchCommands" = "搜索功能";
 "palette.noResults" = "没有匹配结果";
 "palette.showMore" = "查看更多";

@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
+import Combine
+
+private struct PlaylistRequest: Equatable {
+    let shelf: Shelf
+    let revision: Int
+}
 
 struct PlayerWindow: View {
     @Environment(Player.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var refreshRevision = 0
     @State private var dragging = false
     @State private var keyboard: Any?
     @State private var controls = FocusControlsIdle()
@@ -96,6 +103,12 @@ struct PlayerWindow: View {
         .onChange(of: player.focus) {
             if player.focus { player.endSelection() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: PluginService.playlistsChanged, object: PluginService.shared)
+            .receive(on: DispatchQueue.main)) { _ in refreshRevision += 1 }
+        .task(id: refreshRevision) { await player.refreshPlaylists() }
+        .task(id: PlaylistRequest(shelf: player.shelf, revision: player.playlistRevision)) {
+            await player.loadPlaylistSongs()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             player.cycleChoice = nil
         }
@@ -150,9 +163,7 @@ struct PlayerWindow: View {
                 player.cycleChoice = nil
                 player.browse(choice)
             } else if cycling || [48, 123, 124, 125, 126].contains(event.keyCode) {
-                let shelves = player.catalog.shelves.filter {
-                    $0 != .source(.online) || !player.catalog.online.tracks.isEmpty
-                }
+                let shelves = player.catalog.shelves
                 guard !shelves.isEmpty else { return true }
                 let current = shelves.firstIndex(of: player.cycleChoice ?? player.shelf) ?? 0
                 let reverse = [123, 126].contains(event.keyCode)

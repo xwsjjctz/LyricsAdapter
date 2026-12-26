@@ -125,7 +125,7 @@
 "palette.modeLabel" = "Search mode";
 "palette.switchMode" = "⇥ Switch mode";
 "palette.searchMusic" = "Search songs, artists, or albums";
-"palette.searchAll" = "Search songs, artists, albums, or features";
+"palette.searchAll" = "Search songs, artists, albums or playlists";
 "palette.searchCommands" = "Search features";
 "palette.noResults" = "No matching results";
 "palette.showMore" = "Show more";

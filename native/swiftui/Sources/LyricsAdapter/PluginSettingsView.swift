@@ -67,8 +67,8 @@ public struct PluginSettingsView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            catalogSection
             installedSection
+            catalogSection
         }
         .disabled(busy)
         .task {
