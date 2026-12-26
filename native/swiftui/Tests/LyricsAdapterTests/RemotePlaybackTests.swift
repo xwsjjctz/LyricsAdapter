@@ -24,12 +24,16 @@ final class RemotePlaybackTests: XCTestCase {
                 throw CancellationError() // no network
             }
         }
+        XCTAssertEqual(player.visibleShelves, [.source(.local)])
         player.showRemote(RemotePlaylist(songs), library: .online)
+        XCTAssertEqual(player.visibleShelves, [.source(.local), .source(.online)])
         XCTAssertEqual(player.current, track)
         XCTAssertEqual(player.tracks.count, 2)
         player.play(songs[0].track)
         player.showRemote(RemotePlaylist(), library: .online)
-        XCTAssertTrue(player.tracks.isEmpty)
+        XCTAssertEqual(player.visibleShelves, [.source(.local)])
+        XCTAssertEqual(player.shelf, .source(.local))
+        XCTAssertEqual(player.tracks, [track])
         player.step(1)
         XCTAssertEqual(player.current?.id, songs[1].track.id)
         player.locate()
@@ -51,6 +55,28 @@ final class RemotePlaybackTests: XCTestCase {
     }
 
     @MainActor
+    func testOnlineShelfAppearsOnlyAfterAddingOrPlayingAResult() throws {
+        let root = try workspace()
+        let player = Player(sessionURL: root.appending(path: "session.json"))
+        defer { player.terminate() }
+        let entries = ["first", "second"].compactMap { key in
+            RemoteSong(library: .online, key: key, title: key) { _ in throw CancellationError() }
+        }
+        let results = RemotePlaylist(entries)
+        XCTAssertEqual(results.tracks.count, 2)
+        XCTAssertEqual(player.visibleShelves, [.source(.local)])
+        player.addOnlineSong(entries[0], playNow: true)
+        XCTAssertEqual(player.catalog.online.tracks.map(\.title), ["first"])
+        XCTAssertEqual(player.visibleShelves, [.source(.local), .source(.online)])
+        player.browse(.source(.local))
+        player.addOnlineSong(entries[1], playNow: false)
+        player.addOnlineSong(entries[0], playNow: false)
+        XCTAssertEqual(player.shelf, .source(.local))
+        XCTAssertEqual(player.catalog.online.tracks.map(\.title), ["first", "second"])
+        XCTAssertEqual(player.current?.id, entries[0].track.id)
+    }
+
+    @MainActor
     func testConnectedCloudProvidersAppearAsSeparatePlaylists() throws {
         let root = try workspace()
         let player = Player(sessionURL: root.appending(path: "session.json"))
@@ -60,7 +86,7 @@ final class RemotePlaybackTests: XCTestCase {
         }
         player.connectCloud(RemotePlaylist([try cloudSong("WebDAV")]), .pan123)
         player.connectCloud(RemotePlaylist([try cloudSong("Drive")]), .gdrive)
-        XCTAssertEqual(player.catalog.libraryShelves, [.source(.local), .source(.online)])
+        XCTAssertEqual(player.catalog.libraryShelves, [.source(.local)])
         XCTAssertEqual(player.catalog.playlistShelves, [.cloud(.pan123), .cloud(.gdrive)])
         player.connectCloud(RemotePlaylist(), .pan123)
         XCTAssertEqual(player.catalog.playlistShelves, [.cloud(.gdrive)])

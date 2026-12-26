@@ -118,7 +118,15 @@ enum Panel {
 
 @MainActor @Observable final class Player: NSObject, AVAudioPlayerDelegate {
     private(set) var catalog = Catalog()
-    private(set) var shelf: Shelf = .source(.local)
+    private(set) var shelf: Shelf = .source(.local) {
+        didSet {
+            guard oldValue != shelf else { return }
+            let available = Set(visibleShelves)
+            recentShelves = ([oldValue] + recentShelves.filter { $0 != oldValue })
+                .filter { $0 != shelf && available.contains($0) }
+            cycleChoice = nil
+        }
+    }
     private(set) var active = Route(shelf: .source(.local))
     private var filters: [Shelf: GroupFilter] = [:]
     private var captionChoices: [Track.ID: CaptionChoice] = [:]
@@ -126,6 +134,9 @@ enum Panel {
     var selecting = false
     var selection: Set<Track.ID> = []
     var pendingRemoval: Set<Track.ID> = []
+    @ObservationIgnored private var recentShelves: [Shelf] = []
+    private(set) var cycleOrder: [Shelf] = []
+    private(set) var cycleModifier: NSEvent.ModifierFlags = []
     var cycleChoice: Shelf?
     @ObservationIgnored var scrollOffsets: [BrowserPage: CGFloat] = [:]
     @ObservationIgnored private var catalogChanged = false
@@ -295,6 +306,28 @@ enum Panel {
     }
     var visibleShelves: [Shelf] { catalog.libraryShelves + visiblePlaylistShelves }
 
+    // Freeze recency for the whole gesture. Only a committed visit changes it.
+    func cyclePlaylist(reverse: Bool, modifier: NSEvent.ModifierFlags) {
+        let visible = visibleShelves
+        var available = Set(visible)
+        if cycleChoice == nil {
+            cycleOrder = ([shelf] + recentShelves + visible).filter { available.remove($0) != nil }
+            cycleModifier = modifier
+        } else {
+            cycleOrder.removeAll { !available.contains($0) }
+        }
+        guard !cycleOrder.isEmpty else { cycleChoice = nil; return }
+        let index = cycleOrder.firstIndex(of: cycleChoice ?? shelf) ?? (reverse ? 0 : -1)
+        cycleChoice = cycleOrder[(index + cycleOrder.count + (reverse ? -1 : 1)) % cycleOrder.count]
+    }
+
+    func commitCycle(_ selected: Shelf? = nil) {
+        let destination = selected ?? cycleChoice
+        cycleChoice = nil
+        guard let destination, visibleShelves.contains(destination) else { return }
+        browse(destination)
+    }
+
     func togglePlaylistVisibility(_ item: Shelf) {
         guard catalog.playlistShelves.contains(item) else { return }
         var hidden = preferences.hiddenPlaylists ?? []
@@ -333,7 +366,9 @@ enum Panel {
         guard !Task.isCancelled else { return }
         playlistFailures = failures
         catalog.replaceProviders(lists)
-        if case .provider = shelf, !catalog.shelves.contains(shelf) { shelf = .source(.online) }
+        if case .provider = shelf, !catalog.shelves.contains(shelf) {
+            shelf = catalog.online.tracks.isEmpty ? .source(.local) : .source(.online)
+        }
         if let cycleChoice, !catalog.shelves.contains(cycleChoice) { self.cycleChoice = nil }
         playlistRevision += 1
     }
@@ -354,9 +389,27 @@ enum Panel {
         }
     }
 
+    // Search results, downloads and provider playlists are not playback history.
+    func addOnlineSong(_ entry: RemoteSong, playNow: Bool) {
+        var list = catalog.online
+        list.append(entry)
+        if playNow {
+            showRemote(list, library: .online)
+            play(entry.track)
+        } else {
+            catalog.replace(list, for: .source(.online))
+        }
+    }
+
     func showRemote(_ list: RemotePlaylist, library: Library) {
         guard library == .cloud || library == .online else { return }
         if library == .cloud { connectCloud(list, .pan123); return }
+        if list.tracks.isEmpty {
+            catalog.replace(nil, for: .source(.online))
+            if cycleChoice == .source(.online) { cycleChoice = nil }
+            if shelf == .source(.online) { browse(.source(.local)) }
+            return
+        }
         catalog.replace(list, for: .source(library))
         browse(.source(library))
         setFilter(GroupFilter())
@@ -392,9 +445,9 @@ enum Panel {
 
     func cancelDownload() { downloading?.cancel() }
 
-    func download(_ track: Track, quality: PluginQuality) {
+    func download(_ track: Track, quality: PluginQuality, from results: RemotePlaylist? = nil) {
         guard track.library == .online, downloading == nil,
-              let resolve = catalog.remoteList(for: shelf)?.resolver(for: track) else { return }
+              let resolve = (results ?? catalog.remoteList(for: shelf))?.resolver(for: track) else { return }
         downloadProgress = 0
         downloading = Task { [self] in
             defer { downloading = nil; downloadProgress = nil }

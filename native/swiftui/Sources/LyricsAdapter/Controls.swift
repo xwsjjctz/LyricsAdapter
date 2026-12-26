@@ -38,6 +38,14 @@ struct IconButton: View {
     var symbolBox: CGFloat?
     let action: () -> Void
     var body: some View {
+        if symbolBox != nil {
+            button.buttonStyle(PortraitPressStyle())
+        } else {
+            button.buttonStyle(.plain)
+        }
+    }
+
+    private var button: some View {
         Button(action: action) {
             Group {
                 if let symbolBox { PortraitSymbol(name: symbol, size: symbolBox) }
@@ -45,8 +53,22 @@ struct IconButton: View {
             }
             .frame(width: side, height: height ?? side).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).focusable(false)
+        .focusable(false)
         .accessibilityLabel(label)
+    }
+}
+
+private struct PortraitPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let down = configuration.isPressed
+        configuration.label
+            .scaleEffect(down && !reduceMotion ? 0.93 : 1)
+            .opacity(down ? 0.72 : 1)
+            .animation(reduceMotion ? nil : down ? .easeOut(duration: 0.1) : .spring(duration: 0.42, bounce: 0.42),
+                       value: down)
+            .contentShape(Rectangle())
     }
 }
 

@@ -330,6 +330,8 @@
   "shortcut.toggleMuteDesc": "Stumm ein/aus umschalten",
   "shortcut.togglePlaybackMode": "Wiedergabemodus umschalten",
   "shortcut.togglePlaybackModeDesc": "Zwischen Reihenfolge, Zufall und Einmal wiederholen wechseln",
+  "shortcut.toggleWindowOrientation": "Fensterausrichtung wechseln",
+  "shortcut.toggleWindowOrientationDesc": "Zwischen Quer- und Hochformat wechseln",
   "shortcut.toggleFocusMode": "Fokusmodus ein/ausschalten",
   "shortcut.toggleFocusModeDesc": "Fokusmodus-Ansicht umschalten",
   "shortcut.focusSearch": "Suche fokussieren",

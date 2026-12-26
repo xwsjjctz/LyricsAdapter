@@ -330,6 +330,8 @@
   "shortcut.toggleMuteDesc": "Activer/désactiver la sourdine",
   "shortcut.togglePlaybackMode": "Changer le mode de lecture",
   "shortcut.togglePlaybackModeDesc": "Basculer entre ordre, aléatoire et répétition unique",
+  "shortcut.toggleWindowOrientation": "Changer l’orientation de la fenêtre",
+  "shortcut.toggleWindowOrientationDesc": "Basculer entre les formats paysage et portrait",
   "shortcut.toggleFocusMode": "Entrer/Sortir du mode concentré",
   "shortcut.toggleFocusModeDesc": "Basculer la vue mode concentré",
   "shortcut.focusSearch": "Focus sur la recherche",

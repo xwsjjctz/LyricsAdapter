@@ -48,6 +48,15 @@ function deps(overrides: Partial<AppCommandDeps> = {}): AppCommandDeps {
 const byId = (commands: PaletteCommand[], id: string) => commands.find(command => command.id === id);
 
 describe('buildAppCommands', () => {
+  it('offers the orientation shortcut only with desktop window controls', () => {
+    expect(byId(buildAppCommands(deps(), t), 'navigation.orientation')).toBeUndefined();
+    const toggleWindowOrientation = vi.fn();
+    const command = byId(buildAppCommands(deps({ toggleWindowOrientation }), t), 'navigation.orientation');
+    expect(command?.shortcut).toBe('toggleWindowOrientation');
+    command?.run?.();
+    expect(toggleWindowOrientation).toHaveBeenCalledOnce();
+  });
+
   it('covers every migrated entry point', () => {
     const ids = buildAppCommands(deps(), t).map(command => command.id);
     expect(ids).toEqual(expect.arrayContaining([

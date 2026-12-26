@@ -217,7 +217,7 @@ final class PluginTests: XCTestCase {
         let player = Player(sessionURL: root.appending(path: "private.json"))
         defer { player.terminate() }
         await player.refreshPlaylists(using: service)
-        XCTAssertEqual(player.catalog.shelves, [.source(.local), .source(.online)])
+        XCTAssertEqual(player.catalog.shelves, [.source(.local)])
         await service.saveCookie(pluginID: "fixture", cookie: "fixture-cookie")
         await player.refreshPlaylists(using: service)
         let shelf = Shelf.provider(ProviderPlaylistID(pluginID: "fixture", playlistID: "a"))
@@ -233,7 +233,7 @@ final class PluginTests: XCTestCase {
         await service.saveCookie(pluginID: "fixture", cookie: "")
         await player.refreshPlaylists(using: service)
         XCTAssertTrue(player.catalog.playlistShelves.isEmpty)
-        XCTAssertEqual(player.shelf, .source(.online))
+        XCTAssertEqual(player.shelf, .source(.local))
     }
 
     func testAnonymousNodeSearchAndStreamAndDisable() async throws {

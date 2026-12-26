@@ -201,6 +201,7 @@ export interface IpcInvokeContract {
   'delete-cover-thumbnail': [[trackId: string], OperationResult & { deleted?: boolean }];
   'window-minimize': [[], void];
   'window-maximize': [[], void];
+  'window-toggle-orientation': [[], void];
   'window-close': [[alreadyFlushed?: boolean], void];
   'window-is-maximized': [[], boolean];
   'window-is-fullscreen': [[], boolean];

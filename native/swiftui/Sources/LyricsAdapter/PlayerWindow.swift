@@ -88,6 +88,9 @@ struct PlayerWindow: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: player.panel != nil)
         }
         .ignoresSafeArea()
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+            if let window = note.object as? NSWindow { WindowPreset.didExitFullScreen(window) }
+        }
         .modifier(RemovalPrompt())
         .sheet(item: Binding(get: { player.editing }, set: { player.editing = $0 })) { track in
             TagCopySheet(track: track)
@@ -136,9 +139,8 @@ struct PlayerWindow: View {
     private func handle(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags
         if event.type == .flagsChanged {
-            if let choice = player.cycleChoice, !flags.contains(.command) {
-                player.cycleChoice = nil
-                player.browse(choice)
+            if player.cycleChoice != nil, !player.cycleModifier.isEmpty, !flags.contains(player.cycleModifier) {
+                player.commitCycle()
             }
             return false
         }
@@ -157,19 +159,19 @@ struct PlayerWindow: View {
         let shortcuts = player.shortcuts
         let cycleBinding = shortcuts.binding(for: .cyclePlaylists)
         let cycling = cycleBinding.matches(event)
-            || (cycleBinding.command && flags.contains(.command) && flags.contains(.shift)
-                && ShortcutBinding.keyToken(keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers) == cycleBinding.key)
+            || (flags.contains(.shift) && cycleBinding.matches(
+                keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                modifiers: flags.subtracting(.shift)))
         if player.panel == nil && (cycling || player.cycleChoice != nil) {
-            if event.keyCode == 36, let choice = player.cycleChoice {
-                player.cycleChoice = nil
-                player.browse(choice)
+            if cycling && event.isARepeat { return true }
+            if event.keyCode == 36 && !cycling {
+                player.commitCycle()
             } else if cycling || [48, 123, 124, 125, 126].contains(event.keyCode) {
-                let shelves = player.visibleShelves
-                guard !shelves.isEmpty else { return true }
-                let current = shelves.firstIndex(of: player.cycleChoice ?? player.shelf) ?? 0
-                let reverse = [123, 126].contains(event.keyCode)
-                    || ((cycling || event.keyCode == 48) && flags.contains(.shift))
-                player.cycleChoice = shelves[(current + shelves.count + (reverse ? -1 : 1)) % shelves.count]
+                let reverse = cycling || event.keyCode == 48
+                    ? flags.contains(.shift) : [123, 126].contains(event.keyCode)
+                let modifier: NSEvent.ModifierFlags = flags.contains(.command) ? .command
+                    : flags.contains(.control) ? .control : flags.contains(.option) ? .option : []
+                player.cyclePlaylist(reverse: reverse, modifier: modifier)
             }
             return true
         }
@@ -192,11 +194,11 @@ struct PlayerWindow: View {
             .playPause, .skipBackward, .skipForward,
             .seekBackward5s, .seekForward5s, .seekBackward30s, .seekForward30s,
             .volumeUp, .volumeDown, .volumeUp10, .volumeDown10,
-            .toggleMute, .togglePlaybackMode, .toggleFocusMode,
+            .toggleMute, .togglePlaybackMode, .toggleFocusMode, .toggleWindowOrientation,
             .toggleCommandPalette, .focusSearch, .importMusic, .gotoSettings
         ]
         guard let action = shortcuts.action(matching: event, in: allowed) else { return false }
-        if action == .playPause && event.isARepeat { return true }
+        if (action == .playPause || action == .toggleWindowOrientation) && event.isARepeat { return true }
         return perform(action)
     }
 
@@ -219,6 +221,8 @@ struct PlayerWindow: View {
             guard player.current != nil else { return false }
             player.panel = nil
             player.focus.toggle()
+        case .toggleWindowOrientation:
+            WindowPreset.apply()
         case .toggleCommandPalette:
             player.panel = player.panel?.isPalette == true ? nil : .music
         case .focusSearch:

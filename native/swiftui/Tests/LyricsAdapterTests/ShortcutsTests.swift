@@ -21,7 +21,18 @@ final class ShortcutsTests: XCTestCase {
         ))
     }
 
+    func testWindowPresetsFitWorkAreaAndPreserveCenter() {
+        let area = CGRect(x: 0, y: 30, width: 1728, height: 970)
+        let original = CGRect(x: 100, y: 100, width: 1200, height: 800)
+        let portrait = WindowPreset.toggled(from: original.size).frame(from: original, in: area)
+        XCTAssertEqual(portrait, CGRect(x: 508, y: 100, width: 385, height: 800))
+        XCTAssertEqual(WindowPreset.toggled(from: portrait.size).frame(from: portrait, in: area), original)
+        let small = CGRect(x: -1024, y: 0, width: 1024, height: 768)
+        XCTAssertEqual(WindowPreset.landscape.frame(from: portrait, in: small), small)
+    }
+
     func testDefaultBindingsAndDisplayStrings() {
+        XCTAssertEqual(ShortcutAction.toggleWindowOrientation.defaultBinding.displayString, "⇧⌘O")
         XCTAssertEqual(ShortcutAction.toggleCommandPalette.defaultBinding.displayString, "⌘K")
         XCTAssertEqual(ShortcutAction.seekForward30s.defaultBinding.displayString, "⌥→")
         XCTAssertEqual(ShortcutAction.toggleFocusMode.defaultBinding.displayString, "⌘↩")

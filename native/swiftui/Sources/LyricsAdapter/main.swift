@@ -98,8 +98,10 @@ private struct PlayerCommands: Commands {
             Button(tr("menu.credits")) { player.panel = .credits }
         }
         CommandGroup(after: .windowSize) {
-            Button(tr("menu.portrait")) { NSApp.mainWindow?.setContentSize(NSSize(width: 385, height: 800)) }
-            Button(tr("menu.landscape")) { NSApp.mainWindow?.setContentSize(NSSize(width: 1200, height: 800)) }
+            Button(tr("menu.landscape")) { WindowPreset.apply(.landscape) }
+            Button(tr("menu.portrait")) { WindowPreset.apply(.portrait) }
+            Button(tr("shortcut.toggleWindowOrientation")) { WindowPreset.apply() }
+                .optionalShortcut(key(.toggleWindowOrientation))
         }
     }
 

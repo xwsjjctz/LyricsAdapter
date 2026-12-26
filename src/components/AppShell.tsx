@@ -19,6 +19,7 @@ import { getHiddenCloudSources, selectVisibleCloudTracks } from '../services/clo
 import { useCloudSourceHealthState } from '../hooks/useCloudSourceHealth';
 import type { PlaylistSwitchItem } from './playlist-switcher/types';
 import type { PaletteLibrarySources } from './palette/usePaletteItems';
+import { getDesktopAPI } from '../services/desktopAdapter';
 import { useAppCommands, type AppCommandHandlers } from '../commands/useAppCommands';
 import type { CloudSourceEntry, PaletteSourceSlot } from '../commands/buildAppCommands';
 import { useWindowVisible } from '../hooks/useWindowVisible';
@@ -292,6 +293,8 @@ const AppShell: React.FC<AppShellProps> = ({
     shuffleAll: viewTracks.length > 0 ? shuffleAll : undefined,
     locateCurrentTrack: currentTrackId ? locateCurrentTrack : undefined,
     toggleFocusMode,
+    toggleWindowOrientation: getDesktopAPI()?.toggleWindowOrientation
+      ? () => getDesktopAPI()?.toggleWindowOrientation?.() : undefined,
     togglePlaybackMode: player.togglePlaybackMode,
     toggleMute: player.toggleMute,
     openSettings,

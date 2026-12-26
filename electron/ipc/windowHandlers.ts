@@ -2,6 +2,7 @@ import { BrowserWindow, dialog, nativeImage, nativeTheme, type IpcMainEvent } fr
 import { z } from 'zod';
 import { fail, ok, parsePayload } from './typedResult';
 import { logger } from "../logger";
+import { toggleWindowOrientation } from '../services/windowState';
 import { handleIpc, onIpc, sendIpc } from './ipcMainTyped';
 import { getWindowsTitleBarOverlay, isWindowChromeAppearance } from '../../src/shared/windowsChrome';
 
@@ -107,6 +108,10 @@ export function registerWindowControls(win: BrowserWindow | null): WindowControl
     if (win) {
       win.minimize();
     }
+  });
+
+  handleIpc('window-toggle-orientation', async () => {
+    if (win) toggleWindowOrientation(win);
   });
 
   handleIpc('window-maximize', async () => {

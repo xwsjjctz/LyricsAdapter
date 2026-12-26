@@ -7,6 +7,7 @@ struct CommandPaletteView: View {
     static let defaultShortcutGlyphs: [String: String] = [
         "importMusic": "⌘I",
         "toggleFocusMode": "⌘↩",
+        "toggleWindowOrientation": "⇧⌘O",
         "togglePlaybackMode": "Tab",
         "toggleMute": "M",
         "gotoSettings": "⌘,"
@@ -27,7 +28,6 @@ struct CommandPaletteView: View {
     @State private var onlineHasMore = false
     @State private var onlineShownQuery = ""
     @State private var addedKeys: Set<String> = []
-    @State private var addedEntries: [RemoteSong] = []
 
     let mode: Panel
     let maxHeight: CGFloat
@@ -112,16 +112,19 @@ struct CommandPaletteView: View {
     }
 
     private func sourceActions(group: String) -> [PaletteAction] {
-        [
+        var actions = [
             PaletteAction("source.local", group, tr("palette.command.switchToLocal", fallback: "切换到本地"),
                           "internaldrive", "\(player.local.count)", keywords: ["local", "本地"]) {
                 player.browse(.source(.local))
-            },
-            PaletteAction("source.online", group, tr("palette.command.switchToOnline", fallback: "切换到在线"),
-                          "clock.arrow.circlepath", "\(player.catalog.online.tracks.count)", keywords: ["online", "recent", "在线"]) {
-                player.browse(.source(.online))
             }
         ]
+        if player.catalog.libraryShelves.contains(.source(.online)) {
+            actions.append(PaletteAction("source.online", group, tr("palette.command.switchToOnline", fallback: "切换到在线"),
+                          "clock.arrow.circlepath", "\(player.catalog.online.tracks.count)", keywords: ["online", "recent", "在线"]) {
+                player.browse(.source(.online))
+            })
+        }
+        return actions
     }
 
     private var manageTitle: String {
@@ -144,6 +147,12 @@ struct CommandPaletteView: View {
                           keywords: ["list", "wall", "grid", "列表", "瀑布流"]) {
                 player.preferences.list.toggle()
                 player.focus = false
+            },
+            PaletteAction("navigation.orientation", pageGroup,
+                          tr("shortcut.toggleWindowOrientation", fallback: "切换横竖屏"),
+                          "rectangle.landscape.rotate", shortcutLabel("toggleWindowOrientation"),
+                          keywords: ["横屏", "竖屏", "窗口", "portrait", "landscape", "orientation", "window"]) {
+                WindowPreset.apply()
             }
         ]
         items += sourceActions(group: libraryGroup)
@@ -600,29 +609,20 @@ struct CommandPaletteView: View {
     }
 
     private func playOnlineSong(_ hit: OnlineHit) {
-        let list = RemotePlaylist.online([hit.song], from: hit.plugin.id)
-        guard let track = list.tracks.first else { return }
-        player.showRemote(list, library: .online)
-        player.play(track)
+        guard let entry = RemoteSong.online(hit.song, from: hit.plugin.id) else { return }
+        player.addOnlineSong(entry, playNow: true)
     }
 
     private func addOnlineSong(_ hit: OnlineHit) {
-        guard !addedKeys.contains(hit.key), let entry = Self.remoteSong(for: hit) else { return }
+        guard !addedKeys.contains(hit.key), let entry = RemoteSong.online(hit.song, from: hit.plugin.id) else { return }
         addedKeys.insert(hit.key)
-        addedEntries.append(entry)
-        // Preserve the open palette and focus state because showRemote also browses to the online shelf.
-        let activePanel = player.panel
-        let wasFocused = player.focus
-        player.showRemote(RemotePlaylist(addedEntries), library: .online)
-        player.panel = activePanel
-        player.focus = wasFocused
+        player.addOnlineSong(entry, playNow: false)
     }
 
     private func downloadOnlineSong(_ hit: OnlineHit, quality: PluginQuality) {
         let list = RemotePlaylist.online([hit.song], from: hit.plugin.id)
         guard let track = list.tracks.first else { return }
-        player.showRemote(list, library: .online)
-        player.download(track, quality: quality)
+        player.download(track, quality: quality, from: list)
     }
 
     private func resetOnlineState() {
@@ -717,20 +717,6 @@ struct CommandPaletteView: View {
     private static func onlineSubtitle(_ hit: OnlineHit) -> String {
         let artists = hit.song.singer.map(\.name).joined(separator: " / ")
         return [artists, hit.plugin.name].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    private static func remoteSong(for hit: OnlineHit, using service: PluginService = .shared) -> RemoteSong? {
-        let song = hit.song, pluginID = hit.plugin.id
-        let mid = song.songmid, media = song.mediaMid
-        return RemoteSong(library: .online, key: pluginID + "/" + mid, title: song.songname,
-                          artist: song.singer.map(\.name).joined(separator: " / "),
-                          album: song.albumname ?? "", duration: song.interval ?? 0,
-                          artworkURL: song.coverURL) { quality in
-            let stream = try await service.resolveStream(pluginID: pluginID, songmid: mid,
-                                                         quality: quality, mediaMid: media)
-            return StreamRequest(url: stream.url, headers: stream.headers, quality: stream.quality,
-                                 lyrics: { try await service.lyrics(pluginID: pluginID, songmid: mid).fields })
-        }
     }
 }
 
