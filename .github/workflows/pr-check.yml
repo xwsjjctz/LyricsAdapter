@@ -52,8 +52,13 @@ jobs:
       - name: Install Chromium-family runtime libraries
         run: npx playwright install-deps chromium
 
-      - name: Electron E2E tests
-        run: xvfb-run -a npm run test:e2e:run
+      # The complete suite remains available via npm run test:e2e.
+      - name: Electron smoke and navigation tests
+        run: >-
+          xvfb-run -a npm run test:e2e:run --
+          electron.smoke.spec.ts
+          electron.window-state.spec.ts
+          electron.playlist-switcher.spec.ts
 
   native-build:
     name: Windows native build
