@@ -22,6 +22,7 @@ internal sealed partial class MainWindow
             CornerRadius = new(9)
         };
         AutomationProperties.SetName(picker, name);
+        AccentControl(picker);
         return picker;
     }
     private ComboBox Quality()
@@ -36,7 +37,7 @@ internal sealed partial class MainWindow
         var body = Stack(15);
         body.Children.Add(Text(translation ? Tr("请先启用提供歌词翻译的插件。", "Enable a lyrics translation provider first.") :
             Tr("请先选择一个可信的音乐源插件。可以从本机 Electron 安装目录导入。", "Choose a trusted music source. Existing Electron plugins can be imported.")));
-        body.Children.Add(Btn(Tr("插件管理", "Manage plugins"), () => Settings(3), true));
+        body.Children.Add(Btn(Tr("插件管理", "Manage plugins"), () => Settings(Section.Plugins), true));
         ShowPanel(translation ? Tr("歌词翻译", "Translation") : Tr("在线音乐", "Online music"), body, 245, 488);
     }
     partial void Online(string query)

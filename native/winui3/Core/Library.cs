@@ -26,6 +26,10 @@ public sealed class Preferences
     public bool List { get; set; }
     public bool Light { get; set; }
     public bool English { get; set; }
+    public string DownloadDirectory { get; set; } = "";
+    public bool AutoMatchLyrics { get; set; } = true;
+    public bool EnhancedFont { get; set; }
+    public HashSet<string> HiddenPlaylists { get; set; } = [];
     public int FontSize { get; set; } = 36;
     public int LineGap { get; set; } = 30;
     public int Blur { get; set; } = 80;
@@ -48,6 +52,8 @@ public sealed class Preferences
         LineGap = Math.Clamp(LineGap, 0, 80);
         Blur = Math.Clamp(Blur, 0, 160);
         BackdropOpacity = Math.Clamp(BackdropOpacity, 0, 1);
+        HiddenPlaylists ??= [];
+        DownloadDirectory ??= "";
         if (Quality is not ("128" or "320" or "flac" or "m4a")) Quality = "320";
     }
 }
@@ -93,6 +99,8 @@ public sealed class Library
     public Shelf Online { get; } = new() { Id = "online" };
     public List<Shelf> Playlists { get; } = [];
     public IEnumerable<Shelf> Shelves => [Local, Cloud, Online, .. Playlists];
+    // Keep hidden playlists in storage and in the playback queue.
+    public IEnumerable<Shelf> VisibleShelves => Shelves.Where(s => !s.IsPlaylist || !Options.HiddenPlaylists.Contains(s.Id));
     public Shelf View { get; set; }
     public Shelf Active { get; private set; }
     public Song? Current { get; private set; }

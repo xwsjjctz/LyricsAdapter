@@ -15,7 +15,7 @@ public record PluginInfo(string Id, string Name, string Version, string Main, st
         .Where(p => p.GetProperty("type").GetString() == "lyrics.translation").Select(p => p.GetProperty("id").GetString()!) : [];
 }
 public record Package(PluginInfo Info, byte[] Source);
-public record CatalogItem(string Id, string Name, string? Version, string? Description);
+public record CatalogItem(string Id, string Name, string? Version, string? Description, string? Kind = null);
 
 public sealed class PluginManager : IDisposable
 {

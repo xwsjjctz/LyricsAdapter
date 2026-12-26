@@ -4,6 +4,7 @@ param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
     [switch]$Publish,
     [switch]$SystemWinUI,
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]*$')][string]$PublishLabel,
     [ValidateSet('zip', '7z', 'both')][string]$Archive,
     [switch]$Run,
     [switch]$Preview,
@@ -69,7 +70,18 @@ try {
     dotnet restore $project --locked-mode @properties
     if ($LASTEXITCODE) { throw 'NuGet restore failed.' }
     if ($Publish) {
-        $target = if ($SystemWinUI) { '.artifacts/publish/win-x64-system' } else { '.artifacts/publish/win-x64' }
+        $root = if ($PublishLabel) { ".artifacts/publish-$PublishLabel" } else { '.artifacts/publish' }
+        $target = if ($SystemWinUI) { "$root/win-x64-system" } else { "$root/win-x64" }
+        # A running unpackaged app locks its assemblies but not its shaders.
+        # Stop before publishing a mixture of old assemblies and new resources.
+        $existing = Join-Path $PSScriptRoot "$target/LyricsAdapter.WinUI.exe"
+        if (Test-Path -LiteralPath $existing) {
+            try {
+                [IO.File]::Open($existing, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::Read).Dispose()
+            } catch {
+                throw "The output is in use or read-only. Choose a different -PublishLabel to publish alongside it. $existing"
+            }
+        }
         $fileList = Join-Path $PSScriptRoot "$target.files.txt"
         dotnet publish $project --no-restore @properties --output $target "-p:WinUIFileList=$fileList"
     } else {

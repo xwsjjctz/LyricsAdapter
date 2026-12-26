@@ -108,6 +108,7 @@ internal sealed partial class MainWindow : Window
             scene?.Dispose();
             scene = new Scene(sender.Device, lib, player, Invalidate);
             scene.Refresh();
+            ResizePanel();
             UpdateAccessibility();
             if (startInFocus && lib.Current != null)
             {
@@ -147,7 +148,9 @@ internal sealed partial class MainWindow : Window
     private void Render(CanvasControl sender, CanvasDrawEventArgs e)
     {
         if (scene == null || closed) return;
-        scene.Draw(e.DrawingSession, Layout, Now);
+        var time = Now;
+        if (PanelOpen && scene.PanelOpacity < 1) PlacePanel(time);
+        scene.Draw(e.DrawingSession, Layout, time);
         if (dragFiles) e.DrawingSession.DrawRoundedRectangle(Layout.Screen.Inset(6), 20, 20, Blue, 4);
         lastFrame = Now;
         SyncTargets();

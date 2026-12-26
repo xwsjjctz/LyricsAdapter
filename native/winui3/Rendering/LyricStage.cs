@@ -31,7 +31,7 @@ internal sealed class LyricStage : IDisposable
     private Row[] rows = [];
     private readonly List<(Rect Area, int Ms)> hits = [];
     private Captions? captions;
-    private (int Size, int Gap, int Width, int Dpi) key;
+    private (int Size, int Gap, int Width, int Dpi, bool Enhanced) key;
     private int index = -1, generation = -1, firstRow;
     private double followAt, changedAt;
     private float scroll, anchor;
@@ -95,8 +95,8 @@ internal sealed class LyricStage : IDisposable
             float size = prefs.FontSize * (line.Backing ? .76f : 1);
             using var format = new CanvasTextFormat
             {
-                FontFamily = "Segoe UI Variable Display",
-                FontWeight = Weight(800),
+                FontFamily = prefs.EnhancedFont ? "Microsoft YaHei UI" : "Segoe UI Variable Display",
+                FontWeight = Weight(prefs.EnhancedFont ? 900 : 800),
                 FontSize = size,
                 WordWrapping = CanvasWordWrapping.Wrap,
                 HorizontalAlignment = line.Right ? CanvasHorizontalAlignment.Right : CanvasHorizontalAlignment.Left
@@ -126,7 +126,7 @@ internal sealed class LyricStage : IDisposable
         if (doc.Lines.Length == 0 || view.Width < 50 || view.Height < 30 || alpha <= 0) return;
         float padding = Min(6, prefs.FontSize * .22f) + prefs.FontSize * .32f;
         float width = view.W() - padding * 2;
-        var newKey = (prefs.FontSize, prefs.LineGap, (int)width, (int)ds.Dpi);
+        var newKey = (prefs.FontSize, prefs.LineGap, (int)width, (int)ds.Dpi, prefs.EnhancedFont);
         int at = doc.Index(position);
         if (doc != captions || newKey != key || firstRow > 0 && at < firstRow + 48 ||
             firstRow + rows.Length < doc.Lines.Length && at >= firstRow + rows.Length - 48)

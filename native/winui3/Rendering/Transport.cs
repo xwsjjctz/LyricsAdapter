@@ -25,7 +25,7 @@ internal sealed partial class Scene
         get
         {
             if (Focus.Open) return l.Portrait ? new(l.Footer.X, l.Footer.Y, l.Footer.Width, 32)
-                : Box(l.Footer.MidX(), l.Footer.Y + 22 * l.Scale, 246 * l.Scale, 24 * l.Scale);
+                : Box(l.Footer.MidX(), l.Footer.Y + 22 * l.Scale, 238 * l.Scale, 18 * l.Scale);
             return l.Width < 560 ? default : new(l.Bar.X + 335, l.Bar.MidY() - 14, Max(22, l.Bar.Width - (l.Width >= 680 ? 451 : 388)), 28);
         }
     }
@@ -113,9 +113,10 @@ internal sealed partial class Scene
         {
             float x = r.MidX(), y = r.MidY();
             bool big = Focus.Open && l.Portrait;
-            float scale = big ? 1.98f : Focus.Open ? 1.10f * l.Scale : 1;
-            if (r.Contains(Pointer)) ds.FillCircle(x, y, Min(r.W(), r.H()) * .49f, Ink(light, .13));
-            var color = Ink(light, .93);
+            bool lens = Focus.Open && !big;
+            if (!lens && r.Contains(Pointer)) ds.FillCircle(x, y, Min(r.W(), r.H()) * .49f, Ink(light, .13));
+            var color = lens && key == "mode" ? P.Mode == PlaybackMode.Order ?
+                White(.70) : ThemeAccent(P.Light) : Ink(light, .93);
             string glyph = key switch
             {
                 "mode" => P.Mode switch
@@ -131,9 +132,10 @@ internal sealed partial class Scene
             };
             float size = key switch
             {
-                "mode" or "mute" => big ? 24 : 20 * scale,
-                "play" => big ? 52 : Focus.Open ? 28 * scale : 26,
-                _ => big ? 42 : 24 * scale
+                "mode" => big ? 24 : lens ? 22 * l.Scale : 20,
+                "mute" => big ? 24 : lens ? 24 * l.Scale : 22,
+                "play" => big ? 52 : lens ? 34 * l.Scale : 30,
+                _ => big ? 42 : lens ? 26 * l.Scale : 24
             };
             var transform = ds.Transform;
             if (glyph == Symbols.Working && !Reduced)
@@ -151,9 +153,19 @@ internal sealed partial class Scene
         double duration = player.Duration, time = Preview ?? player.Position;
         Slider(ds, r, duration > 0 ? time / duration : 0, Focus.Open, Focus.Open && l.Portrait, false);
         bool under = Focus.Open && l.Portrait;
+        if (Focus.Open && !under)
+        {
+            float scale = l.Scale;
+            var ink = White(.7);
+            ds.Label(Clock(time), Box(r.Left - 24 * scale, r.MidY(), 40 * scale, 14 * scale),
+                10 * scale, ink, 500, CanvasHorizontalAlignment.Center);
+            ds.Label(Clock(duration), Box(r.Right + 24 * scale, r.MidY(), 40 * scale, 14 * scale),
+                10 * scale, ink, 500, CanvasHorizontalAlignment.Center);
+            return;
+        }
         float font = under ? 12 : 10.5f;
         var color = Ink(!Focus.Open && P.Light, under ? .9 : .64);
-        double pad = Focus.Open ? 5 * l.Scale : 7;
+        const double pad = 7;
         ds.Label(Clock(time), under ? new Rect(r.X, r.MidY() + 6, 50, 18) : new Rect(r.Left - pad - 36, r.MidY() - 10, 36, 20),
             font, color, 500, under ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Right);
         ds.Label(Clock(duration), under ? new Rect(r.Right - 50, r.MidY() + 6, 50, 18) : new Rect(r.Right + pad, r.MidY() - 10, 36, 20),
@@ -167,11 +179,19 @@ internal sealed partial class Scene
         float x = rect.X(), y = rect.MidY();
         float w = rect.W() * (float)Clamp(progress, 0, 1);
         ds.FillRoundedRectangle(x, y - h / 2, rect.W(), h, h / 2, h / 2, Ink(!focus && P.Light, focus ? .24 : .15));
-        if (w > 0) ds.FillRoundedRectangle(x, y - h / 2, w, h, h / 2, h / 2, focus ? White(.86) : Blue);
-        if (!portrait && (!focus || hover || active))
+        var fill = portrait ? White(.86) : ThemeAccent(P.Light);
+        if (w > 0) ds.FillRoundedRectangle(x, y - h / 2, w, h, h / 2, h / 2, fill);
+        if (!portrait && rect.W() > 0 && (focus || hover || active))
         {
-            ds.FillRoundedRectangle(Box(x + w, y + 1, 18, 14), 7, 7, Black(.12));
-            ds.FillRoundedRectangle(Box(x + w, y, 17, 13), 6, 6, White(.98));
+            float half = Min(focus ? 10f * l.Scale : 5f, rect.W() / 2);
+            float center = x + Clamp(w, half, rect.W() - half);
+            if (focus)
+            {
+                float radius = 6 * l.Scale;
+                ds.FillRoundedRectangle(Box(center, y + 1, half * 2, radius * 2 + 1), radius, radius, Black(.2));
+                ds.FillRoundedRectangle(Box(center, y, half * 2, radius * 2), radius, radius, White());
+            }
+            else ds.FillCircle(center, y, half, fill);
         }
     }
 }

@@ -53,6 +53,7 @@ internal sealed partial class MainWindow
                     player.Reconcile();
                 }
                 lib.Playlists.Remove(shelf);
+                Pref.HiddenPlaylists.Remove(shelf.Id);
                 Browse(lib.Local); Save();
             });
         }
@@ -101,7 +102,7 @@ internal sealed partial class MainWindow
             if (await pick.PickSingleFileAsync() is { } file)
             {
                 ChangeCaption(song with { CaptionFile = file.Path });
-                if (PanelOpen) Settings(1);
+                if (PanelOpen) Settings(Section.Labs);
             }
         }
         catch (Exception ex) { Paths.Log("pick captions", ex); Notify(Tr("无法打开歌词", "Cannot open lyrics")); }
@@ -118,16 +119,16 @@ internal sealed partial class MainWindow
             Refresh(false);
             label.Text = Tr("歌词提前 ", "Advance ") + song.AdvanceMs + " ms";
         }
-        line.Children.Add(Btn("−100", () => Adjust(-100))); line.Children.Add(Btn("+100", () => Adjust(100)));
-        line.Children.Add(Btn(Tr("重置", "Reset"), () => Adjust(0)));
+        line.Children.Add(SheetButton("−100", () => Adjust(-100))); line.Children.Add(SheetButton("+100", () => Adjust(100)));
+        line.Children.Add(SheetButton(Tr("重置", "Reset"), () => Adjust(0)));
         body.Children.Add(Pair(label, line));
         var choose = Stack(6, Orientation.Horizontal);
-        choose.Children.Add(Btn(Tr("选择文件", "Choose file"), () => PickLyrics(song)));
-        if (song.CaptionFile != null) choose.Children.Add(Btn(Tr("自动", "Auto"), () =>
+        choose.Children.Add(SheetButton(Tr("选择文件", "Choose file"), () => PickLyrics(song)));
+        if (song.CaptionFile != null) choose.Children.Add(SheetButton(Tr("自动", "Auto"), () =>
         {
-            ChangeCaption(song with { CaptionFile = null }); Settings(1);
+            ChangeCaption(song with { CaptionFile = null }); Settings(Section.Labs);
         }));
-        body.Children.Add(Row(Tr("当前歌词", "Current lyrics"), choose, player.Captions.Source));
+        body.Children.Add(FormRow(Tr("当前歌词", "Current lyrics"), choose, player.Captions.Source));
     }
 
     private async Task<string?> PickFolder()

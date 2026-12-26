@@ -59,7 +59,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
         {
             var result = song.Source != Origin.Local && RemoteLyrics != null && song.CaptionFile == null
                 ? await RemoteLyrics(song, ct)
-                : await Task.Run(() => Lyrics.Load(song), ct);
+                : await Task.Run(() => Lyrics.Load(song, library.Options.AutoMatchLyrics), ct);
             if (ct.IsCancellationRequested) return;
             Captions = result;
             SeekGeneration++;

@@ -12,15 +12,16 @@ internal sealed partial class MainWindow
     private void TaskbarSettings(StackPanel body)
     {
         var toggle = Switch(Pref.Taskbar, x => { Pref.Taskbar = x; UpdateTaskbar(); Save(); });
+        AccentControl(toggle);
         toggle.IsEnabled = File.Exists(TaskbarLyrics.Host);
         string hint = toggle.IsEnabled ?
             Tr("拖动歌词可调整位置。", "Drag the lyrics to reposition them.") :
             Tr("这个构建不包含任务栏组件。", "Taskbar component unavailable in this build.");
-        body.Children.Add(Row(Tr("Windows 任务栏歌词", "Taskbar lyrics"), toggle, hint));
+        body.Children.Add(FormRow(Tr("Windows 任务栏歌词", "Taskbar lyrics"), toggle, hint));
         if (Pref.TaskbarPosition != null)
-            body.Children.Add(Row(Tr("歌词位置", "Lyrics position"), Btn(Tr("自动", "Auto"), () =>
+            body.Children.Add(FormRow(Tr("歌词位置", "Lyrics position"), SheetButton(Tr("自动", "Auto"), () =>
             {
-                Pref.TaskbarPosition = null; Pref.TaskbarPlacement = "auto"; Settings();
+                Pref.TaskbarPosition = null; Pref.TaskbarPlacement = "auto"; Settings(Section.Labs);
             })));
     }
     private void UpdateTaskbar()

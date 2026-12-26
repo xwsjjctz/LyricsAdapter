@@ -28,7 +28,7 @@ npm ci
 | `-Publish` | `win-x64` | 便携版，自带 WinUI 和所需的 Windows App SDK 组件 |
 | `-Publish -SystemWinUI` | `win-x64-system` | 精简版，使用已安装的 Windows App Runtime 2.7.2 x64 或兼容版本 |
 
-加上 `-Archive zip`、`-Archive 7z` 或 `-Archive both` 可按本次 MSBuild 发布清单压缩。7z 格式需要构建机安装 7-Zip。调试时使用 `-Configuration Debug` 保留调试支持。要临时查看流光，可运行以下命令。加上 `-Portrait` 可查看窄屏布局。
+加上 `-Archive zip`、`-Archive 7z` 或 `-Archive both` 可按本次 MSBuild 发布清单压缩。7z 格式需要构建机安装 7-Zip。若旧版本还在运行，添加 `-PublishLabel glass` 可将目录和压缩包都输出到 `.artifacts/publish-glass/`，避免覆盖旧文件。调试时使用 `-Configuration Debug` 保留调试支持。要临时查看流光，可运行以下命令。加上 `-Portrait` 可查看窄屏布局。
 
 ```powershell
 .\native\winui3\Build.ps1 -Run -Preview -Focus -Flow
@@ -39,8 +39,10 @@ npm ci
 | 入口 | 作用 |
 | --- | --- |
 | 右上角箭头、封面或 Ctrl+Enter | 进入或退出专注模式 |
-| Ctrl+K 或右击空白处 | 打开命令面板，切换曲库、导入、在线搜索或打开设置 |
-| Ctrl+, | 设置外观、流光、歌词、云端、插件和快捷键 |
+| Ctrl+K 或右击空白处 | 打开命令面板。音乐库可切换来源，搜索歌曲、歌手、专辑或歌单 |
+| Tab 或 Shift+Tab（面板内） | 在音乐库和功能之间切换。上下键选择，回车执行或打开子菜单，空搜索框按退格键返回 |
+| Ctrl+, | 打开设置。点击通用、插件、云端、实验性或快捷键跳转，也可连续滚动浏览 |
+| Esc | 取消快捷键录入、返回上级、清空搜索或关闭面板 |
 | Ctrl+I 或 Ctrl+Shift+I | 导入文件或文件夹，也可以拖放 MP3 和 FLAC |
 | Ctrl+L、Ctrl+F、Ctrl+O | 切换列表和海报墙、筛选、定位当前歌曲 |
 | 空格、M、左右方向键 | 播放或暂停、静音、前后跳转 5 秒 |
@@ -48,6 +50,8 @@ npm ci
 | 滚动或点按歌词 | 临时浏览，或跳到对应时间 |
 
 标题栏参照 [Electron Windows 分支](../../src/components/TitleBar.tsx)，系统保留最小化、最大化和关闭。应用仅提供紧挨系统按钮的 46 × 32 专注按钮。画布和 XAML 控件使用同源 Material Symbols 字形。
+
+[命令面板](CommandPalette.cs) 的功能页提供主题、布局、导入和各个设置分区的直达入口。[设置](SettingsSheet.cs) 中的保存路径用于下载音频副本，留空时每次选择文件夹。切换设置分区时保留未保存的云端输入，关闭设置后丢弃。任务栏歌词、逐字和偏移量在「实验性」的 Windows 选项中。
 
 ## 用户数据
 
@@ -58,7 +62,7 @@ npm ci
 
 ### 插件首次使用
 
-本地音乐播放、浏览设置和列出 Electron 插件不会下载 Node.js。首次查看插件清单、请求官方目录或调用已安装的插件时，客户端从 nodejs.org 下载固定版本的 Windows x64 压缩包（约 36 MiB）。[运行时管理器](Core/Plugins/PluginRuntime.cs) 校验压缩包的 SHA-256，只提取 `node.exe` 和 `LICENSE` 到 `%LOCALAPPDATA%\LyricsAdapter.WinUI3\Runtimes\node-v24.19.0-win-x64`，约占 89 MiB。它不安装 npm，也不修改 `PATH`。
+本地音乐播放、浏览设置和列出 Electron 插件不会下载 Node.js。在命令面板中输入关键词只搜索本地索引，启用音乐插件后可选择「在线搜索」将当前关键词发送给列出的音源。首次查看插件清单、请求官方目录或调用已安装的插件时，客户端从 nodejs.org 下载固定版本的 Windows x64 压缩包（约 36 MiB）。[运行时管理器](Core/Plugins/PluginRuntime.cs) 校验压缩包的 SHA-256，只提取 `node.exe` 和 `LICENSE` 到 `%LOCALAPPDATA%\LyricsAdapter.WinUI3\Runtimes\node-v24.19.0-win-x64`，约占 89 MiB。它不安装 npm，也不修改 `PATH`。
 
 每次启动插件进程前都会再次校验可执行文件。缓存有效时可离线启动，本身依赖网络的插件功能仍需联网。关闭面板可取消当前下载。下载或校验失败时，重新执行原操作即可重试。升级运行时版本时，需同步核对官方压缩包和可执行文件的长度及 SHA-256。
 
@@ -66,7 +70,7 @@ npm ci
 
 - [FocusBackdrop](Rendering/FocusBackdrop.cs) 的经典背景等比裁切封面、延伸边缘并按窗口缩放模糊半径。动态背景从 32 × 32 调色色图生成 [曲面](Rendering/ArtworkMesh.cs)，由 [Direct2D 像素着色器](Shaders/Fluid.hlsl) 驱动。背景换歌淡入 1 秒，快速切换会保留正在显示的混合画面。
 - [歌词解析器](Core/Lyrics.cs) 支持 LRC、增强 LRC、TTML、QRC、YRC。[LyricStage](Rendering/LyricStage.cs) 使用 DirectWrite 布局、逐字扫光、长音强调、非当前行模糊和弹簧跟随。
-- [Materials](Rendering/Materials.cs) 从自身的离屏画面采样，负责玻璃播放条和浮层。玻璃效果仍在调试。
+- [Materials](Rendering/Materials.cs) 从应用的离屏画面生成中心与边缘两层模糊。[玻璃着色器](Shaders/Glass.hlsl) 按实时圆角和 DPI 计算边缘折射、色散与随指针移动的高光。标题、输入框和按钮绘制在玻璃上方。系统关闭透明效果或启用高对比度时使用实色。
 - [插件适配层](Plugins/guest.mjs) 复用 Electron 的协议、运行时与官方目录校验。[任务栏歌词](Playback/TaskbarLyrics.cs) 复用仓库既有的 Win32 宿主。
 
 ## 初期选型记录

@@ -25,6 +25,7 @@ internal sealed class Materials : IDisposable
     private readonly GaussianBlurEffect body = new() { BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Speed };
     private readonly GaussianBlurEffect rim = new() { BorderMode = EffectBorderMode.Hard };
     public bool Opaque { get; set; }
+    public Point Pointer { get; set; }
 
     public void Glass(CanvasDrawingSession ds, CanvasRenderTarget scene, Rect rect, float radius,
         Material kind, bool light, float opacity = 1, float chrome = 1, float tintMix = 0)
@@ -34,13 +35,25 @@ internal sealed class Materials : IDisposable
         (float frost, float edge, float depth, float saturation) = kind switch
         {
             Material.Focus => (3f, .75f, 18f, 1.25f),
-            Material.Sheet => (20f, 2f, 7f, 1.4f),
-            Material.Switcher => (6f, 1f, 7f, 1.25f),
-            _ => (12f, 2f, 12f, 1.4f)
+            Material.Sheet => (20f, 2f, 8f, 1.40f),
+            Material.Switcher => (6f, 1f, 10f, 1.25f),
+            _ => (12f, 1.25f, 15f, 1.40f)
         };
         float dpi = scene.Dpi / 96;
+        (float tint, float veil) = kind switch
+        {
+            Material.Focus => (.035f, 0f),
+            Material.Sheet => light ? (.42f, .52f) : (.36f, .42f),
+            Material.Switcher => (.32f, 0f),
+            _ => light ? (.30f, .45f) : (.30f, .35f)
+        };
         using var alpha = opacity < 1 ? ds.CreateLayer(opacity) : null;
-        if (chrome > 0) ds.Shadow(rect, radius, kind == Material.Sheet ? 24 : 16, kind == Material.Sheet ? 12 : 6, .24f * chrome);
+        if (chrome > 0)
+        {
+            bool sheet = kind == Material.Sheet;
+            ds.Shadow(rect, radius, sheet ? 28 : 17, sheet ? 14 : 8, .22f * chrome);
+            ds.Shadow(rect, radius, 5, 2, .12f * chrome);
+        }
         using var shape = CanvasGeometry.CreateRoundedRectangle(ds, rect, radius, radius);
         using var clip = ds.CreateLayer(1, shape);
         if (Opaque)
@@ -55,7 +68,10 @@ internal sealed class Materials : IDisposable
                 {
                     glass.Source1 = body; glass.Source2 = rim;
                     glass.Source1Mapping = glass.Source2Mapping = SamplerCoordinateMapping.Offset;
-                    glass.MaxSamplerOffset = (int)Math.Ceiling(depth * dpi + 2);
+                    glass.MaxSamplerOffset = (int)Math.Ceiling((depth + 1) * dpi + 2);
+                    glass.Properties["Finish"] = new Vector4(light ? 1 : 0, tint, veil, tintMix);
+                    glass.Properties["Light"] = new Vector4((float)Pointer.X * dpi, (float)Pointer.Y * dpi,
+                        Pointer.X >= 0 ? 1 : 0, clear ? 22 : 20);
                     glass.Properties["Bounds"] = new Vector4(rect.Center(), rect.W() / 2, rect.H() / 2) * dpi;
                     glass.Properties["Optics"] = new Vector4(radius * dpi, depth * dpi, saturation, clear ? 1 : 0);
                     glass.Properties["Surface"] = new Vector4(scene.SizeInPixels.Width, scene.SizeInPixels.Height, dpi, chrome);
@@ -67,27 +83,15 @@ internal sealed class Materials : IDisposable
                     glass.Dispose(); glass = null;
                 }
             }
-            if (glass == null) ds.DrawImage(body, new Vector2(rect.X(), rect.Y()), rect);
-            double shade = kind switch
-            {
-                Material.Focus => .035,
-                Material.Sheet => light ? .42 : .36,
-                _ => .30
-            };
-            ds.FillRectangle(rect, light ? White(shade) : Black(shade));
-            if (!clear && kind != Material.Switcher)
-                ds.FillRectangle(rect, light ? Rgb(245, 245, 250, .45) : Rgb(55, 55, 60, .36));
+            if (glass != null) return;
+            // If the GPU rejects a custom effect, keep a legible frosted panel.
+            ds.DrawImage(body, new Vector2(rect.X(), rect.Y()), rect);
+            ds.FillRectangle(rect, light ? White(tint) : Black(tint));
+            ds.FillRectangle(rect, light ? Rgb(250, 250, 255, veil) : Rgb(42, 42, 48, veil));
             if (tintMix > 0) ds.FillRectangle(rect, Black(tintMix * .24));
-            using var sheen = Gradient(ds, rect, White((light ? .19 : .062) * chrome), White(0));
-            ds.FillRectangle(rect, sheen);
         }
-        if (chrome > 0)
-        {
-            using var shine = Gradient(ds, rect, White(.46 * chrome), White(.045 * chrome));
-            ds.DrawRoundedRectangle(rect.Inset(.55), radius, radius, shine, 1.05f);
-            using var line = Gradient(ds, rect, White(.23 * chrome), Black(.06 * chrome));
-            ds.DrawRoundedRectangle(rect.Inset(1.25), radius, radius, line, .6f);
-        }
+        using var shine = Gradient(ds, rect, White(.48 * chrome), White(.08 * chrome));
+        ds.DrawRoundedRectangle(rect.Inset(.5), radius, radius, shine, 1);
     }
 
     public void Dispose()

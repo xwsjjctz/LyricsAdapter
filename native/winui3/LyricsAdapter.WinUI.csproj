@@ -72,6 +72,7 @@
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <Content Include="..\..\assets\app-icon\icon-win.ico" Link="Assets\icon.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\public\source-123pan.png;..\..\public\source-gdrive.png" Link="Assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\swiftui\Sources\LyricsAdapter\Covers\default.webp" Link="Assets\default.webp" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\swiftui\Sources\LyricsAdapter\Covers\wall-background.jpg" Link="Assets\wall-background.jpg" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />

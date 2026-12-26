@@ -22,6 +22,13 @@ internal sealed partial class Scene
     private double? scrollTarget;
     public IReadOnlyList<Song> Visible { get; private set; } = [];
     public readonly HashSet<string> Selection = [];
+    public bool MultiSelect;
+    public bool Selecting => MultiSelect || Selection.Count > 0;
+    public void FinishSelection()
+    {
+        MultiSelect = false;
+        Selection.Clear();
+    }
     public int DropIndex = -1;
     public Rect LocateArea, ImportArea, SelectArea;
     public Rect Thumb;
@@ -36,7 +43,7 @@ internal sealed partial class Scene
     public void Refresh(bool deselect = true)
     {
         Visible = library.View.Filtered().ToArray();
-        if (deselect) Selection.Clear();
+        if (deselect) FinishSelection();
         songs.Clear(); shelves.Clear();
         scrollTarget = null; flight = null;
     }
@@ -66,7 +73,7 @@ internal sealed partial class Scene
         flight = null;
         if (sidebar && P.List && l.Sidebar > 0)
         {
-            sidebarOffset = Clamp(sidebarOffset + amount, 0, Max(0, library.Shelves.Count() * 56 + 218 - l.Height));
+            sidebarOffset = Clamp(sidebarOffset + amount, 0, Max(0, library.VisibleShelves.Count() * 56 + 218 - l.Height));
             return;
         }
         scrollTarget = Clamp((scrollTarget ?? library.View.Scroll) + amount, 0, MaxScroll);
@@ -76,7 +83,7 @@ internal sealed partial class Scene
         scrollTarget = null; flight = null;
         library.View.Scroll = Clamp(library.View.Scroll + delta * MaxScroll / Max(1, l.Height - (P.List ? l.RowsTop : 0) - Thumb.Height), 0, MaxScroll);
     }
-    private double Range() => Max(0, P.List ? Visible.Count * Layout.Row + l.RowsTop + (Selection.Count > 0 ? 174 : 102) - l.Height : wall.Height - l.Height);
+    private double Range() => Max(0, P.List ? Visible.Count * Layout.Row + l.RowsTop + (Selecting ? 174 : 102) - l.Height : wall.Height - l.Height);
     private void DrawLibrary(CanvasDrawingSession ds)
     {
         songs.Clear(); shelves.Clear();
@@ -110,9 +117,9 @@ internal sealed partial class Scene
             ds.Label(local ? Tr("拖入 MP3、FLAC 或音乐文件夹", "Drop MP3, FLAC or a folder here") : shelf.Label(P.English),
                 Box(x, y + 19, 340, 28), 14, Ink(P.Light, .6), 400, CanvasHorizontalAlignment.Center);
             ImportArea = Box(x, y + 70, 150, 38);
-            ds.FillRoundedRectangle(ImportArea, 19, 19, Blue);
+            ds.FillRoundedRectangle(ImportArea, 19, 19, ThemeAccent(P.Light));
             ds.Label(shelf.Search != "" ? Tr("清空搜索", "Clear search") : local ? Tr("导入音乐", "Import music") : shelf == library.Cloud ?
-                Tr("连接云端", "Connect") : Tr("搜索歌曲", "Find music"), ImportArea, 14, White(), 600, CanvasHorizontalAlignment.Center);
+                Tr("连接云端", "Connect") : Tr("搜索歌曲", "Find music"), ImportArea, 14, Ink(!P.Light), 600, CanvasHorizontalAlignment.Center);
         }
         if (MaxScroll > 0 && Pointer.X >= 0)
         {
@@ -122,7 +129,7 @@ internal sealed partial class Scene
             ds.FillRoundedRectangle(Thumb, 3.5f, 3.5f, Ink(P.Light, .36));
         }
         if (Track != null && !songs.Any(x => Visible[x.Index].Id == Track.Id && x.Area.MidY() < (Track == null ? l.Height : l.Height - 80))
-            && Selection.Count == 0)
+            && !Selecting)
         {
             LocateArea = Box(l.Width - 38, l.Height - 119, 40, 40);
             ds.FillCircle(LocateArea.Center(), 20, Rgb(36, 36, 41, .86));
@@ -140,7 +147,7 @@ internal sealed partial class Scene
             using var clip = ds.CreateLayer(1, new Rect(0, 38, l.Sidebar, l.Height - 38));
             double y = 50 - sidebarOffset;
             int index = 0;
-            foreach (var s in library.Shelves)
+            foreach (var s in library.VisibleShelves)
             {
                 if (index == 0 || index == 3)
                 {
@@ -153,7 +160,8 @@ internal sealed partial class Scene
                 shelves.Add((r, s));
                 bool active = library.View == s;
                 if (active || r.Contains(Pointer))
-                    ds.FillRoundedRectangle(r, 8, 8, active ? Rgb(10, 132, 255, P.Light ? .12 : .2) : Ink(P.Light, .05));
+                    ds.FillRoundedRectangle(r, 6, 6, Ink(P.Light, active ? .08 : .05));
+                if (active) ds.FillRoundedRectangle(r.X(), r.MidY() - 8, 3, 16, 1.5f, 1.5f, ThemeAccent(P.Light));
                 if (s.Songs.Count > 0) ds.Cover(art.Get(s.Songs[0]), new(18, y + 7, 38, 38), 6);
                 else
                 {
@@ -191,11 +199,11 @@ internal sealed partial class Scene
             if (r.Top > l.Height) break;
             songs.Add((r, i));
             var s = Visible[i];
-            bool current = s.Id == Track?.Id, selected = Selection.Contains(s.Id);
-            if (current || r.Contains(Pointer)) ds.FillRoundedRectangle(r, 8, 8, current ? Blue : Ink(P.Light, .056));
-            else ds.DrawLine(r.X() + 60, r.Bottom.F() - .5f, l.Width - 22, r.Bottom.F() - .5f, Ink(P.Light, .08));
+            bool current = !Selecting && s.Id == Track?.Id, selected = Selection.Contains(s.Id);
+            if (current || r.Contains(Pointer)) ds.FillRoundedRectangle(r, 5, 5, Ink(P.Light, .06));
+            if (current) ds.FillRoundedRectangle(r.X(), r.MidY() - 8, 3, 16, 1.5f, 1.5f, ThemeAccent(P.Light));
             using var alpha = Selection.Count > 0 && !selected ? ds.CreateLayer(.55f) : null;
-            if (selected) ds.DrawRoundedRectangle(r.Inset(1.5), 8, 8, Pink, 3);
+            if (selected) ds.DrawRoundedRectangle(r.Inset(1), 5, 5, ThemeAccent(P.Light), 2);
             var thumb = l.Thumb(i, offset);
             if (flight == null || t > .84)
             {
@@ -203,21 +211,21 @@ internal sealed partial class Scene
                 if (current) Bars(ds, thumb);
             }
             Fields(ds, r, s, current);
-            if (i == DropIndex) ds.DrawLine(r.X(), r.Y(), r.Right.F(), r.Y(), Blue, 3);
+            if (i == DropIndex) ds.DrawLine(r.X(), r.Y(), r.Right.F(), r.Y(), ThemeAccent(P.Light), 3);
         }
     }
     private void Fields(CanvasDrawingSession ds, Rect r, Song? s, bool current)
     {
         bool artist = l.Pane >= 880 && !l.Portrait, album = l.Pane >= 640 && !l.Portrait;
-        bool light = P.Light && !current;
         float x = r.X() + 8 + (s == null && l.Portrait ? 0 : 52);
         double width = r.Right - x - (l.Pane <= 480 ? 68 : 96) - (artist ? 32 : album ? 16 : 0);
         double first = width * (artist ? 40d / 93 : album ? 1.45 / 2.45 : 1);
         float y = r.MidY();
-        var muted = Ink(light, current ? .81 : s == null ? .42 : .55);
+        var muted = Ink(P.Light, s == null ? .48 : .62);
         float size = s == null ? 12 : 14;
         bool extra = !artist && s != null;
-        ds.Label(s?.Title ?? Tr("标题", "Title"), new(x, y - (extra ? 18 : 10), first, 20), size, s == null ? muted : Ink(light, .96), 500);
+        ds.Label(s?.Title ?? Tr("标题", "Title"), new(x, y - (extra ? 18 : 10), first, 20),
+            size, s == null ? muted : current ? ThemeAccent(P.Light) : Ink(P.Light, .96), current ? 600 : 500);
         if (extra) ds.Label(album ? s!.Artist : s!.Subtitle, new(x, y + 2, first, 16), 12, muted, 500);
         double col = x + first + 16;
         if (artist)
@@ -305,12 +313,18 @@ internal sealed partial class Scene
             }
         }
     }
-    private void DrawSelection(CanvasDrawingSession ds)
+    private void DrawSelection(CanvasDrawingSession ds, CanvasRenderTarget background)
     {
         SelectArea = Box(l.Width / 2, l.Height - 141, Min(390, l.Width - 20), 46);
-        ds.FillRoundedRectangle(SelectArea, 20, 20, Rgb(37, 37, 42, .97));
+        fx.Glass(ds, background, SelectArea, 20, Material.Bar, P.Light);
         string[] labels = [$"{Selection.Count} " + Tr("首", "selected"), Tr("全选", "All"), Tr("移除", "Remove"), Tr("完成", "Done")];
+        var remove = Selection.Count > 0 ? ThemeAccent(P.Light) : Ink(P.Light, .35);
         for (int i = 0; i < labels.Length; i++)
-            ds.Label(labels[i], new(SelectArea.X + i * SelectArea.Width / 4, SelectArea.Y, SelectArea.Width / 4, 46), 13, i == 2 ? Pink : White(), 600, CanvasHorizontalAlignment.Center);
+        {
+            var slot = new Rect(SelectArea.X + i * SelectArea.Width / 4, SelectArea.Y, SelectArea.Width / 4, 46);
+            if (i > 0 && (i != 2 || Selection.Count > 0) && slot.Contains(Pointer))
+                ds.FillRoundedRectangle(slot.Inset(5), 14, 14, Ink(P.Light, .08));
+            ds.Label(labels[i], slot, 13, i == 2 ? remove : Ink(P.Light), 600, CanvasHorizontalAlignment.Center);
+        }
     }
 }

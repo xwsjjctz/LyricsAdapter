@@ -22,7 +22,15 @@ internal static class Symbols
     public const string Music = "\uE405", Album = "\uE019", Artist = "\uE01A", Cloud = "\uF15C";
     public const string Online = "\uE64C", Playlist = "\uE03D", Add = "\uE145", Folder = "\uE2C8", Upload = "\uE9FC";
     public const string Locate = "\uE55C", Cards = "\uE991", List = "\uE896", Light = "\uE518", Dark = "\uE51C";
-    public const string Working = "\uE9D0";
+    public const string Working = "\uE9D0", Bolt = "\uEA0B", Arrow = "\uE5CC", Check = "\uE5CA";
+    public const string Tune = "\uE429", Plugin = "\uE87B", Science = "\uEA4B", Keyboard = "\uE312";
+    public const string Drive = "\uF80E", History = "\uE889", Visibility = "\uE8F4", Hidden = "\uE8F5";
+    public const string Import = "\uE02E", AddFolder = "\uE2CC", Select = "\uE6B1", Lyrics = "\uEC0B";
+    public const string Fullscreen = "\uE5D0", Language = "\uE8E2", Info = "\uE88E", Download = "\uE2C0";
+    public const string Wall = "\uE660", ViewList = "\uE8EF", Sync = "\uE627", Reset = "\uF053";
+
+    public const string Login = "\uEA77", Logout = "\uE9BA", Up = "\uE5D8", Refresh = "\uE5D5";
+    public const string ExpandLess = "\uE5CE", Backspace = "\uE14A", Directory = "\uE2C7";
 
     public static FontIcon Icon(string glyph, double size) => new()
     {

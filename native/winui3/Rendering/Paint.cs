@@ -18,6 +18,8 @@ internal static class Paint
     public static Color Black(double alpha = 1) => Rgb(0, 0, 0, alpha);
     public static Color Ink(bool light, double alpha = 1) => light ? Black(alpha) : White(alpha);
     public static Color Blue => Rgb(10, 132, 255);
+    public static Color ThemeAccent(bool light, double alpha = 1) =>
+        light ? Rgb(166, 41, 118, alpha) : Rgb(241, 155, 209, alpha);
     public static Color Pink => Rgb(250, 85, 133);
     public static FontWeight Weight(int value) => new() { Weight = (ushort)value };
     public static string Clock(double secs)

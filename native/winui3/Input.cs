@@ -53,6 +53,15 @@ internal sealed partial class MainWindow
         canvas.PointerWheelChanged += Wheel;
         canvas.PointerPressed += Pressed;
         canvas.PointerMoved += Moved;
+        shade.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) =>
+        {
+            panelPointer = e.GetCurrentPoint(shade).Position;
+            if (scene == null || scene.Reduced || scene.Opaque) return;
+            var p = e.GetCurrentPoint(canvas).Position;
+            if (Abs(scene.PanelPointer.X - p.X) + Abs(scene.PanelPointer.Y - p.Y) < 3) return;
+            scene.PanelPointer = p;
+            Invalidate();
+        }), true);
         canvas.PointerReleased += Released;
         canvas.PointerCanceled += (_, _) => CancelDrag();
         canvas.PointerCaptureLost += (_, _) => CancelDrag();
@@ -156,13 +165,13 @@ internal sealed partial class MainWindow
     private void Click(Point p)
     {
         if (scene == null) return;
-        if (scene.Selection.Count > 0 && !Focusing && scene.SelectArea.Contains(p))
+        if (scene.Selecting && !Focusing && scene.SelectArea.Contains(p))
         {
             switch ((int)(Rendering.Scene.FractionAt(p, scene.SelectArea) * 4))
             {
                 case 1: scene.Selection.UnionWith(scene.Visible.Select(s => s.Id)); break;
-                case 2: Remove(scene.Selection); break;
-                case 3: scene.Selection.Clear(); break;
+                case 2 when scene.Selection.Count > 0: Remove(scene.Selection); break;
+                case 3: scene.FinishSelection(); break;
             }
             return;
         }
@@ -184,7 +193,7 @@ internal sealed partial class MainWindow
         {
             if (lib.View.Search != "") { lib.View.Search = ""; Refresh(); }
             else if (lib.View == lib.Local) Import(false);
-            else if (lib.View == lib.Cloud) Settings(2);
+            else if (lib.View == lib.Cloud) Settings(Section.Cloud);
             else if (lib.View == lib.Online) Online("");
             else Palette(false);
             return;
@@ -193,7 +202,7 @@ internal sealed partial class MainWindow
         int i = scene.SongAt(p);
         if (i < 0) return;
         var s = scene.Visible[i];
-        if (scene.Selection.Count > 0 || Down(VirtualKey.Control))
+        if (scene.Selecting || Down(VirtualKey.Control))
         {
             if (!scene.Selection.Add(s.Id)) scene.Selection.Remove(s.Id);
         }

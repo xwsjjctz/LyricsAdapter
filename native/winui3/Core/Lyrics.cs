@@ -137,7 +137,7 @@ public static partial class Lyrics
         return Normalize(plain.Select((s, i) => new Line(Ms(i * length), Ms((i + 1) * length), s, [], Estimated: true)), duration);
     }
 
-    public static Captions Load(Song song)
+    public static Captions Load(Song song, bool matchSidecars = true)
     {
         Captions? Side(string? file)
         {
@@ -153,13 +153,16 @@ public static partial class Lyrics
         }
         if (Side(song.CaptionFile) is { } preferred) return preferred;
         if (song.Source != Origin.Local) return Captions.Empty;
-        foreach (string ext in new[] { "ttml", "qrc", "yrc" })
-            if (Side(Path.ChangeExtension(song.FilePath, ext)) is { } side) return side;
+        if (matchSidecars)
+        {
+            foreach (string ext in new[] { "ttml", "qrc", "yrc" })
+                if (Side(Path.ChangeExtension(song.FilePath, ext)) is { } side) return side;
+        }
         var cached = song.CachedLyrics ?? [];
         if (cached.Any(l => l.Words.Length > 0)) return new("Electron", cached);
         var embedded = Metadata.Captions(song);
         if (embedded.Lines.Any(l => l.Words.Length > 0)) return embedded;
-        var lrc = Side(Path.ChangeExtension(song.FilePath, "lrc"));
+        var lrc = matchSidecars ? Side(Path.ChangeExtension(song.FilePath, "lrc")) : null;
         if (lrc?.Lines.Any(l => !l.Estimated) == true) return lrc;
         if (cached.Length > 0) return new("Electron", cached);
         return embedded.Lines.Length > 0 ? embedded : lrc ?? Captions.Empty;

@@ -3,7 +3,7 @@ using LyricsAdapter.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Windows.System;
+using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace LyricsAdapter.WinUI;
 
@@ -60,7 +60,7 @@ internal sealed partial class MainWindow
     {
         if (!preview) secrets.Write("drive", next);
     }
-    partial void CloudSettings(StackPanel body, CancellationToken token)
+    partial void CloudSettings(StackPanel body, CancellationToken token, Action<bool> setDirty)
     {
         if (!accountsLoaded)
         {
@@ -69,9 +69,9 @@ internal sealed partial class MainWindow
                 if (!preview)
                 {
                     davAccount = secrets.Read<WebDavAccount>("dav");
-                    if (secrets.Read<DriveAccount>("drive") is { } account)
+                    if (secrets.Read<DriveAccount>("drive") is { } savedDrive)
                     {
-                        drive = new(account, KeepDrive);
+                        drive = new(savedDrive, KeepDrive);
                         usingDrive = davAccount == null;
                     }
                 }
@@ -79,29 +79,96 @@ internal sealed partial class MainWindow
             }
             catch (Exception ex) { Paths.Log("accounts", ex); body.Children.Add(Text(Explain(ex))); return; }
         }
-        var modes = Stack(6, Orientation.Horizontal);
-        modes.Children.Add(Btn("WebDAV", () => { usingDrive = false; Settings(2); }, !usingDrive));
-        modes.Children.Add(Btn("Google Drive", () => { usingDrive = true; Settings(2); }, usingDrive));
-        body.Children.Add(ScrollBox(modes, true));
-        if (usingDrive) DriveSettings(body, token);
-        else DavSettings(body, token);
-        body.Children.Add(Text(preview ? Tr("预览模式不会保存账户。", "Accounts are temporary in preview.") :
-            Tr("凭据由当前 Windows 账户加密。关闭面板会取消扫描。", "Credentials are protected by your Windows account. Close to cancel scanning."), 12, 400, .72));
+        var selector = Stack(6);
+        string label = Tr("云端来源", "Cloud source");
+        var name = Text(label, 12, 400, .78);
+        name.Margin = new(2, 0, 0, 0);
+        selector.Children.Add(name);
+        var source = new ComboBox
+        {
+            Height = 40, HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new(4)
+        };
+        AccentControl(source);
+        AutomationProperties.SetName(source, label);
+        foreach (bool google in new[] { false, true })
+        {
+            var option = Stack(8, Orientation.Horizontal);
+            string text = google ? "Google Drive" : "123Pan";
+            var image = new BitmapImage(new Uri("ms-appx:///Assets/" + (google ? "source-gdrive.png" : "source-123pan.png")));
+            option.Children.Add(new Image { Width = 18, Height = 18, Source = image });
+            option.Children.Add(SingleLine(text));
+            AutomationProperties.SetName(option, text);
+            source.Items.Add(option);
+        }
+        source.SelectedIndex = usingDrive ? 1 : 0;
+        selector.Children.Add(source);
+        body.Children.Add(selector);
+        // Switching sources only changes visibility. The two drafts live as
+        // long as the settings panel, including unsaved password fields.
+        bool davDirty = false, driveDirty = false;
+        var dav = Stack(12);
+        var googleDrive = Stack(16);
+        DavSettings(dav, token, dirty => { davDirty = dirty; setDirty(davDirty || driveDirty); });
+        DriveSettings(googleDrive, token, dirty => { driveDirty = dirty; setDirty(davDirty || driveDirty); });
+        var server = Card(dav, new(16));
+        var account = Card(googleDrive, new(16));
+        var forms = new Grid();
+        forms.Children.Add(server);
+        forms.Children.Add(account);
+        body.Children.Add(forms);
+        void SelectProvider()
+        {
+            usingDrive = source.SelectedIndex == 1;
+            server.Visibility = usingDrive ? Visibility.Collapsed : Visibility.Visible;
+            account.Visibility = usingDrive ? Visibility.Visible : Visibility.Collapsed;
+        }
+        source.SelectionChanged += (_, _) => SelectProvider();
+        SelectProvider();
     }
-    private void DavSettings(StackPanel body, CancellationToken token)
+
+    private void CloudField(Control field)
     {
-        const string preset = "https://dav.123pan.cn/webdav";
+        AccentControl(field);
+        if (field is TextBox text) text.Header = null;
+        if (field is PasswordBox secret) secret.Header = null;
+        field.Height = 42;
+        field.Padding = new(12, 8, 12, 8);
+        field.CornerRadius = new(4);
+    }
+
+    private void DavSettings(StackPanel body, CancellationToken token, Action<bool> dirty)
+    {
+        const string preset = "https://webdav.123pan.cn/webdav";
         var saved = davAccount;
-        var address = Field(Tr("服务器及音乐目录", "Server and folder"), saved?.Address ?? "", "https://example.org/dav/music/");
-        var user = Field(Tr("用户名", "Username"), saved?.Username ?? "");
-        var pass = SecretField(Tr("密码或应用专用密码", "Password or app password"),
-            saved == null ? "" : Tr("已保存，留空继续使用", "Leave blank to retain"));
-        body.Children.Add(Pair(address, Btn(Tr("123 网盘", "123Pan"), () => address.Text = preset)));
-        body.Children.Add(Text(Tr("使用 HTTPS，只有本机地址允许 HTTP。", "Use HTTPS. HTTP is allowed only on localhost."), 12, 400, .67));
-        body.Children.Add(user);
-        body.Children.Add(pass);
-        var status = Text("", 13);
-        var scan = Btn(Tr("连接并同步", "Connect and sync"), () => { }, true);
+        var address = Field(Tr("服务器及音乐目录", "Server and music folder"), saved?.Address ?? "", preset);
+        var user = Field(Tr("账号", "Account"), saved?.Username ?? "", Tr("账号", "Account"));
+        var pass = SecretField(Tr("应用密码", "App password"), saved == null ?
+            Tr("应用密码", "App password") : Tr("已保存，留空继续使用", "Leave blank to retain"));
+        foreach (Control field in new Control[] { address, user, pass })
+        {
+            CloudField(field);
+            body.Children.Add(field);
+        }
+        var unsaved = Text(Tr("有未保存的更改", "Unsaved changes"), 12, 400, .55);
+        unsaved.Visibility = Visibility.Collapsed;
+        void Mark()
+        {
+            bool changed = address.Text != (saved?.Address ?? "") || user.Text != (saved?.Username ?? "") || pass.Password.Length != 0;
+            unsaved.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
+            dirty(changed);
+        }
+        address.TextChanged += (_, _) => Mark();
+        user.TextChanged += (_, _) => Mark();
+        pass.PasswordChanged += (_, _) => Mark();
+        var status = StatusLine();
+        var fill = SheetButton(Tr("使用 123Pan 地址", "Use 123Pan URL"), () => address.Text = preset);
+        fill.Visibility = Visibility.Collapsed;
+        address.GotFocus += (_, _) =>
+        {
+            if (address.Text.Length == 0) fill.Visibility = Visibility.Visible;
+        };
+        address.TextChanged += (_, _) => fill.Visibility = address.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var scan = SheetButton(Tr("测试并保存", "Test and save"), primary: true);
         scan.Click += (_, _) => WithStatus(scan, status, token, async ct =>
         {
             string endpoint = WebDav.Root(address.Text).AbsoluteUri;
@@ -117,71 +184,12 @@ internal sealed partial class MainWindow
             davAccount = account;
             PresentCloud(songs, (key, _) => client.Request(key));
         });
+        var notes = Stack(0);
+        notes.Children.Add(fill);
+        if (saved != null)
+            notes.Children.Add(SheetButton(Tr("忘记账户", "Forget"), () => ForgetCloud(false)));
+        body.Children.Add(Pair(Pair(notes, unsaved), scan));
         body.Children.Add(status);
-        body.Children.Add(saved == null ? scan : Pair(scan, Btn(Tr("忘记账户", "Forget"), () => ForgetCloud(false))));
-    }
-    private void DriveSettings(StackPanel body, CancellationToken token)
-    {
-        var saved = drive?.Account;
-        var id = Field(Tr("桌面应用 OAuth 客户端 ID", "Desktop OAuth client ID"), saved?.ClientId ?? "", "…apps.googleusercontent.com");
-        var secret = SecretField(Tr("客户端密钥", "Client secret"), saved == null ? "" : Tr("留空继续使用已保存的密钥", "Leave blank to retain"));
-        var status = Text("", 13);
-        var connect = Btn(saved == null ? Tr("在浏览器中授权", "Sign in via browser") : Tr("重新授权", "Sign in again"), () => { }, true);
-        connect.Click += (_, _) => WithStatus(connect, status, token, async ct =>
-        {
-            string clientId = id.Text.Trim();
-            string key = secret.Password;
-            if (key.Length == 0 && saved?.ClientId == clientId) key = saved.ClientSecret;
-            var candidate = new Drive(new DriveAccount(clientId, key), KeepDrive);
-            status.Text = Tr("等待 Google Drive 只读授权…", "Waiting for read-only access…");
-            await candidate.SignIn(async url => await Launcher.LaunchUriAsync(url), ct);
-            ct.ThrowIfCancellationRequested();
-            drive?.Retire(); drive = candidate;
-            Settings(2);
-        });
-        body.Children.Add(id); body.Children.Add(secret);
-        body.Children.Add(Text(Tr("仅请求 Google Drive 只读权限。请使用已启用 Drive API 的桌面应用凭据。",
-            "Uses read-only Drive access. Enter desktop credentials with Drive API enabled."), 12, 400, .76));
-        body.Children.Add(saved == null ? connect : Pair(connect, Btn(Tr("断开账户", "Disconnect"), () => ForgetCloud(true))));
-        body.Children.Add(status);
-        if (drive is not { } client || saved == null) return;
-        var folder = Field(Tr("文件夹 ID", "Folder ID"), saved.FolderId);
-        var name = Text(saved.FolderName, 14, 600);
-        body.Children.Add(Pair(name, Btn(Tr("选择文件夹", "Choose folder"), () => DriveFolders(client, [new("root", "Google Drive", true)]))));
-        body.Children.Add(folder);
-        var scan = Btn(Tr("扫描并同步", "Scan and sync"), () => { }, true);
-        scan.Click += (_, _) => WithStatus(scan, status, token, async ct =>
-        {
-            string key = folder.Text.Trim();
-            var songs = await client.Scan(key, ScanProgress(status, ct), ct);
-            ct.ThrowIfCancellationRequested();
-            client.SetFolder(key, key == saved.FolderId ? saved.FolderName : key);
-            PresentCloud(songs, client.Request);
-        });
-        body.Children.Add(scan);
-    }
-    private async void DriveFolders(Drive client, List<CloudEntry> path)
-    {
-        var current = path[^1];
-        var body = Stack();
-        var message = Text(Tr("正在读取文件夹…", "Loading folders…"));
-        body.Children.Add(message);
-        var choose = Btn(Tr("使用此文件夹", "Select this folder"), () =>
-        {
-            try { client.SetFolder(current.Key, current.Name); Settings(2); }
-            catch (Exception ex) { message.Text = Explain(ex); }
-        }, true);
-        var back = Btn(Tr("返回", "Back"), () => { if (path.Count == 1) Settings(2); else DriveFolders(client, path[..^1]); });
-        var token = ShowPanel(current.Name, ScrollBox(body), 474, 540, Pair(back, choose));
-        try
-        {
-            var entries = await client.List(current.Key, token);
-            if (token.IsCancellationRequested) return;
-            foreach (var folder in entries.Where(x => x.Folder && !path.Any(s => s.Key == x.Key)).OrderBy(x => x.Name, CloudFiles.Natural))
-                body.Children.Add(Btn(folder.Name, () => DriveFolders(client, [.. path, folder])));
-            message.Text = body.Children.Count == 1 ? Tr("没有子文件夹", "No subfolders") : "";
-        }
-        catch (Exception ex) { if (!token.IsCancellationRequested) message.Text = Explain(ex); }
     }
     private Progress<int> ScanProgress(TextBlock label, CancellationToken ct) => new(n =>
     {
@@ -212,7 +220,7 @@ internal sealed partial class MainWindow
             if (lib.Cloud.Songs.FirstOrDefault()?.Source == origin) lib.ReplaceRemote(lib.Cloud, []);
             foreach (var key in connections.Keys.Where(key => key != lib.Current?.Remote?.Connection &&
                 key != lib.Cloud.Songs.FirstOrDefault()?.Remote?.Connection).ToArray()) connections.Remove(key);
-            Refresh(); Settings(2);
+            Refresh(); Settings(Section.Cloud);
         }
         catch (Exception ex) { Notify(Explain(ex)); }
     }

@@ -12,6 +12,8 @@ using static System.Math;
 
 namespace LyricsAdapter.WinUI.Rendering;
 
+internal enum SheetKind { Default, Palette, Settings }
+
 internal sealed partial class Scene : IDisposable
 {
     private readonly Library library;
@@ -32,9 +34,11 @@ internal sealed partial class Scene : IDisposable
     private Rect cover;
     public readonly FocusMotion Focus = new();
     public bool Reduced, Opaque, Dragging;
-    public Point Pointer = new(-100, -100);
+    public Point Pointer = new(-100, -100), PanelPointer = new(-100, -100);
     public Rect Panel;
     public bool Switching;
+    public float PanelOpacity = 1;
+    public SheetKind Sheet;
     public string Status = "";
     public double StatusUntil, ControlsUntil;
     public bool NeedsFrame { get; private set; }
@@ -69,6 +73,7 @@ internal sealed partial class Scene : IDisposable
             flight = null;
         }
         fx.Opaque = Opaque;
+        fx.Pointer = Reduced ? new(-1, -1) : Pointer;
         double p = Track == null ? 0 : Focus.Fraction(now);
         bool moving = Focus.Moving(now);
         bool show = Focus.Open && (ControlsUntil > now || Dragging);
@@ -95,7 +100,7 @@ internal sealed partial class Scene : IDisposable
                 }
                 if (p > 0) DrawFocus(draw, p);
             }
-            if (Selection.Count > 0 && p <= 0) DrawSelection(draw);
+            if (Selecting && p <= 0) DrawSelection(draw, scene);
         }
         ds.DrawImage(output);
         if (Track != null && p > 0 && controls > 0)
@@ -112,8 +117,12 @@ internal sealed partial class Scene : IDisposable
         }
         if (Panel.Width > 0)
         {
-            ds.FillRectangle(l.Screen, Black(Switching ? .28 : .19));
-            fx.Glass(ds, output, Panel, Switching ? 32 : 23, Switching ? Material.Switcher : Material.Sheet, P.Light);
+            NeedsFrame |= PanelOpacity < 1;
+            double dim = Sheet switch { SheetKind.Settings => .30, SheetKind.Palette => .18, _ => Switching ? .28 : .19 };
+            ds.FillRectangle(l.Screen, Black(dim * PanelOpacity));
+            float radius = Sheet != SheetKind.Default || Switching ? 8 : 23;
+            if (!Reduced) fx.Pointer = PanelPointer;
+            fx.Glass(ds, output, Panel, radius, Switching ? Material.Switcher : Material.Sheet, P.Light, PanelOpacity);
         }
         if (now < StatusUntil && Status.Length > 0)
         {
