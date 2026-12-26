@@ -2,6 +2,7 @@
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
+using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Windows.Foundation;
@@ -63,6 +64,51 @@ internal static class Paint
         using var fmt = Format(size, weight, align, font);
         ds.DrawText(value, rect, color, fmt);
     }
+    // Match the diagonal inset of the old circular radius. Glass.hlsl uses
+    // the same extent for the x³ + y³ = 1 corner and its optical normal.
+    public static float CornerExtent(Rect box, float radius) =>
+        Math.Min(1.419748f * radius, Math.Min(box.W(), box.H()) * .5f);
+
+    public static CanvasGeometry PanelShape(ICanvasResourceCreator device, Rect box, float radius)
+    {
+        float r = CornerExtent(box, radius);
+        if (r < .01f) return CanvasGeometry.CreateRectangle(device, box);
+        using var path = new CanvasPathBuilder(device);
+        // Two mirrored cubics per corner. The first three points are
+        // collinear at each straight edge (zero curvature). At the diagonal
+        // the halves share a tangent and the same curvature by reflection.
+        const float mid = .793700526f; // cube root of 1/2
+        const float inner = 2 * mid - 1;
+        const float outer = inner - 6 * (1 - mid) * (1 - mid) / mid;
+        void Corner(Vector2 origin, Vector2 a, Vector2 b)
+        {
+            path.AddLine(origin + a);
+            path.AddCubicBezier(origin + a + outer * b, origin + a + inner * b, origin + mid * (a + b));
+            path.AddCubicBezier(origin + b + inner * a, origin + b + outer * a, origin + b);
+        }
+        float left = box.X() + r, top = box.Y() + r;
+        float right = box.Right.F() - r, bottom = box.Bottom.F() - r;
+        Vector2 x = new(r, 0), y = new(0, r);
+        path.BeginFigure(new Vector2(left, box.Y()));
+        Corner(new(right, top), -y, x);
+        Corner(new(right, bottom), x, y);
+        Corner(new(left, bottom), y, -x);
+        Corner(new(left, top), -x, -y);
+        path.EndFigure(CanvasFigureLoop.Closed);
+        return CanvasGeometry.CreatePath(path);
+    }
+
+    public static void SoftShadow(this CanvasDrawingSession ds, CanvasGeometry shape, Rect bounds,
+        float blur, float offset, float opacity)
+    {
+        if (opacity <= 0) return;
+        using var mask = new CanvasCommandList(ds);
+        using (var draw = mask.CreateDrawingSession()) draw.FillGeometry(shape, Black(opacity));
+        using var soft = new GaussianBlurEffect { Source = mask, BlurAmount = blur, Optimization = EffectOptimization.Speed };
+        var area = bounds.Inset(-3 * blur);
+        ds.DrawImage(soft, new Vector2(area.X(), area.Y() + offset), area);
+    }
+
     public static void Shadow(this CanvasDrawingSession ds, Rect rect, float radius, float width, float offset, float opacity)
     {
         // Spreading contours approximate a soft outer shadow without a full-window

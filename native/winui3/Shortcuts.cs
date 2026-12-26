@@ -268,9 +268,9 @@ internal sealed partial class MainWindow
         if (!cmd.Repeat && e.KeyStatus.WasKeyDown) return;
         switch (cmd.Id)
         {
-            case "playPause": player.Toggle(); break;
-            case "skipBackward": player.Step(-1); break;
-            case "skipForward": player.Step(1); break;
+            case "playPause": ActivateTransport("play"); break;
+            case "skipBackward": ActivateTransport("previous"); break;
+            case "skipForward": ActivateTransport("next"); break;
             case "seekBackward5s": player.Seek(player.Position - 5); break;
             case "seekForward5s": player.Seek(player.Position + 5); break;
             case "seekBackward30s": player.Seek(player.Position - 30); break;
@@ -279,8 +279,8 @@ internal sealed partial class MainWindow
             case "volumeDown": player.SetVolume(Pref.Volume - .01); break;
             case "volumeUp10": player.SetVolume(Pref.Volume + .1); break;
             case "volumeDown10": player.SetVolume(Pref.Volume - .1); break;
-            case "toggleMute": player.ToggleMute(); break;
-            case "togglePlaybackMode": player.Mode(); break;
+            case "toggleMute": ActivateTransport("mute"); break;
+            case "togglePlaybackMode": ActivateTransport("mode"); break;
             case "toggleFocusMode": ToggleFocus(); break;
             case "importMusic": Import(false); break;
             case "importFolder": Import(true); break;

@@ -2,9 +2,11 @@
 using LyricsAdapter.Core;
 using LyricsAdapter.WinUI.Rendering;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Microsoft.UI.Xaml.Input;
@@ -93,7 +95,14 @@ internal sealed partial class MainWindow
         double top = floating ? Layout.Height * .14 : (Layout.Height - shell.Height) / 2 - (switching ? 46 : 0);
         shell.Margin = new(0, top, 0, 0);
         panelFrame = new((Layout.Width - shell.Width) / 2, top, shell.Width, shell.Height);
-        scene.Switching = cycleShelf != null;
+        scene.Switching = switching;
+        // Apply the same unscaled contour to the foreground. XAML scales
+        // this clip with the shell as the Win2D background opens.
+        var visual = ElementCompositionPreview.GetElementVisual(shell);
+        var compositor = visual.Compositor;
+        using var outline = PanelShape(canvas, new(0, 0, shell.Width, shell.Height), scene.PanelRadius);
+        var geometry = compositor.CreatePathGeometry(new CompositionPath(outline));
+        visual.Clip = compositor.CreateGeometricClip(geometry);
         scene.Sheet = sheet;
         PlacePanel(Now);
     }
@@ -147,8 +156,7 @@ internal sealed partial class MainWindow
         {
             Padding = new(19, 13, 19, 16),
             RowSpacing = 8,
-            Background = new SolidColorBrush(Colors.Transparent),
-            CornerRadius = new(22)
+            Background = new SolidColorBrush(Colors.Transparent)
         };
         shell.RowDefinitions.Add(new() { Height = GridLength.Auto });
         shell.RowDefinitions.Add(new() { Height = GridLength.Auto });
@@ -239,7 +247,7 @@ internal sealed partial class MainWindow
         }
         var hint = SingleLine(Tr("松开 Ctrl 确认 · Shift 反向 · Esc 取消", "Release Ctrl to switch · Shift reverses · Esc cancels"), 11, 400, .58);
         hint.TextAlignment = TextAlignment.Center;
-        var shell = new Grid { CornerRadius = new(28), Background = ClearBrush(), Padding = new(13, 16, 13, 10), RowSpacing = 10 };
+        var shell = new Grid { Background = ClearBrush(), Padding = new(13, 16, 13, 10), RowSpacing = 10 };
         shell.RowDefinitions.Add(new());
         shell.RowDefinitions.Add(new() { Height = GridLength.Auto });
         shell.Children.Add(scroll);

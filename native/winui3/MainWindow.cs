@@ -232,6 +232,25 @@ internal sealed partial class MainWindow : Window
         UpdateCaption(light);
         FocusCanvas();
     }
+    private void TransportFeedback(string id, bool? pressed)
+    {
+        if (closed || scene == null || scene.Reduced || !Focusing || !Layout.Portrait) return;
+        scene.AnimateIcon(id, pressed, Now);
+        timer.Interval = TimeSpan.FromMilliseconds(16);
+        Invalidate();
+    }
+    private void ActivateTransport(string id)
+    {
+        TransportFeedback(id, null);
+        switch (id)
+        {
+            case "play": player.Toggle(); break;
+            case "previous": player.Step(-1); break;
+            case "next": player.Step(1); break;
+            case "mute": player.ToggleMute(); break;
+            case "mode": player.Mode(); break;
+        }
+    }
     private void SyncTargets()
     {
         if (scene == null || closed) return;
@@ -267,18 +286,9 @@ internal sealed partial class MainWindow : Window
                 };
                 button.GotFocus += (_, _) => { if (button.FocusState == FocusState.Keyboard) Hold(true); };
                 button.LostFocus += (_, _) => Hold(false);
-                button.Click += (_, _) =>
-                {
-                    switch (id)
-                    {
-                        case "play": player.Toggle(); break;
-                        case "previous": player.Step(-1); break;
-                        case "next": player.Step(1); break;
-                        case "mute": player.ToggleMute(); break;
-                        case "mode": player.Mode(); break;
-                    }
-                    Wake();
-                };
+                button.RegisterPropertyChangedCallback(Button.IsPressedProperty,
+                    (_, _) => TransportFeedback(id, button.IsPressed));
+                button.Click += (_, _) => { ActivateTransport(id); Wake(); };
                 transport.Children.Add(button);
                 targets[id] = button;
             }

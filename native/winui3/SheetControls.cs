@@ -38,7 +38,7 @@ internal sealed partial class MainWindow
     {
         var shell = new Grid
         {
-            Background = ClearBrush(), CornerRadius = new(22),
+            Background = ClearBrush(),
             Padding = new(settings ? 1 : 0), IsTabStop = settings, UseSystemFocusVisuals = false,
             TabFocusNavigation = Microsoft.UI.Xaml.Input.KeyboardNavigationMode.Cycle,
             RequestedTheme = ElementTheme.Default

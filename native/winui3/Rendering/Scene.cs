@@ -56,6 +56,7 @@ internal sealed partial class Scene : IDisposable
         navigation = bar;
     }
     public float PanelScale = 1;
+    public float PanelRadius => Switching ? 28 : 22;
     public bool Switching;
     public float PanelOpacity = 1;
     public SheetKind Sheet;
@@ -96,6 +97,7 @@ internal sealed partial class Scene : IDisposable
         fx.Pointer = Reduced ? new(-1, -1) : Pointer;
         double p = Track == null ? 0 : Focus.Fraction(now);
         bool moving = Focus.Moving(now);
+        if (!Focus.Open || !l.Portrait || Reduced) iconMotion.Clear();
         bool show = Focus.Open && (ControlsUntil > now || Dragging);
         controls = Reduced ? (show ? 1 : 0) : Clamp(controls + (show ? 1 : -1) * dt * 6, 0, 1);
         float z = player.Playing && !Reduced ? 1 : 0;
@@ -137,9 +139,8 @@ internal sealed partial class Scene : IDisposable
             NeedsFrame |= PanelOpacity < 1;
             double dim = Sheet switch { SheetKind.Settings => .18, SheetKind.Palette => .08, _ => Switching ? .26 : .19 };
             ds.FillRectangle(l.Screen, Black(dim * PanelOpacity));
-            float radius = Switching ? 28 : 22;
             if (!Reduced) fx.Pointer = PanelPointer;
-            fx.Glass(ds, output, Panel, radius, Switching ? Material.Switcher : Material.Sheet, P.Light, PanelOpacity);
+            fx.Glass(ds, output, Panel, PanelRadius * PanelScale, Switching ? Material.Switcher : Material.Sheet, P.Light, PanelOpacity);
             if (Sheet == SheetKind.Settings && navigation.Width > 0)
             {
                 // Keep the segmented lens locked to the moving XAML header.
@@ -153,7 +154,8 @@ internal sealed partial class Scene : IDisposable
         if (now < StatusUntil && Status.Length > 0)
         {
             var badge = Box(l.Width / 2, 65, Min(l.Width - 26, Max(210, Status.Length * 14 + 42)), 42);
-            ds.FillRoundedRectangle(badge, 19, 19, Rgb(30, 30, 35, .96));
+            using var outline = PanelShape(ds, badge, 19);
+            ds.FillGeometry(outline, Rgb(30, 30, 35, .96));
             ds.Label(Status, badge.Inset(6), 13, White(), 550, CanvasHorizontalAlignment.Center);
         }
         if (StartupOpacity > 0) Splash(ds);
@@ -192,7 +194,7 @@ internal sealed partial class Scene : IDisposable
         float opacity = glass ? MathF.Pow(Phase(p, .14, .90), 2.2f) : .5f + .5f * Smooth((float)p);
         if (opacity > 0)
         {
-            using var shape = CanvasGeometry.CreateRoundedRectangle(ds, aperture, radius, radius);
+            using var shape = PanelShape(ds, aperture, radius);
             using var clip = ds.CreateLayer(opacity, shape);
             backdrop.Draw(ds, l.Screen, song.Id, art.Backdrop(song), P, now, dt, player.Playing, Reduced,
                 P.Flow && !Reduced ? player.Level(dt) : 0, opacity);
@@ -238,7 +240,9 @@ internal sealed partial class Scene : IDisposable
             ds.Transform = original;
         }
         float corner = (float)Lerp(12, l.Portrait ? 12 : 16 * l.Scale, travel);
-        ds.Shadow(cover, corner, 40 * travel, 20 * travel, .48f * travel);
+        float shadowScale = Math.Clamp(cover.W() / 340, .42f, 1.35f);
+        using var coverShape = CanvasGeometry.CreateRoundedRectangle(ds, cover, corner, corner);
+        ds.SoftShadow(coverShape, cover, 12 * shadowScale, 6 * shadowScale, (l.Portrait ? .16f : .21f) * travel);
         ds.Cover(image, cover, corner, 1, 1 + .10f * Smooth(zoom));
         ds.Transform = matrix;
     }

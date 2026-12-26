@@ -52,15 +52,14 @@ internal sealed class Materials : IDisposable
             _ => (.30f, light ? .26f : .19f)
         };
         using var alpha = opacity < 1 ? ds.CreateLayer(opacity) : null;
-        if (kind == Material.Navigation)
-            ds.Shadow(rect, radius, 4, 1, .10f * chrome);
-        else if (chrome > 0)
+        using var shape = PanelShape(ds, rect, radius);
+        var (blur, offset, alphaShadow) = kind switch
         {
-            bool sheet = kind == Material.Sheet;
-            ds.Shadow(rect, radius, sheet ? 30 : 14, sheet ? 12 : 5, (sheet ? .19f : .105f) * chrome);
-            ds.Shadow(rect, radius, 3, 1.5f, .10f * chrome);
-        }
-        using var shape = CanvasGeometry.CreateRoundedRectangle(ds, rect, radius, radius);
+            Material.Navigation => (2f, 1f, .12f),
+            Material.Sheet => (13f, 9f, .23f),
+            _ => (6f, 4f, .17f)
+        };
+        ds.SoftShadow(shape, rect, blur, offset, alphaShadow * chrome);
         using var clip = ds.CreateLayer(1, shape);
         if (Opaque)
             ds.FillRectangle(rect, light ? Rgb(244, 244, 248) : Rgb(37, 37, 41));
@@ -82,7 +81,7 @@ internal sealed class Materials : IDisposable
                         kind is Material.Focus or Material.Navigation ? 1 : 0);
                     glass.Properties["Segment"] = new Vector4(segment.Center(), segment.W() / 2, segment.H() / 2) * dpi;
                     glass.Properties["Bounds"] = new Vector4(rect.Center(), rect.W() / 2, rect.H() / 2) * dpi;
-                    glass.Properties["Optics"] = new Vector4(radius * dpi, depth * dpi, saturation, clear ? 1 : 0);
+                    glass.Properties["Optics"] = new Vector4(CornerExtent(rect, radius) * dpi, depth * dpi, saturation, clear ? 1 : 0);
                     glass.Properties["Surface"] = new Vector4(scene.SizeInPixels.Width, scene.SizeInPixels.Height, dpi, chrome);
                     ds.DrawImage(glass, new Vector2(rect.X(), rect.Y()), rect);
                 }
@@ -99,9 +98,13 @@ internal sealed class Materials : IDisposable
             ds.FillRectangle(rect, light || kind is Material.Focus or Material.Navigation ? White(veil) : Rgb(65, 65, 74, veil));
             if (tintMix > 0) ds.FillRectangle(rect, Black(tintMix * .24));
         }
-        if (segment.Width > 0) ds.FillRoundedRectangle(segment, 12, 12, Ink(light, .16));
-        using var shine = Gradient(ds, rect, White(.26 * chrome), Black(.06 * chrome));
-        ds.DrawRoundedRectangle(rect.Inset(.5), radius, radius, shine, 1);
+        if (segment.Width > 0)
+        {
+            using var tab = PanelShape(ds, segment, segment.H() / 2);
+            ds.FillGeometry(tab, Ink(light, .16));
+        }
+        using var shine = Gradient(ds, rect, White(.17 * chrome), Black(.045 * chrome));
+        ds.DrawGeometry(shape, shine, 1.5f);
     }
 
     public void Dispose()
