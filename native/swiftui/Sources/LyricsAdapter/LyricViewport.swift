@@ -8,15 +8,17 @@ private struct LyricPosition: Equatable {
     let seek: Int
 }
 
-struct LyricViewport: View {
+struct LyricViewport: View, Equatable {
     @Environment(Player.self) private var player
     let layout: FocusLayout
     let controlsVisible: Bool
     let visible: Bool
 
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.layout == rhs.layout && lhs.controlsVisible == rhs.controlsVisible && lhs.visible == rhs.visible
+    }
+
     var body: some View {
-        let portrait = layout.portrait
-        let height = layout.lyricFrame.height
         Group {
             // MelismaKit 1.2 fixes vertical padding at 0.4em. Keep the native
             // spacing control functional for users who customized it.
@@ -24,20 +26,18 @@ struct LyricViewport: View {
                 MelismaLyrics(layout: layout, visible: visible)
             } else {
                 LegacyLyricViewport(anchor: layout.lyricAnchor)
+                    .mask {
+                        VStack(spacing: 0) {
+                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                                .frame(height: layout.lyricFade.top)
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                .frame(height: layout.lyricFade.bottom)
+                        }
+                    }
             }
         }
         .contentShape(hitRegion, eoFill: true)
-        .mask {
-            let top = min(portrait ? 24.0 : 72.0, height / 4)
-            let bottom = min(portrait ? 36.0 : 72.0, height / 4)
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: top)
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: bottom)
-            }
-        }
     }
 
     // An alpha mask alone cannot exclude an AppKit lyric surface from clicks.

@@ -235,7 +235,7 @@ struct FocusController: View {
                     ModeButton(portrait: true)
                 }.frame(height: 44)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .frame(maxWidth: 480).frame(height: 210)
             .padding(.horizontal, 20).padding(.bottom, 24)
         } else {
@@ -305,7 +305,7 @@ private struct ModeButton: View {
                    symbolBox: portrait ? 26 : nil) {
             player.preferences.mode = mode.next
         }
-        .foregroundStyle(portrait ? Color.white : mode == .order ? Color(nsColor: .secondaryLabelColor) : Color.accentColor)
+        .foregroundStyle(portrait ? Color.primary : mode == .order ? Color(nsColor: .secondaryLabelColor) : Color.accentColor)
     }
 }
 
@@ -329,7 +329,7 @@ private struct SeekBar: View {
                         Spacer()
                         Text("−" + (total - time).timestamp)
                     }
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.55)).frame(height: 18)
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.primary.opacity(0.65)).frame(height: 18)
                 }
             } else if focus {
                 HStack(spacing: 4) {

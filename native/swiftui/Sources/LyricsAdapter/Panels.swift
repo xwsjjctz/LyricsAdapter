@@ -8,14 +8,14 @@ struct PlayerPanel: View {
 
     var body: some View {
         let maxHeight = min(560, size.height * 0.72)
-        let palette = panel == .music || panel == .commands
+        let palette = panel.isPalette
         ZStack(alignment: .top) {
             Color.black.opacity(palette ? 0.18 : 0.24).onTapGesture { player.panel = nil }
             Group {
                 switch panel {
                 case .settings: PlayerSettings(width: min(640, size.width - 32))
                 case .online: OnlineSearchPanel()
-                case .music, .commands:
+                case .music, .commands, .managePlaylists:
                     CommandPaletteView(mode: panel, maxHeight: maxHeight,
                                        shortcutLabel: { player.shortcuts.display(forActionID: $0) })
                 case .credits: CreditsView()

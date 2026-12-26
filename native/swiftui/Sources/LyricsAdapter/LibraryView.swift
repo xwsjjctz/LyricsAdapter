@@ -311,7 +311,9 @@ private struct TrackBrowser: View {
                 if page.list {
                     ForEach(songs.indices, id: \.self) { index in
                         entry(index: index) {
-                            TrackRow(song: songs[index], next: index + 1 < songs.count ? songs[index + 1] : nil,
+                            TrackRow(song: songs[index],
+                                     previous: index > 0 ? songs[index - 1] : nil,
+                                     next: index + 1 < songs.count ? songs[index + 1] : nil,
                                      layout: layout).libraryCue(.row(songs[index].id))
                         }
                     }
@@ -413,6 +415,7 @@ private struct TrackRow: View {
     @Environment(\.libraryColors) private var colors
     @State private var hovered = false
     let song: Track
+    let previous: Track?
     let next: Track?
     let layout: LibraryListLayout
 
@@ -462,7 +465,8 @@ private struct TrackRow: View {
         .buttonStyle(.plain).focusable(false)
         .accessibilityAddTraits(player.selecting && selected ? .isSelected : [])
         .overlay(alignment: .top) {
-            if hovered && !selected {
+            // Only cover a divider, never the previous row's playing or selection highlight.
+            if hovered && !selected && !(previous.map(marked) ?? false) {
                 colors.surface.frame(height: 1).offset(y: -1).allowsHitTesting(false)
             }
         }

@@ -30,6 +30,10 @@ struct FocusLayout: Equatable {
     var lyricAnchor: CGFloat {
         portrait ? 0.1 : 0.46 * contentHeight / max(1, lyricFrame.height)
     }
+    var lyricFade: (top: CGFloat, bottom: CGFloat) {
+        let limit = max(0, lyricFrame.height / 4)
+        return (min(portrait ? 24 : 72, limit), min(portrait ? 36 : 72, limit))
+    }
     var footer: CGRect {
         let width = min(480, size.width - 40)
         return CGRect(x: (size.width - width) / 2, y: size.height - 234, width: width, height: 210)

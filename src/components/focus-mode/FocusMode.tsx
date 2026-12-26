@@ -117,10 +117,13 @@ const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean; pre
   // A minimized or hidden window keeps playing but stops every continuous
   // animation (clock, backdrop, lyrics). Controls still show the real state.
   const isAnimating = isPlaying && windowVisible;
+  // Use the glass transition's two staging frames to position the lyrics at
+  // the engine time. Enabling them at reveal can otherwise cause a second seek.
+  const lyricsActive = isVisible || (preparing && !portrait && hasTrackLyrics(track));
 
   const { activeCurrentTime, realtimeCurrentTimeRef } = useFocusPlaybackClock({
     trackId: track?.id,
-    isVisible,
+    isVisible: lyricsActive,
     currentTime,
     isPlaying: isAnimating,
     getCurrentPlaybackTime,
@@ -276,7 +279,7 @@ const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean; pre
             currentTime={activeCurrentTime}
             currentTimeRef={realtimeCurrentTimeRef}
             isPlaying={isAnimating}
-            isVisible={isVisible}
+            isVisible={lyricsActive}
             useAmlLyrics={focusAmlLyricsEnabled}
             portrait={portrait}
             landscapeAnchor={landscapeAnchor}

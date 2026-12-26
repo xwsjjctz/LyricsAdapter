@@ -59,9 +59,10 @@ enum MelismaFocus {
         config.appearance.inactiveRowOpacity = 1
         config.appearance.compositing.surfaceBlendMode = .normal
 
-        // LyricViewport already masks the edges and the portrait transport.
-        config.effects.topEdgeFadeFraction = 0
-        config.effects.bottomEdgeFadeFraction = 0
+        // Fade in the Metal pass instead of compositing a second full-height mask.
+        let height = max(1, layout.lyricFrame.height)
+        config.effects.topEdgeFadeFraction = layout.lyricFade.top / height
+        config.effects.bottomEdgeFadeFraction = layout.lyricFade.bottom / height
         config.effects.wordFadeWidth = 0.5
         config.effects.forcesLineTiming = !preferences.wordSync
         config.effects.isBlurEnabled = preferences.blurLyrics

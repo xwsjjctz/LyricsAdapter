@@ -124,6 +124,10 @@ struct CommandPaletteView: View {
         ]
     }
 
+    private var manageTitle: String {
+        tr("palette.command.managePlaylists", fallback: "管理歌单显示")
+    }
+
     private var commands: [PaletteAction] {
         let pageGroup = tr("palette.group.pages", fallback: "页面")
         let libraryGroup = tr("palette.group.library", fallback: "曲库")
@@ -144,6 +148,10 @@ struct CommandPaletteView: View {
         ]
         items += sourceActions(group: libraryGroup)
         items += [
+            PaletteAction("playlist.manage", libraryGroup, manageTitle, "eye", "›", keepOpen: true,
+                          keywords: ["playlist", "hide", "show", "隐藏", "显示", "歌单"]) {
+                player.panel = .managePlaylists
+            },
             PaletteAction("library.onlineSearch", libraryGroup,
                           tr("menu.onlineSearch", fallback: "在线搜索"), "magnifyingglass",
                           keywords: ["search", "online", "搜索"]) { player.panel = .online },
@@ -227,6 +235,19 @@ struct CommandPaletteView: View {
     }
 
     private var rows: [PaletteRow] {
+        if mode == .managePlaylists {
+            return player.catalog.playlistShelves.compactMap { shelf in
+                let name = player.catalog.title(shelf)
+                guard trimmedQuery.isEmpty || Self.playlistMatches(name, query: trimmedQuery) else { return nil }
+                let hidden = player.preferences.hiddenPlaylists?.contains(shelf) == true
+                let detail = hidden ? tr("palette.state.hidden", fallback: "已隐藏")
+                                    : tr("palette.state.shown", fallback: "显示中")
+                return PaletteRow(id: "visibility:\(shelf)", section: manageTitle, keepOpen: true,
+                                  content: .command(icon: hidden ? "eye.slash" : "eye", name: name, detail: detail)) {
+                    player.togglePlaylistVisibility(shelf)
+                }
+            }
+        }
         if mode == .commands {
             return commands.map { action in
                 PaletteRow(id: "command:\(action.id)", section: action.group, keepOpen: action.keepOpen,
@@ -242,7 +263,7 @@ struct CommandPaletteView: View {
         let onlineSection = tr("palette.section.online", fallback: "在线音乐")
 
         let query = trimmedQuery
-        let playlistMatches = player.catalog.playlistShelves.filter {
+        let playlistMatches = player.visiblePlaylistShelves.filter {
             query.isEmpty || Self.playlistMatches(player.catalog.title($0), query: query)
         }
         func playlistRow(_ shelf: Shelf) -> PaletteRow {
@@ -351,25 +372,39 @@ struct CommandPaletteView: View {
 
     private var header: some View {
         HStack {
-            PaletteModeControl(labels: [tr("palette.library", fallback: "音乐库"), tr("palette.commands", fallback: "功能")],
-                               selected: mode == .music ? 0 : 1) { player.panel = $0 == 0 ? .music : .commands }
-                .fixedSize()
-                .accessibilityLabel(tr("palette.modeLabel", fallback: "搜索模式"))
-            Spacer()
-            Text(tr("palette.switchMode", fallback: "⇥ 切换模式")).font(.system(size: 11)).foregroundStyle(.tertiary)
+            if mode == .managePlaylists {
+                Button { player.panel = .commands } label: {
+                    Label(tr("palette.commands", fallback: "功能"), systemImage: "chevron.left")
+                }
+                .buttonStyle(.plain).focusable(false)
+                Spacer()
+                Text("Esc").font(.system(size: 11)).foregroundStyle(.tertiary)
+            } else {
+                PaletteModeControl(labels: [tr("palette.library", fallback: "音乐库"), tr("palette.commands", fallback: "功能")],
+                                   selected: mode == .music ? 0 : 1) { player.panel = $0 == 0 ? .music : .commands }
+                    .fixedSize()
+                    .accessibilityLabel(tr("palette.modeLabel", fallback: "搜索模式"))
+                Spacer()
+                Text(tr("palette.switchMode", fallback: "⇥ 切换模式")).font(.system(size: 11)).foregroundStyle(.tertiary)
+            }
         }
         .frame(height: 22).padding(.leading, 12).padding(.trailing, 16).padding(.top, 10)
+    }
+
+    private var searchPrompt: String {
+        switch mode {
+        case .managePlaylists: tr("palette.searchPlaylists", fallback: "搜索歌单")
+        case .music: tr("palette.searchAll", fallback: "搜索歌曲、歌手、专辑或歌单")
+        default: tr("palette.searchCommands", fallback: "搜索功能")
+        }
     }
 
     private var searchField: some View {
         let isEnglish = L10n.resolvedLanguage(for: player.language) == .en
         return HStack(spacing: 10) {
-            Image(playerSymbol: mode == .music ? "magnifyingglass" : "bolt", size: 16, weight: .medium)
+            Image(playerSymbol: mode == .commands ? "bolt" : "magnifyingglass", size: 16, weight: .medium)
                 .foregroundStyle(.secondary).frame(width: 20, height: 20)
-            TextField(mode == .music
-                          ? tr("palette.searchAll", fallback: "搜索歌曲、歌手、专辑或歌单")
-                          : tr("palette.searchCommands", fallback: "搜索功能"),
-                      text: $query)
+            TextField(searchPrompt, text: $query)
                 .font(.system(size: 17)).textFieldStyle(.plain).focused($searching)
                 .onSubmit {
                     let currentRows = rows

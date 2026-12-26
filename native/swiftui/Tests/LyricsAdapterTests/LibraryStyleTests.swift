@@ -32,6 +32,14 @@ final class LibraryStyleTests: XCTestCase {
         XCTAssertEqual(layout(385, 800).durationWidth, 52)
     }
 
+    func testFocusControlContrastFollowsArtworkAndDimming() {
+        let bright = CoverTint(red: 1, green: 1, blue: 1, luminance: 0.8)
+        XCTAssertEqual(bright.controlScheme(opacity: 1, flowing: true), .light)
+        XCTAssertEqual(bright.controlScheme(opacity: 0.4, flowing: true), .dark)
+        XCTAssertEqual(bright.controlScheme(opacity: 1, flowing: false), .dark)
+        XCTAssertEqual(CoverTint.fallback.controlScheme(opacity: 1, flowing: true), .dark)
+    }
+
     func testCoverTintSkipsGreysAndUsesNeighbouringHueOnlyForSingleColour() throws {
         // Device RGB depends on the display profile. The web canvas and sampler use sRGB.
         let rgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))

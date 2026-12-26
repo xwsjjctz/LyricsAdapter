@@ -147,6 +147,7 @@ struct PlayerWindow: View {
               event.window?.attachedSheet == nil else { return false }
         if event.keyCode == 53 {
             if player.cycleChoice != nil { player.cycleChoice = nil }
+            else if player.panel == .managePlaylists { player.panel = .commands }
             else if player.panel != nil { player.panel = nil }
             else if player.selecting { player.endSelection() }
             else if player.focus { player.focus = false }
@@ -163,7 +164,7 @@ struct PlayerWindow: View {
                 player.cycleChoice = nil
                 player.browse(choice)
             } else if cycling || [48, 123, 124, 125, 126].contains(event.keyCode) {
-                let shelves = player.catalog.shelves
+                let shelves = player.visibleShelves
                 guard !shelves.isEmpty else { return true }
                 let current = shelves.firstIndex(of: player.cycleChoice ?? player.shelf) ?? 0
                 let reverse = [123, 126].contains(event.keyCode)
@@ -178,7 +179,7 @@ struct PlayerWindow: View {
         }
         if player.panel != nil {
             if flags.intersection([.command, .control, .option, .shift]).isEmpty,
-               event.keyCode == 48 && (player.panel == .music || player.panel == .commands) {
+               event.keyCode == 48 && player.panel?.isPalette == true {
                 player.panel = player.panel == .music ? .commands : .music
                 return true
             }
@@ -219,7 +220,7 @@ struct PlayerWindow: View {
             player.panel = nil
             player.focus.toggle()
         case .toggleCommandPalette:
-            player.panel = (player.panel == .music || player.panel == .commands) ? nil : .music
+            player.panel = player.panel?.isPalette == true ? nil : .music
         case .focusSearch:
             player.panel = .music
         case .importMusic:

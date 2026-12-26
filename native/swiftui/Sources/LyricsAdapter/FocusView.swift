@@ -22,6 +22,7 @@ struct PlaybackSurface: View {
     let controlsVisible: Bool
     let wake: () -> Void
     let hold: (FocusControlsIdle.Hold, Bool) -> Void
+    @State private var sampledTint: (id: Track.ID, tint: CoverTint)?
     @State private var motion = FocusMotion()
     @State private var moving = false
     @State private var settle: Task<Void, Never>?
@@ -42,8 +43,10 @@ struct PlaybackSurface: View {
                         .zIndex(sharedGlass ? 1 : 0)
                 }
                 if motion.entering || moving {
+                    let tint = sampledTint.flatMap { $0.id == track.id ? $0.tint : nil } ?? .fallback
                     FocusView(track: track, frame: frame, controlsVisible: controlsVisible,
-                              ambientDark: colorScheme == .dark)
+                              ambientDark: colorScheme == .dark, coverTint: tint)
+                        .task(id: track.id) { await sampleCover() }
                         .environment(\.colorScheme, .dark)
                         .frame(width: size.width, height: size.height)
                         .offset(y: frame.drawerY)
@@ -64,8 +67,10 @@ struct PlaybackSurface: View {
                             .position(x: footer.midX, y: footer.midY)
                     }
                     if controlsVisible {
+                        let scheme = tint.controlScheme(opacity: player.preferences.backdropOpacity ?? 1,
+                                                        flowing: player.preferences.flowingBackdrop ?? true)
                         FocusController(portrait: layout.portrait, scale: layout.scale, hold: hold)
-                            .environment(\.colorScheme, .dark)
+                            .environment(\.colorScheme, scheme)
                             .onHover { hold(.hover, $0) }
                             .opacity(frame.controlsOpacity)
                             .transition(.opacity)
@@ -83,6 +88,17 @@ struct PlaybackSurface: View {
         .onChange(of: scenePhase) { if moving { transition(immediate: true) } }
         .onAppear { transition(immediate: true) }
         .onDisappear { settle?.cancel() }
+    }
+
+    private func sampleCover() async {
+        let cached = Artwork.shared.cached(track, pixels: 128)
+            ?? Artwork.shared.cached(track, pixels: 256)
+            ?? Artwork.shared.cached(track, pixels: 512)
+        if let cached {
+            sampledTint = (track.id, CoverTint.sample(cached))
+        } else if let artwork = await Artwork.shared.image(for: track, pixels: 128), !Task.isCancelled {
+            sampledTint = (track.id, CoverTint.sample(artwork))
+        }
     }
 
     private func transition(immediate: Bool) {
@@ -106,24 +122,15 @@ private struct FocusView: View {
     let frame: FocusFrame
     let controlsVisible: Bool
     let ambientDark: Bool
+    let coverTint: CoverTint
     @State private var titleBounds: CGSize = .zero
     @State private var artistWidth: CGFloat = 0
     private var titleHeight: CGFloat { titleBounds.height }
     @State private var zoom = false
     @State private var windowVisible = true
-    @State private var sampledTint: (id: Track.ID, tint: CoverTint)?
 
     private var layout: FocusLayout { frame.layout }
     private var portrait: Bool { layout.portrait }
-    private var coverTint: CoverTint {
-        if let sampledTint, sampledTint.id == track.id { return sampledTint.tint }
-        if let cached = Artwork.shared.cached(track, pixels: 128)
-            ?? Artwork.shared.cached(track, pixels: 256)
-            ?? Artwork.shared.cached(track, pixels: 512) {
-            return CoverTint.sample(cached)
-        }
-        return .fallback
-    }
     private var metadataHeight: CGFloat {
         let title = max(titleHeight, layout.titleSize * 1.2)
         let artist = layout.artistSize * (portrait ? 1.4 : 1.55)
@@ -138,8 +145,11 @@ private struct FocusView: View {
         ZStack(alignment: .topLeading) {
             background
             if !player.lyrics.isEmpty {
+                // Start the lyric clock at installation. Starting it on the first
+                // nonzero alpha would force a seek during the kit's load animation.
                 LyricViewport(layout: layout, controlsVisible: controlsVisible,
-                              visible: windowVisible && player.focus && frame.lyricOpacity > 0)
+                              visible: windowVisible && player.focus)
+                    .equatable()
                     .id(track.id)
                     .frame(width: lyric.width, height: lyric.height)
                     .position(x: lyric.midX, y: lyric.midY)
@@ -171,16 +181,6 @@ private struct FocusView: View {
             if MelismaFocus.enabled {
                 MelismaVisibility(visible: $windowVisible).allowsHitTesting(false)
             }
-        }
-        .task(id: track.id) {
-            if let cached = Artwork.shared.cached(track, pixels: 128)
-                ?? Artwork.shared.cached(track, pixels: 256)
-                ?? Artwork.shared.cached(track, pixels: 512) {
-                sampledTint = (track.id, CoverTint.sample(cached))
-                return
-            }
-            guard let artwork = await Artwork.shared.image(for: track, pixels: 128), !Task.isCancelled else { return }
-            sampledTint = (track.id, CoverTint.sample(artwork))
         }
     }
 

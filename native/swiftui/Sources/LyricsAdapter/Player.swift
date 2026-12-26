@@ -42,6 +42,7 @@ struct Preferences: Codable {
     var lightAppearance: Bool?
     var shortcuts: ShortcutPreferences?
     var language: AppLanguage?
+    var hiddenPlaylists: Set<Shelf>?
 }
 
 /// Optional additions keep the original 0.1 session readable. Never replace an
@@ -110,7 +111,10 @@ struct Session: Codable {
     }
 }
 
-enum Panel { case music, commands, settings, credits, online }
+enum Panel {
+    case music, commands, managePlaylists, settings, credits, online
+    var isPalette: Bool { self == .music || self == .commands || self == .managePlaylists }
+}
 
 @MainActor @Observable final class Player: NSObject, AVAudioPlayerDelegate {
     private(set) var catalog = Catalog()
@@ -223,7 +227,7 @@ enum Panel { case music, commands, settings, credits, online }
                 L10n.currentLanguage = preferences.language ?? .system
                 shelf = saved.shelf ?? .source(saved.library)
                 if shelf.isRemote { shelf = .source(.local) }
-                if !catalog.shelves.contains(shelf) { shelf = .source(.local) }
+                if !visibleShelves.contains(shelf) { shelf = .source(.local) }
                 filters = (saved.filters ?? [:]).filter { !$0.key.isRemote && catalog.shelves.contains($0.key) }
                 let localIDs = Set(local.map(\.id))
                 captionChoices = (saved.captions ?? [:]).filter { localIDs.contains($0.key) }
@@ -283,6 +287,22 @@ enum Panel { case music, commands, settings, credits, online }
     @ObservationIgnored private var downloading: Task<Void, Never>?
     private(set) var downloadProgress: Double?
     var editing: Track?
+
+    // Keep the full catalog available to playback, locate and visibility management.
+    var visiblePlaylistShelves: [Shelf] {
+        let hidden = preferences.hiddenPlaylists ?? []
+        return catalog.playlistShelves.filter { !hidden.contains($0) }
+    }
+    var visibleShelves: [Shelf] { catalog.libraryShelves + visiblePlaylistShelves }
+
+    func togglePlaylistVisibility(_ item: Shelf) {
+        guard catalog.playlistShelves.contains(item) else { return }
+        var hidden = preferences.hiddenPlaylists ?? []
+        if !hidden.insert(item).inserted { hidden.remove(item) }
+        preferences.hiddenPlaylists = hidden.isEmpty ? nil : hidden
+        if cycleChoice == item { cycleChoice = nil }
+        save()
+    }
 
     private(set) var playlistRevision = 0
     func retryPlaylistSongs() { playlistRevision += 1 }

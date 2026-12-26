@@ -138,6 +138,10 @@
 "palette.group.playback" = "播放";
 "palette.group.appearance" = "外观";
 "palette.group.settings" = "设置";
+"palette.command.managePlaylists" = "管理歌单显示";
+"palette.state.hidden" = "已隐藏";
+"palette.state.shown" = "显示中";
+"palette.searchPlaylists" = "搜索歌单";
 "palette.command.switchToLocal" = "切换到本地";
 "palette.command.switchToCloud" = "切换到云端";
 "palette.command.switchToOnline" = "切换到在线";

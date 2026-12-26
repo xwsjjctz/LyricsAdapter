@@ -13,12 +13,12 @@ struct CollectionSidebar: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
+                LazyVStack(alignment: .leading, spacing: 2) {
                     section("音乐库", shelves: player.catalog.libraryShelves)
                     PlaylistFailures()
-                    if !player.catalog.playlistShelves.isEmpty {
-                        section("歌单", shelves: player.catalog.playlistShelves)
-                            .padding(.top, 20)
+                    let playlists = player.visiblePlaylistShelves
+                    if !playlists.isEmpty {
+                        section("歌单", shelves: playlists, headerInset: 20)
                     }
                 }
                 .padding(.horizontal, min(14, max(8, width * 0.01))).padding(.vertical, 14)
@@ -33,7 +33,7 @@ struct CollectionSidebar: View {
         .overlay(alignment: .trailing) { colors.divider.frame(width: 1) }
     }
 
-    private func section(_ title: String, shelves: [Shelf]) -> some View {
+    private func section(_ title: String, shelves: [Shelf], headerInset: CGFloat = 0) -> some View {
         Section {
             ForEach(shelves, id: \.self) { shelf in
                 let active = player.shelf == shelf
@@ -66,8 +66,10 @@ struct CollectionSidebar: View {
                 .id(shelf)
             }
         } header: {
+            // Section modifiers in a lazy stack can propagate to every row.
             Text(title).font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(colors.secondary).padding(.horizontal, 8).padding(.bottom, 4)
+                .foregroundStyle(colors.secondary).padding(.horizontal, 8)
+                .padding(.top, headerInset).padding(.bottom, 4)
         }
     }
 }
@@ -124,7 +126,7 @@ struct CollectionHeading: View {
             if landscape { label }
             else {
                 IconMenu {
-                    player.catalog.shelves.map { shelf in
+                    player.visibleShelves.map { shelf in
                         IconMenuEntry(title: "\(player.catalog.title(shelf))  \(player.catalog.subtitle(shelf))",
                                       image: ShelfArtwork.menuImage(shelf, catalog: player.catalog),
                                       selected: player.shelf == shelf) { player.browse(shelf) }
@@ -141,7 +143,7 @@ struct CollectionHeading: View {
                 .focusable(false)
                 .accessibilityLabel("\(title)，切换音乐来源")
                 .task(id: player.playlistRevision) {
-                    // Portrait has no sidebar to warm thumbnails for the native menu.
+                    // Warm all thumbnails so restoring a hidden playlist also restores its menu icon.
                     for shelf in player.catalog.shelves {
                         guard !Task.isCancelled else { return }
                         if case let .provider(id) = shelf, let url = player.catalog.providers[id]?.info.coverURL {
@@ -235,7 +237,7 @@ struct ShelfSwitcher: View {
     }
 
     var body: some View {
-        let shelves = player.catalog.shelves
+        let shelves = player.visibleShelves
         // Same artwork bounds as playlistSwitcher.mm, based on the shorter edge.
         let iconSize = min(96, max(56, min(size.width, size.height) * 0.12)).rounded()
         let wellPad: CGFloat = iconSize >= 84 ? 10 : 8

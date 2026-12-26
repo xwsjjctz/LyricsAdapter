@@ -165,7 +165,15 @@ struct CoverTint: Equatable, Sendable {
     let green: CGFloat
     let blue: CGFloat
 
-    static let fallback = Self(red: 0.12, green: 0.12, blue: 0.15)
+    let luminance: Double
+
+    static let fallback = Self(red: 0.12, green: 0.12, blue: 0.15, luminance: 0.12)
+
+    func controlScheme(opacity: Double, flowing: Bool) -> ColorScheme {
+        // The classic artwork has an additional 45% black overlay.
+        let brightness = luminance * opacity * (flowing ? 1 : 0.55)
+        return brightness >= 0.5 ? .light : .dark
+    }
 
     static func sample(_ image: CGImage) -> Self {
         let side = 24
@@ -210,7 +218,10 @@ struct CoverTint: Equatable, Sendable {
         let r = min(1, max(0, luma + (r0 - luma) * boost))
         let g = min(1, max(0, luma + (g0 - luma) * boost))
         let b = min(1, max(0, luma + (b0 - luma) * boost))
-        return Self(red: r, green: g, blue: b)
+        // Use the mean including neutrals, not the saturated hue chosen for glass.
+        // Match electron/ipc/focusGlassHandlers.ts without a second image read.
+        let average = (0.1424 * (avgR + avgB) + 0.7152 * avgG) / avgW
+        return Self(red: r, green: g, blue: b, luminance: average)
     }
 
     func blended(fromDark dark: Bool, progress t: CGFloat) -> NSColor {

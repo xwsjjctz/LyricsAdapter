@@ -19,9 +19,9 @@ struct PortraitSlider: View {
         GeometryReader { proxy in
             let width = max(1, proxy.size.width)
             let amount = min(1, max(0, value))
-            Capsule().fill(.white.opacity(0.24))
+            Capsule().fill(Color.primary.opacity(0.24))
                 .overlay(alignment: .leading) {
-                    Capsule().fill(.white.opacity(active ? 1 : 0.86)).frame(width: width * amount)
+                    Capsule().fill(Color.primary.opacity(active ? 1 : 0.86)).frame(width: width * amount)
                 }
                 .frame(height: active ? 10 : 5)
                 .animation(reduced ? nil : .timingCurve(0.25, 0.1, 0.25, 1, duration: 0.16), value: active)

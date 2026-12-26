@@ -138,6 +138,10 @@
 "palette.group.playback" = "Playback";
 "palette.group.appearance" = "Appearance";
 "palette.group.settings" = "Settings";
+"palette.command.managePlaylists" = "Manage Playlist Visibility";
+"palette.state.hidden" = "Hidden";
+"palette.state.shown" = "Shown";
+"palette.searchPlaylists" = "Search playlists";
 "palette.command.switchToLocal" = "Switch to Local";
 "palette.command.switchToCloud" = "Switch to Cloud";
 "palette.command.switchToOnline" = "Switch to Online";
