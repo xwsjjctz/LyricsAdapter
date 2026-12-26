@@ -536,13 +536,13 @@ struct CommandPaletteView: View {
                 Spacer()
                 Text(count).font(.system(size: 11)).foregroundStyle(.tertiary)
             case let .playlist(shelf):
-                ShelfArtwork(shelf: shelf).frame(width: 28, height: 28).clipShape(.rect(cornerRadius: 6))
+                ShelfArtwork(shelf: shelf).frame(width: 28, height: 28).clipShape(.rect(cornerRadius: 6, style: .continuous))
                 Text(player.catalog.title(shelf)).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Spacer()
                 Text("\(player.catalog.count(shelf))").font(.system(size: 11)).foregroundStyle(.tertiary)
             case let .track(track):
                 Cover(track: track, pixels: 128).frame(width: 28, height: 28)
-                    .clipShape(.rect(cornerRadius: 6))
+                    .clipShape(.rect(cornerRadius: 6, style: .continuous))
                 VStack(alignment: .leading, spacing: 0) {
                     Text(track.title).font(.system(size: 13, weight: .medium)).frame(height: 17)
                     let subtitle = [track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -578,11 +578,11 @@ struct CommandPaletteView: View {
     private func iconBadge(_ symbol: String) -> some View {
         Image(playerSymbol: symbol, size: 15)
             .foregroundStyle(.secondary).frame(width: 28, height: 28)
-            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 6))
+            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 6, style: .continuous))
     }
 
     private func onlineCover(_ url: URL?) -> some View {
-        RemoteCover(url: url).frame(width: 28, height: 28).clipShape(.rect(cornerRadius: 6))
+        RemoteCover(url: url).frame(width: 28, height: 28).clipShape(.rect(cornerRadius: 6, style: .continuous))
     }
 
     private func activate(_ row: PaletteRow) {

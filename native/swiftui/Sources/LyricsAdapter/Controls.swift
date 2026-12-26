@@ -105,7 +105,7 @@ struct ControlBar: View {
             } label: {
                 HStack(spacing: 12) {
                     Cover(track: track, pixels: 128)
-                        .clipShape(.rect(cornerRadius: 12))
+                        .clipShape(.rect(cornerRadius: 12, style: .continuous))
                         .frame(width: 44, height: 44)
                     PlaybackLabel(track: track).id(track)
                 }

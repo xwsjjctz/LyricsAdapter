@@ -433,7 +433,7 @@ private struct StartupSplash: View {
 
     var body: some View {
         let iconSize = min(112, max(88, min(size.width, size.height) * 0.12))
-        let iconShape = RoundedRectangle(cornerRadius: iconSize * 0.23, style: .continuous)
+        let iconShape = RoundedRectangle.artworkIcon(edge: iconSize)
         ZStack {
             ZStack {
                 LinearGradient(

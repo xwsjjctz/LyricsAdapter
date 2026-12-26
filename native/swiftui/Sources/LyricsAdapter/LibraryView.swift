@@ -427,7 +427,7 @@ private struct TrackRow: View {
         let selected = marked(song)
         let current = selected && !player.selecting
         let divider = !selected && !hovered && !(next.map(marked) ?? false)
-        let shape = RoundedRectangle(cornerRadius: 8)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return Button { player.activate(song) } label: {
             HStack(spacing: layout.columnGap) {
                 HStack(spacing: LibraryListLayout.coverGap) {

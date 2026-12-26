@@ -16,6 +16,14 @@ enum CloudProviderChoice: String, Codable, CaseIterable, Identifiable, Sendable 
             ?? NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) ?? NSImage()
     }
 
+    @MainActor @ViewBuilder var settingsIcon: some View {
+        let image = icon
+        let edge: CGFloat = 16
+        let content = Image(nsImage: image).resizable().scaledToFit().frame(width: edge, height: edge)
+        if image.isTemplate { content }
+        else { content.clipShape(RoundedRectangle.artworkIcon(edge: edge)) }
+    }
+
     var symbolName: String {
         switch self {
         case .pan123: return "externaldrive.badge.icloud"
@@ -545,7 +553,7 @@ struct CloudSettingsView: View {
         let name = selected.displayName(for: language)
 
         return HStack(spacing: 7) {
-            Image(nsImage: selected.icon).resizable().scaledToFit().frame(width: 16, height: 16)
+            selected.settingsIcon
 
             Text(name)
                 .font(.system(size: 12.5, weight: .medium))
@@ -585,8 +593,7 @@ struct CloudSettingsView: View {
             if state.webdav.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 SettingsCard {
                     HStack(spacing: 8) {
-                        Image(nsImage: CloudProviderChoice.pan123.icon)
-                            .resizable().scaledToFit().frame(width: 16, height: 16)
+                        CloudProviderChoice.pan123.settingsIcon
                         Text(verbatim: CloudSettingsState.pan123PresetURL)
                             .font(.system(size: 11.5, design: .monospaced))
                             .foregroundStyle(.secondary)

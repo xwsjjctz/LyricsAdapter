@@ -162,7 +162,7 @@ private struct FocusView: View {
                 Cover(track: track, pixels: layout.scale > 1.3 ? 1024 : 896)
                     .scaleEffect(zoom ? 1.10 : 1)
                     .frame(width: art.width, height: art.height)
-                    .clipShape(.rect(cornerRadius: 12 + ((portrait ? 12 : 16 * layout.scale) - 12) * frame.travel))
+                    .clipShape(.rect(cornerRadius: 12 + ((portrait ? 12 : 16 * layout.scale) - 12) * frame.travel, style: .continuous))
                     .shadow(color: .black.opacity(0.48 * frame.travel), radius: 40 * frame.travel, y: 20 * frame.travel)
                     .contentShape(Rectangle())
             }

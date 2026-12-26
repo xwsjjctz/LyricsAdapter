@@ -43,7 +43,7 @@ struct CollectionSidebar: View {
                 } label: {
                     HStack(spacing: 10) {
                         ShelfArtwork(shelf: shelf)
-                            .frame(width: edge, height: edge).clipShape(.rect(cornerRadius: 6))
+                            .frame(width: edge, height: edge).clipShape(.rect(cornerRadius: 6, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(player.catalog.title(shelf))
                                 .font(.system(size: 14, weight: active ? .semibold : .medium))
@@ -101,7 +101,7 @@ struct CollectionHeading: View {
             } else {
                 ShelfArtwork(shelf: player.shelf)
                     .frame(width: edge, height: edge)
-                    .clipShape(.rect(cornerRadius: 12))
+                    .clipShape(.rect(cornerRadius: 12, style: .continuous))
             }
             if !landscape {
                 heading.padding(.bottom, 4)
