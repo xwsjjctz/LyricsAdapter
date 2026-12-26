@@ -146,7 +146,7 @@ struct CommandPaletteView: View {
                           tr("menu.onlineSearch", fallback: "在线搜索"), "magnifyingglass",
                           keywords: ["search", "online", "搜索"]) { player.panel = .online },
             PaletteAction("library.importFiles", libraryGroup,
-                          tr("menu.importFiles", fallback: "导入文件"), "plus.square.on.square",
+                          tr("menu.importFiles", fallback: "导入文件"), "plus.rectangle.on.rectangle",
                           shortcutLabel("importMusic"), keywords: ["import", "add", "files", "导入"]) {
                 player.chooseFiles()
             },
@@ -173,19 +173,19 @@ struct CommandPaletteView: View {
         if player.current != nil {
             items += [
                 PaletteAction("playback.locate", playbackGroup,
-                              tr("menu.locateCurrent", fallback: "定位到当前播放"), "scope",
+                              tr("menu.locateCurrent", fallback: "定位到当前播放"), "location.fill",
                               keywords: ["locate", "current", "定位"]) { player.locate() },
                 PaletteAction("playback.focus", playbackGroup,
                               player.focus
                                   ? tr("menu.exitFocus", fallback: "退出专注模式")
                                   : tr("menu.enterFocus", fallback: "进入专注模式"),
-                              "viewfinder", shortcutLabel("toggleFocusMode"),
+                              "arrow.up.left.and.arrow.down.right", shortcutLabel("toggleFocusMode"),
                               keywords: ["focus", "lyrics", "immersive", "专注", "歌词"]) {
                     player.focus.toggle()
                 },
                 PaletteAction("playback.mode", playbackGroup,
                               tr("palette.command.togglePlayMode", fallback: "切换播放顺序"),
-                              player.preferences.mode.symbol,
+                              "repeat",
                               shortcutLabel("togglePlaybackMode"), keepOpen: true,
                               keywords: ["repeat", "shuffle", "mode", "顺序", "循环"]) {
                     player.preferences.mode = player.preferences.mode.next
@@ -202,7 +202,7 @@ struct CommandPaletteView: View {
         items += [
             PaletteAction("appearance.theme", appearanceGroup,
                           tr("settings.appearance.toggle", fallback: "黑白切换"),
-                          light ? "moon.fill" : "sun.max",
+                          light ? "moon" : "sun.max",
                           light ? tr("settings.appearance.light", fallback: "浅色")
                                 : tr("settings.appearance.dark", fallback: "深色"),
                           keepOpen: true,
@@ -386,7 +386,8 @@ struct CommandPaletteView: View {
     private var searchField: some View {
         let isEnglish = L10n.resolvedLanguage(for: player.language) == .en
         return HStack(spacing: 10) {
-            Image(systemName: mode == .music ? "magnifyingglass" : "bolt").foregroundStyle(.secondary)
+            Image(playerSymbol: mode == .music ? "magnifyingglass" : "bolt", size: 16, weight: .medium)
+                .foregroundStyle(.secondary).frame(width: 20, height: 20)
             TextField(mode == .music
                           ? tr("palette.searchAll", fallback: "搜索歌曲、歌手、专辑或歌单")
                           : tr("palette.searchCommands", fallback: "搜索功能"),
@@ -475,11 +476,9 @@ struct CommandPaletteView: View {
                 .buttonStyle(.plain).focusable(false)
 
                 Button(action: add) {
-                    Image(systemName: added ? "checkmark" : "plus")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(added ? Color.accentColor : Color.secondary)
+                    Image(playerSymbol: added ? "checkmark" : "plus", size: 13, weight: .semibold)
+                        .foregroundStyle(.secondary)
                         .frame(width: 26, height: 26)
-                        .background(Color.primary.opacity(added ? 0.10 : 0.06), in: .rect(cornerRadius: 6))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).focusable(false)
@@ -564,7 +563,7 @@ struct CommandPaletteView: View {
     }
 
     private func iconBadge(_ symbol: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 15))
+        Image(playerSymbol: symbol, size: 15)
             .foregroundStyle(.secondary).frame(width: 28, height: 28)
             .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 6))
     }
@@ -588,10 +587,7 @@ struct CommandPaletteView: View {
     }
 
     private var onlinePlaceholder: some View {
-        Image(systemName: "music.note").font(.system(size: 13))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.primary.opacity(0.06))
+        iconBadge("icloud.and.arrow.down")
     }
 
     private func activate(_ row: PaletteRow) {

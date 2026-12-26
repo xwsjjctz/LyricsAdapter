@@ -434,7 +434,7 @@ private struct TrackRow: View {
                 }
                 Group {
                     if player.selecting {
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle").font(.title3)
+                        TrackSelectionMark(selected: selected)
                     } else {
                         Text(song.duration.timestamp).monospacedDigit()
                             .foregroundStyle(current ? Color.white.opacity(0.8) : colors.muted)
@@ -457,6 +457,7 @@ private struct TrackRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusable(false)
+        .accessibilityAddTraits(player.selecting && selected ? .isSelected : [])
         .overlay(alignment: .top) {
             if hovered && !selected {
                 colors.surface.frame(height: 1).offset(y: -1).allowsHitTesting(false)
@@ -518,14 +519,26 @@ private struct GroupBrowser: View {
     }
 }
 
+/// The list and wall share a 22 pt Material Symbols box with an 18 pt circle.
+private struct TrackSelectionMark: View {
+    let selected: Bool
+    var body: some View {
+        Image(systemName: selected ? "checkmark.circle" : "circle")
+            .resizable().fontWeight(.regular)
+            .frame(width: 18, height: 18)
+            .frame(width: 22, height: 22)
+            .accessibilityHidden(true)
+    }
+}
+
 private struct SelectionBadge: View {
     let selected: Bool
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.opacity(selected ? 0 : 0.4)
             if selected { Rectangle().strokeBorder(.pink, lineWidth: 3) }
-            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                .font(.title2).foregroundStyle(.white).shadow(radius: 4).padding(10)
+            TrackSelectionMark(selected: selected)
+                .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 4, y: 1).padding(8)
         }.allowsHitTesting(false)
     }
 }
@@ -593,6 +606,7 @@ private struct Poster: View {
             withAnimation(.easeOut(duration: 0.42)) { hovering = inside }
         }
         .accessibilityLabel("\(player.selecting ? "选择" : "播放") \(track.title) · \(track.artist)")
+        .accessibilityAddTraits(player.selecting && player.selection.contains(track.id) ? .isSelected : [])
     }
 }
 
@@ -663,8 +677,8 @@ private struct LocateCurrentButton: View {
                 Button {
                     player.locate()
                 } label: {
-                    Image(systemName: "location.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                    Image(systemName: "scope")
+                        .resizable().frame(width: 16, height: 16)
                         .foregroundStyle(.primary)
                         .frame(width: 38, height: 38)
                         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

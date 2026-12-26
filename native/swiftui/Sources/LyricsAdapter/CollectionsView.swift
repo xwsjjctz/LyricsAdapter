@@ -135,7 +135,8 @@ struct CollectionHeading: View {
                 } label: {
                     HStack(spacing: 6) {
                         label
-                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .medium))
+                        Image(systemName: "chevron.down").resizable().fontWeight(.medium)
+                            .frame(width: 11, height: 6.5)
                             .foregroundStyle(colors.secondary).frame(width: 22)
                     }
                     .contentShape(Rectangle())
@@ -230,10 +231,11 @@ struct ShelfSwitcher: View {
         let shelves = player.catalog.shelves.filter {
             $0 != .source(.online) || !player.catalog.online.tracks.isEmpty || choice == $0
         }
-        let iconSize = min(88, max(68, (size.width - 140) / 5.5)).rounded()
+        // Same artwork bounds as playlistSwitcher.mm, based on the shorter edge.
+        let iconSize = min(96, max(56, min(size.width, size.height) * 0.12)).rounded()
         let wellPad: CGFloat = iconSize >= 84 ? 10 : 8
         let wellSize = iconSize + wellPad * 2
-        let iconRadius = (iconSize * (20.0 / 88.0)).rounded()
+        let iconRadius: CGFloat = 16
         let wellRadius = iconRadius + 4
         let tileSpacing: CGFloat = iconSize < 78 ? 6 : 8
         let hPadding: CGFloat = 18
@@ -278,7 +280,6 @@ struct ShelfSwitcher: View {
                                     }
                                     tileArtwork(shelf: shelf, first: songs.first,
                                                 iconSize: iconSize, iconRadius: iconRadius)
-                                        .scaleEffect(selected ? 1.04 : 0.96)
                                 }
                                 .frame(width: wellSize, height: wellSize)
 
@@ -370,20 +371,13 @@ struct ShelfSwitcher: View {
     private func tileArtwork(shelf: Shelf, first: Track?, iconSize: CGFloat, iconRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: iconRadius, style: .continuous)
         Group {
-            if let first {
+            if let first, shelf != .source(.local), shelf != .source(.online) {
                 Cover(track: first, pixels: 256)
             } else {
-                ZStack {
-                    LinearGradient(
-                        colors: gradientColors(shelf),
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    Image(systemName: symbol(shelf))
-                        .font(.system(size: iconSize * 0.42, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.95))
-                        .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
-                }
+                Image(playerSymbol: symbol(shelf), size: (iconSize * 0.36).rounded())
+                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(nsColor: .labelColor).opacity(0.09))
             }
         }
         .frame(width: iconSize, height: iconSize)
@@ -402,24 +396,11 @@ struct ShelfSwitcher: View {
         .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
     }
 
-    private func gradientColors(_ shelf: Shelf) -> [Color] {
-        switch shelf {
-        case .source(.local):
-            return [Color(red: 0.29, green: 0.44, blue: 0.65), Color(red: 0.17, green: 0.24, blue: 0.40)]
-        case .source(.cloud):
-            return [Color(red: 0.27, green: 0.66, blue: 0.91), Color(red: 0.13, green: 0.40, blue: 0.72)]
-        case .source(.online):
-            return [Color(red: 0.20, green: 0.72, blue: 0.66), Color(red: 0.12, green: 0.43, blue: 0.49)]
-        default:
-            return [Color(red: 0.76, green: 0.40, blue: 0.58), Color(red: 0.42, green: 0.25, blue: 0.54)]
-        }
-    }
-
     private func symbol(_ shelf: Shelf) -> String {
         switch shelf {
-        case .source(.local): "internaldrive.fill"
-        case .source(.cloud): "cloud.fill"
-        case .source(.online): "network"
+        case .source(.local): "internaldrive"
+        case .source(.cloud): "cloud"
+        case .source(.online): "clock.arrow.circlepath"
         default: "music.note.list"
         }
     }

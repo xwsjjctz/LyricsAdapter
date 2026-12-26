@@ -8,36 +8,85 @@ extension TimeInterval {
     }
 }
 
+// Keep the AppKit symbol's optical insets and point size, just like the
+// NSButton and NSImageView controls in the macOS Electron add-on.
+private extension NSImage {
+    static func playerSymbol(_ name: String, size: CGFloat, weight: NSFont.Weight) -> NSImage? {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: size, weight: weight))
+        image?.isTemplate = true
+        return image
+    }
+}
+
+extension Image {
+    init(playerSymbol name: String, size: CGFloat, weight: NSFont.Weight = .regular) {
+        if let image = NSImage.playerSymbol(name, size: size, weight: weight) {
+            self = Image(nsImage: image).renderingMode(.template)
+        } else {
+            self = Image(systemName: "circle.dashed")
+        }
+    }
+}
+
 struct IconButton: View {
     let symbol: String
     let label: String
     var size: CGFloat = 16
     var side: CGFloat = 32
+    var height: CGFloat?
     var symbolBox: CGFloat?
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             Group {
                 if let symbolBox { PortraitSymbol(name: symbol, size: symbolBox) }
-                else { Image(systemName: symbol).font(.system(size: size, weight: .semibold)) }
+                else { Image(playerSymbol: symbol, size: size, weight: .semibold) }
             }
-            .frame(width: side, height: side).contentShape(Rectangle())
+            .frame(width: side, height: height ?? side).contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusable(false)
         .accessibilityLabel(label)
     }
 }
 
-/// PlaybackSymbols() paints SF Symbols into 80 of 96 pixels in the web
-/// controls. Preserve the same optical padding without rasterizing them.
+/// Match PlaybackSymbols() in focusGlass.mm. SwiftUI's resizable SF Symbols
+/// fit the visible glyph instead of the padded NSImage used by the web mask.
 private struct PortraitSymbol: View {
     let name: String
     let size: CGFloat
 
+    @MainActor private static var masks: [String: CGImage] = [:]
+
+    @MainActor private static func mask(_ name: String) -> CGImage? {
+        if let cached = masks[name] { return cached }
+        guard let symbol = NSImage.playerSymbol(name, size: 20, weight: .semibold),
+              let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 96,
+                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        let scale = 80 / max(symbol.size.width, symbol.size.height)
+        let width = symbol.size.width * scale, height = symbol.size.height * scale
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        context.cgContext.clear(CGRect(x: 0, y: 0, width: 96, height: 96))
+        symbol.draw(in: CGRect(x: (96 - width) / 2, y: (96 - height) / 2, width: width, height: height),
+                    from: .zero, operation: .copy, fraction: 1)
+        let mask = bitmap.cgImage
+        masks[name] = mask
+        return mask
+    }
+
     var body: some View {
-        Image(systemName: name).resizable().scaledToFit().fontWeight(.semibold)
-            .frame(width: size * 5 / 6, height: size * 5 / 6)
-            .frame(width: size, height: size)
+        if let mask = Self.mask(name) {
+            Image(decorative: mask, scale: 1).renderingMode(.template).resizable()
+                .frame(width: size, height: size)
+        } else {
+            Image(systemName: name).resizable().scaledToFit().fontWeight(.semibold)
+                .frame(width: size * 5 / 6, height: size * 5 / 6)
+                .frame(width: size, height: size)
+        }
     }
 }
 
@@ -214,7 +263,7 @@ struct FocusController: View {
         let silent = volumeValue == 0
         return IconButton(symbol: silent ? "speaker.slash.fill" : portrait ? "speaker.wave.1.fill" : "speaker.wave.2.fill",
                           label: silent ? "取消静音" : "静音", size: 17, side: portrait ? 44 : 32,
-                          symbolBox: portrait ? 26 : nil) {
+                          height: portrait ? 44 : 36, symbolBox: portrait ? 26 : nil) {
             player.preferences.muted.toggle()
         }
     }
@@ -228,7 +277,7 @@ private struct Transport: View {
     var body: some View {
         HStack(spacing: large ? 8 : 2) {
             IconButton(symbol: "backward.end.fill", label: "上一首", size: large ? 17 : 16,
-                       side: large ? 36 : compact ? 32 : 30) {
+                       side: large ? 36 : compact ? 32 : 30, height: large ? 36 : 32) {
                 player.step(-1)
             }
             IconButton(symbol: player.playing ? "pause.fill" : "play.fill",
@@ -252,7 +301,8 @@ private struct ModeButton: View {
     var body: some View {
         let mode = player.preferences.mode
         IconButton(symbol: mode.symbol, label: "\(mode.rawValue)，切换到\(mode.next.rawValue)",
-                   size: focus ? 17 : 15, side: portrait ? 44 : 32, symbolBox: portrait ? 26 : nil) {
+                   size: focus ? 17 : 15, side: portrait ? 44 : 32, height: focus ? 36 : nil,
+                   symbolBox: portrait ? 26 : nil) {
             player.preferences.mode = mode.next
         }
         .foregroundStyle(portrait ? Color.white : mode == .order ? Color(nsColor: .secondaryLabelColor) : Color.accentColor)

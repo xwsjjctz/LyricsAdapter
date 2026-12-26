@@ -245,7 +245,9 @@ private struct TitleRegion: View {
                             .frame(width: light.width, height: light.height)
                             .overlay {
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: 7, weight: .bold))
+                                    .resizable().fontWeight(.semibold)
+                                    .frame(width: 5.65, height: 3.275)
+                                    .frame(width: 12, height: 12)
                                     .foregroundStyle(Color(red: 0, green: 32/255, blue: 96/255).opacity(0.75))
                                     .rotationEffect(.degrees(player.focus ? 0 : 180))
                                     .animation(reduced ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.25),
