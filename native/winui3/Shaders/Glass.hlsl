@@ -40,7 +40,9 @@ D2D_PS_ENTRY(main)
     float cosI=sqrt(saturate(1-slope*slope));
     float cosR=sqrt(saturate(1-slope*slope/2.25));
     float bend=.894427*slope*(cosR-cosI/1.5)/max(.001,cosI*cosR+slope*slope/1.5);
-    bend=lerp(bend,edge*edge*edge*edge,Optics.w);
+    // Spread the bend over the shoulder of the bevel. The maximum ray
+    // offset stays within Optics.y, including the clearer focus capsule.
+    bend=lerp(bend,edge*edge,lerp(.30,.72,Optics.w));
     float2 ray=coord-normal*bend*Optics.y;
     // Refract the selected capsule independently of its enclosing glass.
     float tabMask=0, tabEdge=0;
@@ -55,7 +57,7 @@ D2D_PS_ENTRY(main)
     }
     float2 limit=Surface.xy-1;
     float3 body=D2DSampleInputAtPosition(0,clamp(ray,1,limit)).rgb;
-    float clarity=smoothstep(.12,1,edge)*lerp(.60,.88,Optics.w);
+    float clarity=smoothstep(.12,.94,edge)*lerp(.74,.90,Optics.w);
     float3 color=body;
     if (clarity>0)
     {
@@ -79,23 +81,35 @@ D2D_PS_ENTRY(main)
     color=lerp(color,veil,Finish.z);
     color*=1-.24*Finish.w;
 
-    // Directional reflections: two opposing lights with differently shaped
-    // lobes, a travelling glint and the darker inner side of the bevel.
-    float2 delta=(coord-Light.xy)/dpi;
-    float local=Light.z*exp2(-dot(delta,delta)/12500);
-    float vertical=uv.y*.5+.5;
-    float spec=pow(saturate(abs(normal.y)),6)*saturate(.92-.55*uv.x*uv.x);
-    float hair=saturate(.88*dpi+.5-inset);
-    float luminous=Profile.y*Optics.w;
-    float gloss=lerp(.105,.23,Optics.w)*spec+.075*local+.055+.41*luminous*spec;
-    float gleam=hair*gloss+edge*edge*(.013+.027*spec+.02*local+.045*luminous*spec);
-    color=lerp(color,1,Surface.w*gleam);
+    // A narrow surface reflection, a shaded inner wall and a softer band
+    // of transmitted light. All three follow the rounded-corner normal.
+    if (edge>0 && Surface.w>0)
+    {
+        float2 delta=(coord-Light.xy)/dpi;
+        float local=Light.z*exp2(-dot(delta,delta)/9500);
+        float incidence=dot(normal,float2(-.60,-.80));
+        float key=saturate(incidence)*saturate(.75-.27*uv.x-.15*uv.y);
+        float bounce=saturate(-incidence)*saturate(.66+.25*uv.x+.16*uv.y);
+        float spec=key*key+.76*bounce*bounce;
+        float rim=saturate(.96*dpi+.5-inset);
+        float luminous=Profile.y*Optics.w;
+        float glint=.10+.56*spec+.14*local+.10*luminous;
+        float shoulder=1-edge;
+        float shadow=exp2(-120*(shoulder-.20)*(shoulder-.20));
+        float caustic=exp2(-32*(shoulder-.42)*(shoulder-.42));
+        float inner=slope*Surface.w;
+        float brightness=dot(color,float3(.2126,.7152,.0722));
+        color*=1-inner*shadow*(.18+.13*brightness+.055*bounce);
+        float glow=caustic*(.044+.14*spec+.048*local+.025*luminous);
+        color=lerp(color,1,inner*(rim*glint+glow+.075*spec*edge));
+    }
     color=lerp(color,1-light,tabMask*lerp(.15,.105,light));
     color=lerp(color,1,.12*tabEdge*tabEdge);
 
     // Extra player outline: integrate the .5–1.1 pt band over this pixel.
     // Signed opacity fades from white on top to black on the bottom.
     float band=saturate(inset+.5-.5*dpi)-saturate(inset+.5-1.1*dpi);
+    float vertical=uv.y*.5+.5;
     float alpha=vertical<.34 ? lerp(.24,.08,vertical/.34) :
         vertical<.63 ? lerp(.08,.015,(vertical-.34)/.29) : lerp(.015,-.06,(vertical-.63)/.37);
     color=lerp(color,step(0,alpha),abs(alpha)*band*Profile.x*Surface.w);

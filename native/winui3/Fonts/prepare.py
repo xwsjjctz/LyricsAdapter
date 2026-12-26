@@ -27,9 +27,11 @@ TRANSPORT = {
     0xE037: (21, 24), 0xE034: (17, 24),  # play, pause
     0xE044: (24, 20), 0xE045: (24, 20),  # skip
     0xE01F: (24, 13), 0xE020: (24, 13),  # portrait double arrows
-    0xE04D: (22, 24), 0xE050: (24, 18), 0xE04F: (22, 21),
+    0xE050: (24, 19.5), 0xE04F: (21, 20),
     0xE040: (24, 20), 0xE041: (24, 20), 0xE043: (24, 20),
 }
+# The two speakers share a cone. Use the two-wave glyph's scale for both.
+SHARED_SCALE = {0xE04D: 0xE050}
 
 
 def shape_pause(outline, em):
@@ -83,7 +85,7 @@ def prepare():
     filled = instantiateVariableFont(font, {**axes, "FILL": 1, "wght": 550})
     normal = instantiateVariableFont(font, {**axes, "wght": 450})
     em = normal["head"].unitsPerEm
-    for code in TRANSPORT:
+    for code in (*TRANSPORT, *SHARED_SCALE):
         name = normal.getBestCmap()[code]
         outline = filled["glyf"][name]
         if code == 0xE034:
@@ -98,18 +100,25 @@ def prepare():
     # Preserve font metrics for text. The player sizes by visible ink.
     paths = ['<svg xmlns="http://www.w3.org/2000/svg">']
     glyphs = normal.getGlyphSet()
+
+    def ink_bounds(code):
+        pen = BoundsPen(glyphs)
+        glyphs[normal.getBestCmap()[code]].draw(pen)
+        return pen.bounds
+
     for code in sorted(points):
         glyph = glyphs[normal.getBestCmap()[code]]
         # A tenth of a font unit is under 0.005 px at the largest icon size.
         pen = SVGPathPen(glyphs, ntos=lambda n: f"{n:.1f}".removesuffix(".0"))
         transform = (1, 0, 0, -1, -glyph.width / 2, em / 2)
-        if code in TRANSPORT:
-            bounds = BoundsPen(glyphs)
-            glyph.draw(bounds)
-            left, bottom, right, top = bounds.bounds
-            width, height = TRANSPORT[code]
-            sx = em * width / (24 * (right - left))
-            sy = em * height / (24 * (top - bottom))
+        reference = SHARED_SCALE.get(code, code)
+        if reference in TRANSPORT:
+            bounds = ink_bounds(code)
+            left, bottom, right, top = bounds
+            x0, y0, x1, y1 = bounds if reference == code else ink_bounds(reference)
+            width, height = TRANSPORT[reference]
+            sx = em * width / (24 * (x1 - x0))
+            sy = em * height / (24 * (y1 - y0))
             # Play's visual centre lies slightly left of its bounding centre.
             offset = em * .055 if code == 0xE037 else 0
             transform = (sx, 0, 0, -sy, offset - sx * (left + right) / 2, sy * (bottom + top) / 2)

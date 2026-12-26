@@ -21,8 +21,39 @@ internal sealed partial class Scene
         VolumePopup = true;
     }
     public void HideVolume() => VolumePopup = false;
-    public double? Preview;
-    public bool EditingVolume;
+    // Measure from the input event, including when the two events fall
+    // between draws. A reversal starts at the current thickness.
+    private readonly record struct SliderPress(double Start, double Release, float From)
+    {
+        private const double Duration = .16;
+        public bool Down => double.IsPositiveInfinity(Release);
+        public bool Moving(double time) => time < (Down ? Start : Release) + Duration;
+        private static float Curve(double elapsed) => Ease(elapsed / Duration, .25, .25, .1);
+        public float At(double time)
+        {
+            float growth = Curve(Min(time, Release) - Start);
+            float height = From + (1 - From) * growth;
+            return time <= Release ? height : height * (1 - Curve(time - Release));
+        }
+        public SliderPress Press(double time) => new(time, double.PositiveInfinity, At(time));
+        // Give even a short tap a visible rise. Only the drawing is delayed.
+        public SliderPress Lift(double time) => Down ? this with { Release = Max(time, Start + .07) } : this;
+    }
+    private SliderPress seekPress, volumePress;
+    public bool EditingVolume => volumePress.Down;
+    public double? Preview { get; private set; }
+    public void BeginSlider(bool volume, double time)
+    {
+        if (volume) volumePress = volumePress.Press(time);
+        else seekPress = seekPress.Press(time);
+    }
+    public void PreviewSeek(Point p) => Preview = FractionAt(p, SeekTrack) * player.Duration;
+    public void EndSlider(double time)
+    {
+        volumePress = volumePress.Lift(time);
+        seekPress = seekPress.Lift(time);
+        Preview = null;
+    }
     private float VolumeProgress => Reduced ? 1 : Ease((now - volumeStart) / .18, .2, .2, .8);
     public Rect VolumeRect => new(l.Bar.Right - 82, l.Bar.Top - 157 + 6 * (1 - VolumeProgress), 44, 149);
     public Rect VolumeTrack => Focus.Open ? l.Portrait
@@ -52,13 +83,14 @@ internal sealed partial class Scene
     {
         get
         {
-            if (Focus.Open) return l.Portrait ? new(l.Footer.X, l.Footer.Y, l.Footer.Width, 32)
+            if (Focus.Open) return l.Portrait ? new(l.Footer.X, l.Footer.Y, l.Footer.Width, 44)
                 : Box(l.Footer.MidX(), l.Footer.Y + 22 * l.Scale, 238 * l.Scale, 18 * l.Scale);
             return l.Width < 560 ? default : new(l.Bar.X + 338, l.Bar.MidY() - 12, Max(22, l.Bar.Width - (l.Width >= 680 ? 460 : 394)), 24);
         }
     }
     public bool SeekHit(Point p) => Track != null && (!Focus.Open || controls > .12f) && SeekTrack.Width > 0 && SeekTrack.Contains(p);
-    public bool VolumeHit(Point p) => Track != null && (Focus.Open ? controls > .12f : VolumePopup) && VolumeTrack.Inset(-5).Contains(p);
+    public bool VolumeHit(Point p) => Track != null && (Focus.Open ? controls > .12f : VolumePopup) &&
+        (Focus.Open && l.Portrait ? VolumeTrack : VolumeTrack.Inset(-5)).Contains(p);
     public static double FractionAt(Point p, Rect r) => Clamp((p.X - r.X) / Max(1, r.Width), 0, 1);
     public IEnumerable<(string Key, Rect Area)> Buttons()
     {
@@ -126,13 +158,15 @@ internal sealed partial class Scene
         }
         ds.DrawTextLayout(text, (float)(r.X - offset), r.Y(), color);
     }
+    private const float PortraitSpeakerSize = 18.5f;
     private void DrawFocusControls(CanvasDrawingSession ds)
     {
         DrawSeek(ds);
         DrawButtons(ds);
         Slider(ds, VolumeTrack, P.Muted ? 0 : P.Volume, true, l.Portrait, true);
         if (l.Portrait)
-            symbols.Draw(ds, Symbols.VolumeUp, new(VolumeTrack.Right + 4, VolumeTrack.Top, 34, 44), 23, White(.86));
+            symbols.Draw(ds, Symbols.VolumeUp, new(VolumeTrack.Right + 4, VolumeTrack.Top, 34, 44),
+                PortraitSpeakerSize, White(.93));
     }
     private void DrawButtons(CanvasDrawingSession ds)
     {
@@ -159,8 +193,8 @@ internal sealed partial class Scene
             };
             float size = key switch
             {
-                "mode" => big ? 21 : lens ? 18 * l.Scale : 15,
-                "mute" => big ? 20 : lens ? 19 * l.Scale : 17,
+                "mode" => big ? 17 : lens ? 18 * l.Scale : 15,
+                "mute" => big ? PortraitSpeakerSize : lens ? 19 * l.Scale : 17,
                 "play" => big ? 47 : lens ? 20 * l.Scale : 16,
                 _ => big ? 34 : lens ? 16 * l.Scale : 15
             };
@@ -194,20 +228,24 @@ internal sealed partial class Scene
         float font = under ? 12 : 10.5f;
         var color = Ink(!Focus.Open && P.Light, under ? .9 : .64);
         const double pad = 7;
-        ds.Label(Clock(time), under ? new Rect(r.X, r.MidY() + 6, 50, 18) : new Rect(r.Left - pad - 36, r.MidY() - 10, 36, 20),
+        ds.Label(Clock(time), under ? new Rect(r.X, r.Bottom, 50, 18) : new Rect(r.Left - pad - 36, r.MidY() - 10, 36, 20),
             font, color, 500, under ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Right);
-        ds.Label(under ? "−" + Clock(Max(0, duration - time)) : Clock(duration), under ? new Rect(r.Right - 50, r.MidY() + 6, 50, 18) : new Rect(r.Right + pad, r.MidY() - 10, 36, 20),
+        ds.Label(under ? "−" + Clock(Max(0, duration - time)) : Clock(duration), under ? new Rect(r.Right - 50, r.Bottom, 50, 18) : new Rect(r.Right + pad, r.MidY() - 10, 36, 20),
             font, color, 500, under ? CanvasHorizontalAlignment.Right : CanvasHorizontalAlignment.Left);
     }
     private void Slider(CanvasDrawingSession ds, Rect rect, double progress, bool focus, bool portrait, bool volume)
     {
-        bool active = volume ? EditingVolume : Preview != null;
+        var press = volume ? volumePress : seekPress;
+        bool active = press.Down;
         bool hover = rect.Contains(Pointer);
-        float h = portrait ? (active ? 10 : 5) : focus ? (active || hover ? 6 : 4) : 4;
+        bool animating = portrait && !Reduced && press.Moving(now);
+        NeedsFrame |= animating;
+        float amount = animating ? press.At(now) : active ? 1 : 0;
+        float h = portrait ? 5 + 5 * amount : focus && (active || hover) ? 6 : 4;
         float x = rect.X(), y = rect.MidY();
         float w = rect.W() * (float)Clamp(progress, 0, 1);
         ds.FillRoundedRectangle(x, y - h / 2, rect.W(), h, h / 2, h / 2, Ink(!focus && P.Light, focus ? .24 : .15));
-        var fill = portrait ? White(.86) : Blue;
+        var fill = portrait ? White(.86 + .14 * amount) : Blue;
         if (w > 0) ds.FillRoundedRectangle(x, y - h / 2, w, h, h / 2, h / 2, fill);
         if (!portrait && rect.W() > 0)
         {

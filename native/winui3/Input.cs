@@ -99,7 +99,7 @@ internal sealed partial class MainWindow
     }
     private void Pressed(object sender, PointerRoutedEventArgs e)
     {
-        if (scene == null || !scene.Ready || PanelOpen) return;
+        if (scene == null || !scene.Ready || PanelOpen || drag != Drag.None) return;
         var pointer = e.GetCurrentPoint(canvas);
         if (!pointer.Properties.IsLeftButtonPressed) return;
         if (scene.VolumePopup && !scene.VolumeRect.Contains(pointer.Position)) { scene.HideVolume(); Invalidate(); }
@@ -107,7 +107,7 @@ internal sealed partial class MainWindow
         moved = false;
         last = start = pointer.Position;
         initial = scene.SongAt(start);
-        if (scene.VolumeHit(start)) { drag = Drag.Volume; scene.EditingVolume = true; }
+        if (scene.VolumeHit(start)) drag = Drag.Volume;
         else if (scene.VolumePopup && scene.VolumeRect.Contains(start)) { e.Handled = true; return; }
         else if (scene.SeekHit(start)) drag = Drag.Seek;
         else if (!Focusing && scene.Thumb.Width > 0 && scene.Thumb.Inset(-4).Contains(start)) drag = Drag.Thumb;
@@ -115,7 +115,12 @@ internal sealed partial class MainWindow
         else drag = Drag.Item;
         canvas.CapturePointer(e.Pointer);
         scene.Dragging = true;
-        if (drag is Drag.Seek or Drag.Volume) UpdateDrag(start);
+        if (drag is Drag.Seek or Drag.Volume)
+        {
+            scene.BeginSlider(drag == Drag.Volume, Now);
+            if (Focusing && Layout.Portrait) timer.Interval = TimeSpan.FromMilliseconds(16);
+            UpdateDrag(start);
+        }
         e.Handled = true;
     }
     private void Moved(object sender, PointerRoutedEventArgs e)
@@ -134,7 +139,7 @@ internal sealed partial class MainWindow
         moved |= Abs(p.X - start.X) + Abs(p.Y - start.Y) > 5;
         switch (drag)
         {
-            case Drag.Seek: scene.Preview = Rendering.Scene.FractionAt(p, scene.SeekTrack) * player.Duration; break;
+            case Drag.Seek: scene.PreviewSeek(p); break;
             case Drag.Volume: player.SetVolume(scene.VolumeAt(p)); break;
             case Drag.Thumb: scene.ScrollThumb(p.Y - last.Y); break;
             case Drag.Scroll when moved:
@@ -147,10 +152,20 @@ internal sealed partial class MainWindow
     }
     private void CancelDrag()
     {
+        bool slider = drag is Drag.Volume or Drag.Seek;
         drag = Drag.None;
         if (scene == null) return;
         if (scene.EditingVolume) volumeUntil = Now + .5;
-        scene.Dragging = false; scene.Preview = null; scene.EditingVolume = false; scene.DropIndex = -1;
+        if (slider)
+        {
+            scene.EndSlider(Now);
+            if (Focusing && Layout.Portrait)
+            {
+                timer.Interval = TimeSpan.FromMilliseconds(16);
+                Wake();
+            }
+        }
+        scene.Dragging = false; scene.DropIndex = -1;
         Invalidate();
     }
     private void Released(object sender, PointerRoutedEventArgs e)

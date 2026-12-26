@@ -36,11 +36,11 @@ internal sealed class Materials : IDisposable
         // keeps large shapes visible. Clear glass has a steeper, narrower lip.
         (float frost, float edge, float depth, float saturation, float width) = kind switch
         {
-            Material.Focus => (3f, 1.5f, 12f, 1.06f, 9f),
-            Material.Sheet => (12f, 5f, 7f, 1.32f, 7f),
-            Material.Switcher => (5f, 2f, 11f, 1.12f, 10f),
-            Material.Navigation => (10f, 4f, 6f, 1.20f, 6f),
-            _ => (9f, 4f, 8f, 1.18f, 8f)
+            Material.Focus => (3f, 1.1f, 12f, 1.06f, 9f),
+            Material.Sheet => (12f, 2.1f, 13f, 1.32f, 10f),
+            Material.Switcher => (5f, 1.4f, 13f, 1.12f, 10f),
+            Material.Navigation => (10f, 2.5f, 6f, 1.20f, 6f),
+            _ => (9f, 1.8f, 12f, 1.18f, 9f)
         };
         float dpi = scene.Dpi / 96;
         (float tint, float veil) = kind switch
@@ -58,7 +58,7 @@ internal sealed class Materials : IDisposable
         {
             bool sheet = kind == Material.Sheet;
             ds.Shadow(rect, radius, sheet ? 30 : 14, sheet ? 12 : 5, (sheet ? .19f : .105f) * chrome);
-            ds.Shadow(rect, radius, 4, 1, .055f * chrome);
+            ds.Shadow(rect, radius, 3, 1.5f, .10f * chrome);
         }
         using var shape = CanvasGeometry.CreateRoundedRectangle(ds, rect, radius, radius);
         using var clip = ds.CreateLayer(1, shape);
