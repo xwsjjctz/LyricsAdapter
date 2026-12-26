@@ -202,27 +202,43 @@ static NSUInteger Utf16IndexForGraphemeCount(NSString* text, NSUInteger count) {
 
 - (void)drawRect:(NSRect)dirtyRect {
   [super drawRect:dirtyRect];
-  if (self.pointerInside || self.lyricText.length == 0) return;
+  NSString* text = self.lyricText;
+  if (self.pointerInside || text.length == 0) return;
 
   NSMutableParagraphStyle* paragraph = [[NSMutableParagraphStyle alloc] init];
   paragraph.alignment = NSTextAlignmentCenter;
   paragraph.lineBreakMode = NSLineBreakByClipping;
 
-  NSDictionary<NSAttributedStringKey, id>* attributes = @{
-    NSFontAttributeName: [NSFont monospacedSystemFontOfSize:14.0
-                                                    weight:NSFontWeightSemibold],
-    NSForegroundColorAttributeName: NSColor.labelColor,
-    NSParagraphStyleAttributeName: paragraph,
-  };
+  // On recent macOS releases, monospacedSystemFontOfSize:weight: can return nil
+  // during background NSStatusItem replicant snapshots. Never build an
+  // NSDictionary literal from nullable AppKit lookups.
+  static NSFont* cachedFont = nil;
+  NSFont* font = cachedFont;
+  if (font == nil) {
+    font = [NSFont monospacedSystemFontOfSize:14.0 weight:NSFontWeightSemibold];
+    if (font == nil) font = [NSFont systemFontOfSize:14.0 weight:NSFontWeightSemibold];
+    if (font == nil) font = [NSFont userFixedPitchFontOfSize:14.0];
+    if (font == nil) font = [NSFont systemFontOfSize:14.0];
+    if (font != nil) cachedFont = font;
+  }
+
+  NSMutableDictionary<NSAttributedStringKey, id>* attributes =
+      [NSMutableDictionary dictionaryWithCapacity:3];
+  if (font != nil) attributes[NSFontAttributeName] = font;
+  NSColor* foreground = NSColor.labelColor ?: NSColor.textColor;
+  if (foreground != nil) attributes[NSForegroundColorAttributeName] = foreground;
+  if (paragraph != nil) attributes[NSParagraphStyleAttributeName] = paragraph;
+
   NSMutableAttributedString* lyric =
-      [[NSMutableAttributedString alloc] initWithString:self.lyricText
+      [[NSMutableAttributedString alloc] initWithString:text
                                              attributes:attributes];
   NSUInteger highlightedLength = Utf16IndexForGraphemeCount(
-      self.lyricText, self.highlightedGraphemes);
-  if (highlightedLength > 0) {
+      text, self.highlightedGraphemes);
+  NSColor* highlightColor = NSColor.systemYellowColor;
+  if (highlightedLength > 0 && highlightColor != nil) {
     [lyric addAttribute:NSForegroundColorAttributeName
-                  value:NSColor.systemYellowColor
-                  range:NSMakeRange(0, MIN(highlightedLength, self.lyricText.length))];
+                  value:highlightColor
+                  range:NSMakeRange(0, MIN(highlightedLength, text.length))];
   }
 
   CGFloat lineHeight = lyric.size.height;

@@ -27,6 +27,32 @@ final class LibraryStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testHiddenPlaylistKeepsPlaybackAndCanBeRestoredAfterRestart() throws {
+        let folder = try workspace()
+        let db = folder.appending(path: "library.sqlite")
+        let session = legacy(folder)
+        try JSONEncoder().encode(session).write(to: folder.appending(path: "session.json"))
+        let shelf = try XCTUnwrap(session.active?.shelf)
+        let player = Player(databaseURL: db)
+        player.browse(shelf)
+        player.togglePlaylistVisibility(shelf)
+        XCTAssertFalse(player.visibleShelves.contains(shelf))
+        XCTAssertEqual(player.active, session.active)
+        XCTAssertEqual(player.current, session.local[1])
+        XCTAssertEqual(player.clock.time, session.time, accuracy: 0.001)
+        player.terminate()
+
+        let restored = Player(databaseURL: db)
+        XCTAssertTrue(restored.catalog.playlistShelves.contains(shelf))
+        XCTAssertFalse(restored.visibleShelves.contains(shelf))
+        XCTAssertEqual(restored.shelf, .source(.local))
+        restored.togglePlaylistVisibility(shelf)
+        XCTAssertTrue(restored.visibleShelves.contains(shelf))
+        XCTAssertNil(restored.preferences.hiddenPlaylists)
+        restored.terminate()
+    }
+
+    @MainActor
     func testMigrationPreservesOrderReferencesAndPausedStateAcrossEdits() throws {
         let folder = try workspace()
         let db = folder.appending(path: "library.sqlite")

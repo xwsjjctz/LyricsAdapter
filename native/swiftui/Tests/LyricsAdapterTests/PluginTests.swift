@@ -201,6 +201,41 @@ final class PluginTests: XCTestCase {
         XCTAssertTrue(files.fileExists(atPath: file.path))
     }
 
+    @MainActor
+    func testSignedInPlaylistsAreBrowsableAndSeparateFromOnlineSearch() async throws {
+        let code = Self.source
+            .replacingOccurrences(of: "async getPlaylists() { return []; }", with: """
+                async getPlaylists() { return [{ id:'a', name:'收藏', songCount:31, source:'other' }]; }
+                """)
+            .replacingOccurrences(of: "async getPlaylistSongs() { return []; }", with: """
+                async getPlaylistSongs(id, offset, limit) {
+                  return Array.from({length:Math.min(limit,31-offset)}, (_, i) =>
+                    ({songmid:String(offset+i), songname:id+String(offset+i), singer:[]}));
+                }
+                """)
+        try await installEnabled(service, at: write(["capabilities": ["search", "stream", "playlists"]], code: code))
+        let player = Player(sessionURL: root.appending(path: "private.json"))
+        defer { player.terminate() }
+        await player.refreshPlaylists(using: service)
+        XCTAssertEqual(player.catalog.shelves, [.source(.local), .source(.online)])
+        await service.saveCookie(pluginID: "fixture", cookie: "fixture-cookie")
+        await player.refreshPlaylists(using: service)
+        let shelf = Shelf.provider(ProviderPlaylistID(pluginID: "fixture", playlistID: "a"))
+        XCTAssertEqual(player.catalog.playlistShelves, [shelf])
+        XCTAssertEqual(player.catalog.count(shelf), 31)
+        XCTAssertTrue(player.catalog.tracks(shelf).isEmpty)
+        player.browse(shelf)
+        await player.loadPlaylistSongs(using: service)
+        XCTAssertEqual(player.tracks.last?.title, "a30")
+        XCTAssertEqual(player.tracks.count, 31)
+        XCTAssertTrue(player.catalog.online.tracks.isEmpty)
+        XCTAssertNil(player.current)
+        await service.saveCookie(pluginID: "fixture", cookie: "")
+        await player.refreshPlaylists(using: service)
+        XCTAssertTrue(player.catalog.playlistShelves.isEmpty)
+        XCTAssertEqual(player.shelf, .source(.online))
+    }
+
     func testAnonymousNodeSearchAndStreamAndDisable() async throws {
         try await installEnabled(service, at: write())
         let songs = try await service.search(pluginID: "fixture", query: "测试\n曲目", limit: 8)

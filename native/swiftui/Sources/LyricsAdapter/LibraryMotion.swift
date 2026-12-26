@@ -234,7 +234,7 @@ private struct FlightFrame: ViewModifier, Animatable {
                 if let row = pair.row {
                     let pose = pair.geometry(to: row, at: time)
                     content.mask {
-                        RoundedRectangle(cornerRadius: pose.radius)
+                        RoundedRectangle(cornerRadius: pose.radius, style: .continuous)
                             .frame(width: pose.mask.width, height: pose.mask.height)
                     }
                     .scaleEffect(pose.scale)

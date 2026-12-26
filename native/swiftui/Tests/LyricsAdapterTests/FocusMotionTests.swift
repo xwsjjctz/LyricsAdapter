@@ -21,7 +21,8 @@ final class FocusMotionTests: XCTestCase {
     func testFocusAnchorsAndNativeBarOrigin() {
         XCTAssertEqual(desktop.source, CGRect(x: 254, y: 727.5, width: 44, height: 44))
         XCTAssertEqual(desktop.edge, 340)
-        XCTAssertEqual(desktop.lyricAnchor, 0.46)
+        XCTAssertEqual(desktop.lyricFrame.maxY, 800)
+        XCTAssertEqual(desktop.lyricFrame.height * desktop.lyricAnchor, 656 * 0.46, accuracy: 0.001)
         let portrait = FocusLayout(size: CGSize(width: 385, height: 800))
         XCTAssertEqual(portrait.cover(metadataHeight: 60, hasLyrics: true), CGRect(x: 20, y: 56, width: 88, height: 88))
         XCTAssertEqual(portrait.lyricAnchor, 0.1)

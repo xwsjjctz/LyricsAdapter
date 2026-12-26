@@ -98,8 +98,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # The macOS hooks reject missing signing/notarization and validate the stapled app.
-      - name: Build, sign and notarize macOS
+      # macOS 发布产物由 SwiftUI 原生 arm64 构建产出，沿用 com.lyricsadapter.app 并生成
+      # latest-mac.yml + .zip.blockmap（供现网 Electron 平滑自动更新）及 appcast.xml（供 Sparkle 后续更新）。
+      - name: Build, sign and notarize macOS (SwiftUI arm64)
         if: runner.os == 'macOS' && steps.mac_signing.outputs.signed == 'true'
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -107,14 +108,13 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npm run electron:build:mac
+          SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: bash native/swiftui/Build.command --release --output-dir ../../release
 
-      - name: Build unsigned macOS DMG
+      - name: Build unsigned macOS DMG (SwiftUI arm64)
         if: runner.os == 'macOS' && steps.mac_signing.outputs.signed != 'true'
-        run: |
-          npm run electron:build:mac:unsigned
-          # 未签名包不能应用内更新，不能让它的元数据进入 Release。
-          rm -f release/latest-mac.yml release/*.zip release/*.zip.blockmap
+        run: bash native/swiftui/Build.command --release --unsigned --output-dir ../../release
 
       - name: Build Windows installer
         if: runner.os == 'Windows'
@@ -143,6 +143,7 @@ jobs:
             release/*.exe.blockmap
             release/latest.yml
             release/latest-mac.yml
+            release/appcast.xml
 
   release:
     needs: [prepare, build]
@@ -194,6 +195,9 @@ jobs:
             ZIP_BLOCKMAPS=(release/*.zip.blockmap)
             test "${#ZIP_BLOCKMAPS[@]}" -gt 0
             FILES+=(release/latest-mac.yml "${ZIP_BLOCKMAPS[@]}")
+          fi
+          if [ -f release/appcast.xml ]; then
+            FILES+=(release/appcast.xml)
           fi
           echo "Uploading: ${FILES[*]}"
           if [ "$PRERELEASE" = true ]; then PRE="--prerelease"; else PRE=""; fi

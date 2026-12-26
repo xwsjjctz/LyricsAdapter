@@ -197,6 +197,7 @@ export interface FocusAmlLyricsProps {
   isPlaying: boolean;
   isVisible: boolean;
   portrait?: boolean;
+  landscapeAnchor?: number;
   fontSize: number;
   lineSpacing: number;
   inactiveBlur: number;
@@ -210,6 +211,7 @@ export default function FocusAmlLyrics({
   isPlaying,
   isVisible,
   portrait = false,
+  landscapeAnchor = LANDSCAPE_LYRIC_ANCHOR,
   fontSize,
   lineSpacing,
   inactiveBlur,
@@ -241,19 +243,15 @@ export default function FocusAmlLyrics({
   }), [fontSize, lineSpacing]);
 
   useLayoutEffect(() => {
-    void playerRef.current?.lyricPlayer?.calcLayout(true, true);
-  }, [fontSize, lineSpacing, enhancedFont]);
-
-  useLayoutEffect(() => {
     const player = playerRef.current?.lyricPlayer;
     if (player instanceof FocusDomLyricPlayer) player.updateTranslations(translatedLines);
   }, [translatedLines]);
 
-  // AMLL's alignment setters do not recalculate layout. Run after the child
-  // applies its new anchor so a paused line also moves when orientation changes.
+  // Batch typography and alignment changes after the child applies its anchor.
+  // AMLL's alignment setters alone do not reposition a paused line.
   useEffect(() => {
     void playerRef.current?.lyricPlayer?.calcLayout(true, true);
-  }, [portrait]);
+  }, [landscapeAnchor, portrait, fontSize, lineSpacing, enhancedFont]);
 
   useEffect(() => {
     const wrapper = playerRef.current?.wrapperEl;
@@ -310,7 +308,7 @@ export default function FocusAmlLyrics({
       playing={isPlaying}
       disabled={!isVisible || !windowVisible}
       alignAnchor={portrait ? 'top' : 'center'}
-      alignPosition={portrait ? 0.1 : LANDSCAPE_LYRIC_ANCHOR}
+      alignPosition={portrait ? 0.1 : landscapeAnchor}
       enableSpring
       enableScale
       enableBlur={inactiveBlur > 0}

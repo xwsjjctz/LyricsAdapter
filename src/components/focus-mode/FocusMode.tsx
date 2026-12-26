@@ -11,7 +11,7 @@ import FocusControls from './FocusControls';
 import FocusCoverStage from './FocusCoverStage';
 import FocusTrackMeta from './FocusTrackMeta';
 import { BACKDROP_ALPHA_EXIT_DURATION_MS } from './focusBackdropAlpha';
-import { useFocusModeScale } from './focusModeScale';
+import { FOCUS_BOTTOM, FOCUS_TOP, useFocusModeLayout } from './focusModeScale';
 import { useFocusPortraitLayout } from './useFocusPortraitLayout';
 import { FOCUS_EXPANSION_MS, useFocusCoverTransition } from './useFocusCoverTransition';
 import { useSettingValue } from '../../hooks/useSettingValue';
@@ -89,7 +89,7 @@ const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean; pre
   const [focusAmlLyricsEnabled, setFocusAmlLyricsEnabled] = useState(
     () => settingsManager.getFocusAmlLyricsEnabled(),
   );
-  const viewportScale = useFocusModeScale();
+  const { scale: viewportScale, landscapeAnchor } = useFocusModeLayout();
   const focusScale = portrait ? 1 : viewportScale;
   // Scale artwork and chrome, leaving lyric font size and spacing user-controlled.
   const hasScaledLayout = focusScale > 1;
@@ -117,10 +117,13 @@ const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean; pre
   // A minimized or hidden window keeps playing but stops every continuous
   // animation (clock, backdrop, lyrics). Controls still show the real state.
   const isAnimating = isPlaying && windowVisible;
+  // Use the glass transition's two staging frames to position the lyrics at
+  // the engine time. Enabling them at reveal can otherwise cause a second seek.
+  const lyricsActive = isVisible || (preparing && !portrait && hasTrackLyrics(track));
 
   const { activeCurrentTime, realtimeCurrentTimeRef } = useFocusPlaybackClock({
     trackId: track?.id,
-    isVisible,
+    isVisible: lyricsActive,
     currentTime,
     isPlaying: isAnimating,
     getCurrentPlaybackTime,
@@ -246,13 +249,13 @@ const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean; pre
       <div data-focus-controls-visible={portrait ? portraitIdle.shown : isPlayerVisible}
         className="focus-mode-content relative h-full flex flex-col z-10 overflow-hidden">
         {/* Spacer to avoid content behind titlebar */}
-        <div className="focus-top-spacer shrink-0 pt-12" style={hasScaledLayout ? { paddingTop: `${48 * focusScale}px` } : undefined} />
+        <div className="focus-top-spacer shrink-0" style={portrait ? undefined : { paddingTop: FOCUS_TOP * focusScale }} />
 
         {/* Content Section */}
         <main
-          className="focus-main flex-1 flex items-center justify-center overflow-visible mb-24 mx-auto w-full min-h-0"
+          className="focus-main flex-1 flex items-center justify-center overflow-visible mx-auto w-full min-h-0"
           data-focus-has-lyrics={!track || hasTrackLyrics(track)}
-          style={{ '--focus-scale': focusScale } as React.CSSProperties}
+          style={{ '--focus-scale': focusScale, '--focus-bottom': `${FOCUS_BOTTOM * focusScale}px` } as React.CSSProperties}
         >
 
           {/* Cover & Title */}
@@ -276,9 +279,10 @@ const FocusModeContent: React.FC<FocusModeProps & { glassExpansion: boolean; pre
             currentTime={activeCurrentTime}
             currentTimeRef={realtimeCurrentTimeRef}
             isPlaying={isAnimating}
-            isVisible={isVisible}
+            isVisible={lyricsActive}
             useAmlLyrics={focusAmlLyricsEnabled}
             portrait={portrait}
+            landscapeAnchor={landscapeAnchor}
             fontSize={lyricsFontSize}
             lineSpacing={lyricLineSpacing}
             inactiveBlur={inactiveLyricBlur}

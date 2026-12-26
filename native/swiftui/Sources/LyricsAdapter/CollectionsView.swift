@@ -13,11 +13,12 @@ struct CollectionSidebar: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    section("音乐库", shelves: Library.allCases.map(Shelf.source))
-                    if !player.catalog.playlists.isEmpty {
-                        section("歌单", shelves: player.catalog.playlists.map { .playlist($0.id) })
-                            .padding(.top, 20)
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    section("音乐库", shelves: player.catalog.libraryShelves)
+                    PlaylistFailures()
+                    let playlists = player.visiblePlaylistShelves
+                    if !playlists.isEmpty {
+                        section("歌单", shelves: playlists, headerInset: 20)
                     }
                 }
                 .padding(.horizontal, min(14, max(8, width * 0.01))).padding(.vertical, 14)
@@ -32,26 +33,21 @@ struct CollectionSidebar: View {
         .overlay(alignment: .trailing) { colors.divider.frame(width: 1) }
     }
 
-    private func section(_ title: String, shelves: [Shelf]) -> some View {
+    private func section(_ title: String, shelves: [Shelf], headerInset: CGFloat = 0) -> some View {
         Section {
             ForEach(shelves, id: \.self) { shelf in
-                let songs = player.catalog.tracks(shelf)
                 let active = player.shelf == shelf
                 let edge = min(38, max(32, width * 0.032))
                 Button {
                     if !active { player.browse(shelf) }
                 } label: {
                     HStack(spacing: 10) {
-                        Group {
-                            if let track = songs.first { Cover(track: track, pixels: 128) }
-                            else { Image(systemName: "music.note").frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .foregroundStyle(colors.muted).background(colors.hover) }
-                        }
-                        .frame(width: edge, height: edge).clipShape(.rect(cornerRadius: 6))
+                        ShelfArtwork(shelf: shelf)
+                            .frame(width: edge, height: edge).clipShape(.rect(cornerRadius: 6, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(player.catalog.title(shelf))
                                 .font(.system(size: 14, weight: active ? .semibold : .medium))
-                            Text("\(songs.count) 首").font(.system(size: 12)).monospacedDigit().foregroundStyle(colors.secondary)
+                            Text(player.catalog.subtitle(shelf)).font(.system(size: 12)).monospacedDigit().foregroundStyle(colors.secondary)
                         }
                         .lineLimit(1)
                         Spacer(minLength: 0)
@@ -70,8 +66,10 @@ struct CollectionSidebar: View {
                 .id(shelf)
             }
         } header: {
+            // Section modifiers in a lazy stack can propagate to every row.
             Text(title).font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(colors.secondary).padding(.horizontal, 8).padding(.bottom, 4)
+                .foregroundStyle(colors.secondary).padding(.horizontal, 8)
+                .padding(.top, headerInset).padding(.bottom, 4)
         }
     }
 }
@@ -100,6 +98,10 @@ struct CollectionHeading: View {
                     .id(covers.map(\.id)).zIndex(1)
                     .frame(width: landscape && covers.count == 4 ? edge * 3.1 : edge, height: edge)
                     .padding(.trailing, landscape ? 6 : 0)
+            } else {
+                ShelfArtwork(shelf: player.shelf)
+                    .frame(width: edge, height: edge)
+                    .clipShape(.rect(cornerRadius: 12, style: .continuous))
             }
             if !landscape {
                 heading.padding(.bottom, 4)
@@ -123,25 +125,34 @@ struct CollectionHeading: View {
         return VStack(alignment: .leading, spacing: 6) {
             if landscape { label }
             else {
-                Menu {
-                    ForEach(player.catalog.shelves, id: \.self) { shelf in
-                        Button {
-                            player.browse(shelf)
-                        } label: {
-                            Text("\(player.catalog.title(shelf))  \(player.catalog.tracks(shelf).count) 首")
-                            if player.shelf == shelf { Image(systemName: "checkmark") }
-                        }
+                IconMenu {
+                    player.visibleShelves.map { shelf in
+                        IconMenuEntry(title: "\(player.catalog.title(shelf))  \(player.catalog.subtitle(shelf))",
+                                      image: ShelfArtwork.menuImage(shelf, catalog: player.catalog),
+                                      selected: player.shelf == shelf) { player.browse(shelf) }
                     }
                 } label: {
                     HStack(spacing: 6) {
                         label
-                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .medium))
+                        Image(systemName: "chevron.down").resizable().fontWeight(.medium)
+                            .frame(width: 11, height: 6.5)
                             .foregroundStyle(colors.secondary).frame(width: 22)
                     }
                     .contentShape(Rectangle())
                 }
-                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).focusable(false)
+                .focusable(false)
                 .accessibilityLabel("\(title)，切换音乐来源")
+                .task(id: player.playlistRevision) {
+                    // Warm all thumbnails so restoring a hidden playlist also restores its menu icon.
+                    for shelf in player.catalog.shelves {
+                        guard !Task.isCancelled else { return }
+                        if case let .provider(id) = shelf, let url = player.catalog.providers[id]?.info.coverURL {
+                            _ = await Artwork.shared.cover(url)
+                        } else if let track = player.catalog.tracks(shelf).first {
+                            _ = await Artwork.shared.image(for: track, pixels: 128)
+                        }
+                    }
+                }
             }
             if !songs.isEmpty {
                 let length = duration
@@ -213,7 +224,6 @@ struct ShelfSwitcher: View {
     private func shelfTitle(_ shelf: Shelf) -> String {
         switch shelf {
         case .source(.local): return tr("library.local", fallback: "本地")
-        case .source(.cloud): return tr("library.cloud", fallback: "云端")
         case .source(.online): return tr("library.online", fallback: "在线")
         default: return player.catalog.title(shelf)
         }
@@ -227,13 +237,12 @@ struct ShelfSwitcher: View {
     }
 
     var body: some View {
-        let shelves = player.catalog.shelves.filter {
-            $0 != .source(.online) || !player.catalog.online.tracks.isEmpty || choice == $0
-        }
-        let iconSize = min(88, max(68, (size.width - 140) / 5.5)).rounded()
+        let shelves = player.visibleShelves
+        // Same artwork bounds as playlistSwitcher.mm, based on the shorter edge.
+        let iconSize = min(96, max(56, min(size.width, size.height) * 0.12)).rounded()
         let wellPad: CGFloat = iconSize >= 84 ? 10 : 8
         let wellSize = iconSize + wellPad * 2
-        let iconRadius = (iconSize * (20.0 / 88.0)).rounded()
+        let iconRadius: CGFloat = 16
         let wellRadius = iconRadius + 4
         let tileSpacing: CGFloat = iconSize < 78 ? 6 : 8
         let hPadding: CGFloat = 18
@@ -243,7 +252,7 @@ struct ShelfSwitcher: View {
             + CGFloat(max(0, shelves.count - 1)) * tileSpacing + 12
         let viewportWidth = min(innerWidth, maxDockWidth - hPadding * 2)
         let selectedShelf = shelves.contains(choice) ? choice : (shelves.first ?? choice)
-        let selectedCount = player.catalog.tracks(selectedShelf).count
+        let selectedCount = player.catalog.count(selectedShelf)
         let dockRadius: CGFloat = 32
         let liftOffset = min(36, max(12, size.height * 0.045))
         let spring: Animation? = reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.15)
@@ -253,7 +262,6 @@ struct ShelfSwitcher: View {
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: tileSpacing) {
                         ForEach(shelves, id: \.self) { shelf in
-                            let songs = player.catalog.tracks(shelf)
                             let selected = choice == shelf
                             let title = shelfTitle(shelf)
                             VStack(spacing: 6) {
@@ -276,9 +284,8 @@ struct ShelfSwitcher: View {
                                             .shadow(color: .black.opacity(0.16), radius: 8, y: 2)
                                             .transition(.opacity.combined(with: .scale(scale: 0.94)))
                                     }
-                                    tileArtwork(shelf: shelf, first: songs.first,
+                                    tileArtwork(shelf: shelf,
                                                 iconSize: iconSize, iconRadius: iconRadius)
-                                        .scaleEffect(selected ? 1.04 : 0.96)
                                 }
                                 .frame(width: wellSize, height: wellSize)
 
@@ -296,7 +303,7 @@ struct ShelfSwitcher: View {
                                 player.browse(shelf)
                             }
                             .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("\(title), \(songCountLabel(songs.count))")
+                            .accessibilityLabel("\(title), \(songCountLabel(player.catalog.count(shelf)))")
                             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
                             .id(shelf)
                         }
@@ -367,60 +374,87 @@ struct ShelfSwitcher: View {
     }
 
     @ViewBuilder
-    private func tileArtwork(shelf: Shelf, first: Track?, iconSize: CGFloat, iconRadius: CGFloat) -> some View {
+    private func tileArtwork(shelf: Shelf, iconSize: CGFloat, iconRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: iconRadius, style: .continuous)
-        Group {
-            if let first {
-                Cover(track: first, pixels: 256)
-            } else {
-                ZStack {
-                    LinearGradient(
-                        colors: gradientColors(shelf),
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+        ShelfArtwork(shelf: shelf)
+            .frame(width: iconSize, height: iconSize)
+            .clipShape(shape)
+            .overlay {
+                shape.inset(by: 0.5)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.28), .white.opacity(0.06)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.6
                     )
-                    Image(systemName: symbol(shelf))
-                        .font(.system(size: iconSize * 0.42, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.95))
-                        .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
+            }
+            .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+    }
+}
+
+struct PlaylistFailures: View {
+    @Environment(Player.self) private var player
+
+    var body: some View {
+        if !player.playlistFailures.isEmpty {
+            VStack(spacing: 6) {
+                Text(player.playlistFailures.joined(separator: "、") + " 歌单加载失败")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("重试") {
+                    NotificationCenter.default.post(name: PluginService.playlistsChanged, object: PluginService.shared)
                 }
             }
         }
-        .frame(width: iconSize, height: iconSize)
-        .clipShape(shape)
-        .overlay {
-            shape.inset(by: 0.5)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [.white.opacity(0.28), .white.opacity(0.06)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.6
-                )
+    }
+}
+
+struct ShelfArtwork: View {
+    @Environment(Player.self) private var player
+    let shelf: Shelf
+
+    static let placeholder = Artwork.bundled("default").flatMap { NSImage(contentsOf: $0) }
+        ?? NSApplication.shared.applicationIconImage ?? NSImage()
+
+    static func menuImage(_ shelf: Shelf, catalog: Catalog) -> NSImage {
+        if case let .provider(id) = shelf, let url = catalog.providers[id]?.info.coverURL,
+           let image = Artwork.shared.cachedCover(url) {
+            return NSImage(cgImage: image, size: .zero)
         }
-        .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+        if let track = catalog.tracks(shelf).first,
+           let image = Artwork.shared.cached(track, pixels: 128) ?? Artwork.shared.cached(track, pixels: 512) {
+            return NSImage(cgImage: image, size: .zero)
+        }
+        return placeholder
     }
 
-    private func gradientColors(_ shelf: Shelf) -> [Color] {
-        switch shelf {
-        case .source(.local):
-            return [Color(red: 0.29, green: 0.44, blue: 0.65), Color(red: 0.17, green: 0.24, blue: 0.40)]
-        case .source(.cloud):
-            return [Color(red: 0.27, green: 0.66, blue: 0.91), Color(red: 0.13, green: 0.40, blue: 0.72)]
-        case .source(.online):
-            return [Color(red: 0.20, green: 0.72, blue: 0.66), Color(red: 0.12, green: 0.43, blue: 0.49)]
-        default:
-            return [Color(red: 0.76, green: 0.40, blue: 0.58), Color(red: 0.42, green: 0.25, blue: 0.54)]
+    var body: some View {
+        if case let .provider(id) = shelf, let url = player.catalog.providers[id]?.info.coverURL {
+            RemoteCover(url: url)
+        } else if let first = player.catalog.tracks(shelf).first {
+            Cover(track: first, pixels: 128)
+        } else {
+            Image(nsImage: Self.placeholder).resizable().scaledToFill()
         }
     }
+}
 
-    private func symbol(_ shelf: Shelf) -> String {
-        switch shelf {
-        case .source(.local): "internaldrive.fill"
-        case .source(.cloud): "cloud.fill"
-        case .source(.online): "network"
-        default: "music.note.list"
+struct RemoteCover: View {
+    let url: URL?
+    @State private var loaded: (URL, CGImage)?
+
+    var body: some View {
+        Group {
+            if let url, let image = loaded?.0 == url ? loaded?.1 : Artwork.shared.cachedCover(url) {
+                Image(decorative: image, scale: 1).resizable().scaledToFill()
+            } else {
+                Image(nsImage: ShelfArtwork.placeholder).resizable().scaledToFill()
+            }
+        }
+        .task(id: url) {
+            guard let url, let image = await Artwork.shared.cover(url), !Task.isCancelled else { return }
+            loaded = (url, image)
         }
     }
 }

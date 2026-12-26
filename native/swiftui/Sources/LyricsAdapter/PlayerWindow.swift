@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
+import Combine
+
+private struct PlaylistRequest: Equatable {
+    let shelf: Shelf
+    let revision: Int
+}
 
 struct PlayerWindow: View {
     @Environment(Player.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var refreshRevision = 0
     @State private var dragging = false
     @State private var keyboard: Any?
     @State private var controls = FocusControlsIdle()
@@ -96,6 +103,12 @@ struct PlayerWindow: View {
         .onChange(of: player.focus) {
             if player.focus { player.endSelection() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: PluginService.playlistsChanged, object: PluginService.shared)
+            .receive(on: DispatchQueue.main)) { _ in refreshRevision += 1 }
+        .task(id: refreshRevision) { await player.refreshPlaylists() }
+        .task(id: PlaylistRequest(shelf: player.shelf, revision: player.playlistRevision)) {
+            await player.loadPlaylistSongs()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             player.cycleChoice = nil
         }
@@ -134,6 +147,7 @@ struct PlayerWindow: View {
               event.window?.attachedSheet == nil else { return false }
         if event.keyCode == 53 {
             if player.cycleChoice != nil { player.cycleChoice = nil }
+            else if player.panel == .managePlaylists { player.panel = .commands }
             else if player.panel != nil { player.panel = nil }
             else if player.selecting { player.endSelection() }
             else if player.focus { player.focus = false }
@@ -150,9 +164,7 @@ struct PlayerWindow: View {
                 player.cycleChoice = nil
                 player.browse(choice)
             } else if cycling || [48, 123, 124, 125, 126].contains(event.keyCode) {
-                let shelves = player.catalog.shelves.filter {
-                    $0 != .source(.online) || !player.catalog.online.tracks.isEmpty
-                }
+                let shelves = player.visibleShelves
                 guard !shelves.isEmpty else { return true }
                 let current = shelves.firstIndex(of: player.cycleChoice ?? player.shelf) ?? 0
                 let reverse = [123, 126].contains(event.keyCode)
@@ -167,7 +179,7 @@ struct PlayerWindow: View {
         }
         if player.panel != nil {
             if flags.intersection([.command, .control, .option, .shift]).isEmpty,
-               event.keyCode == 48 && (player.panel == .music || player.panel == .commands) {
+               event.keyCode == 48 && player.panel?.isPalette == true {
                 player.panel = player.panel == .music ? .commands : .music
                 return true
             }
@@ -208,7 +220,7 @@ struct PlayerWindow: View {
             player.panel = nil
             player.focus.toggle()
         case .toggleCommandPalette:
-            player.panel = (player.panel == .music || player.panel == .commands) ? nil : .music
+            player.panel = player.panel?.isPalette == true ? nil : .music
         case .focusSearch:
             player.panel = .music
         case .importMusic:
@@ -245,7 +257,9 @@ private struct TitleRegion: View {
                             .frame(width: light.width, height: light.height)
                             .overlay {
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: 7, weight: .bold))
+                                    .resizable().fontWeight(.semibold)
+                                    .frame(width: 5.65, height: 3.275)
+                                    .frame(width: 12, height: 12)
                                     .foregroundStyle(Color(red: 0, green: 32/255, blue: 96/255).opacity(0.75))
                                     .rotationEffect(.degrees(player.focus ? 0 : 180))
                                     .animation(reduced ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.25),
@@ -419,7 +433,7 @@ private struct StartupSplash: View {
 
     var body: some View {
         let iconSize = min(112, max(88, min(size.width, size.height) * 0.12))
-        let iconShape = RoundedRectangle(cornerRadius: iconSize * 0.23, style: .continuous)
+        let iconShape = RoundedRectangle.artworkIcon(edge: iconSize)
         ZStack {
             ZStack {
                 LinearGradient(

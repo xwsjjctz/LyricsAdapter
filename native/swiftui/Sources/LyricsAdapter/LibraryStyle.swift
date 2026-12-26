@@ -26,6 +26,13 @@ struct LibraryListLayout {
     var narrow: Bool { pane <= 480 }
     var durationWidth: CGFloat { narrow ? 52 : 72 }
     var columnGap: CGFloat { narrow ? 8 : 16 }
+    static let maxListWidth: CGFloat = 1200
+
+    func locateInset(banner: Bool) -> CGFloat {
+        let margin = banner && landscape ? max(0, pane - Self.maxListWidth) / 2 + inset : 0
+        return margin + Self.gutter + Self.rowPadding + durationWidth
+    }
+
     static let rowHeight: CGFloat = 53
     static let gutter: CGFloat = 14
     static let rowPadding: CGFloat = 8

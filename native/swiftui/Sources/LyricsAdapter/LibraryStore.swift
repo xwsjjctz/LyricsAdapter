@@ -21,7 +21,7 @@ final class LibraryStore {
         let captions: [Track.ID: CaptionChoice]?
     }
 
-    init(databaseURL: URL, sessionURL: URL, previousURL: URL?) throws {
+    init(databaseURL: URL, sessionURL: URL, previousURL: URL?, electronDatabaseURL: URL? = nil) throws {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("library-v1") { db in
             try db.execute(sql: """
@@ -49,6 +49,7 @@ final class LibraryStore {
         let files = FileManager.default
         if !files.fileExists(atPath: databaseURL.path) {
             var initial = try Session.read(sessionURL, previous: previousURL)
+                ?? electronDatabaseURL.flatMap(ElectronMigration.readSession(from:))
                 ?? Session(local: [], library: .local, activeID: "", time: 0, preferences: Preferences())
             let catalog = Catalog(local: initial.local, playlists: initial.playlists ?? [])
             initial.local = catalog.local

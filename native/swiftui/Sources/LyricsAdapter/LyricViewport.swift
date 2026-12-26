@@ -8,16 +8,28 @@ private struct LyricPosition: Equatable {
     let seek: Int
 }
 
-struct LyricViewport: View {
+struct LyricViewport: View, Equatable {
     @Environment(Player.self) private var player
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let layout: FocusLayout
     let controlsVisible: Bool
     let visible: Bool
 
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.layout == rhs.layout && lhs.controlsVisible == rhs.controlsVisible && lhs.visible == rhs.visible
+    }
+
     var body: some View {
-        let portrait = layout.portrait
-        let height = layout.lyricFrame.height
+        Group {
+            if layout.portrait {
+                lyrics.mask { PortraitLyricMask(layout: layout, controlsVisible: controlsVisible) }
+            } else {
+                lyrics
+            }
+        }
+        .contentShape(hitRegion, eoFill: true)
+    }
+
+    private var lyrics: some View {
         Group {
             // MelismaKit 1.2 fixes vertical padding at 0.4em. Keep the native
             // spacing control functional for users who customized it.
@@ -25,22 +37,16 @@ struct LyricViewport: View {
                 MelismaLyrics(layout: layout, visible: visible)
             } else {
                 LegacyLyricViewport(anchor: layout.lyricAnchor)
+                    .mask {
+                        VStack(spacing: 0) {
+                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                                .frame(height: layout.lyricFade.top)
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                .frame(height: layout.lyricFade.bottom)
+                        }
+                    }
             }
-        }
-        .contentShape(hitRegion, eoFill: true)
-        .mask {
-            let top = min(portrait ? 24.0 : 72.0, height / 4)
-            let bottom = min(portrait ? 36.0 : 72.0, height / 4)
-            let inset = portrait && controlsVisible ? layout.lyricShield(controlsVisible: true).height : 0
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: top)
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: bottom)
-                Color.clear.frame(height: inset)
-            }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: controlsVisible)
         }
     }
 
@@ -53,6 +59,25 @@ struct LyricViewport: View {
             path.addRect(shield.offsetBy(dx: -frame.minX, dy: -frame.minY))
         }
         return path
+    }
+}
+
+// Mask the full surface, including the native hover highlight. Vary only
+// alpha to preserve lyric layout and playback state when controls wake.
+private struct PortraitLyricMask: View {
+    let layout: FocusLayout
+    let controlsVisible: Bool
+
+    var body: some View {
+        let overlap = layout.lyricFooterOverlap
+        let fade = min(layout.lyricFade.bottom, max(0, layout.lyricFrame.height - overlap))
+        let lower = Color.black.opacity(controlsVisible ? 0 : 1)
+        VStack(spacing: 0) {
+            Color.black
+            LinearGradient(colors: [.black, lower], startPoint: .top, endPoint: .bottom)
+                .frame(height: fade)
+            lower.frame(height: overlap)
+        }
     }
 }
 

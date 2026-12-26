@@ -61,23 +61,33 @@ final class NativeUpdatesTests: XCTestCase {
         XCTAssertEqual(try intel.latest(in: data)?.version, "9.0.0")
     }
 
-    func testRejectsElectronPackagesAndNonExactOrIncompleteAssets() throws {
-        let wrong = ["LyricsAdapter-2.0.0-mac-arm64.dmg", "LyricsAdapter-2.0.0-mac-universal.dmg",
+    func testRejectsNonExactOrIncompleteAssetsAndPrefersUnifiedMacDMG() throws {
+        let wrong = ["LyricsAdapter-2.0.1-mac-arm64.dmg", "LyricsAdapter-2.0.0-mac-x64.dmg",
                      "LyricsAdapter-SwiftUI-2.0.1-mac-arm64.dmg", "LyricsAdapter-SwiftUI-2.0.0-mac-x64.dmg",
-                     "LyricsAdapter-SwiftUI-2.0.0-mac-arm64.DMG", "LyricsAdapter-SwiftUI-2.0.0-mac-arm64.dmg.zip"]
-        let native = "LyricsAdapter-SwiftUI-2.0.0-mac-arm64.dmg"
+                     "LyricsAdapter-2.0.0-mac-arm64.DMG", "LyricsAdapter-2.0.0-mac-arm64.dmg.zip"]
+        let unified = "LyricsAdapter-2.0.0-mac-arm64.dmg"
+        let legacyNative = "LyricsAdapter-SwiftUI-2.0.0-mac-arm64.dmg"
         var assets: [Any] = wrong.map { ["name": $0, "state": "uploaded"] }
-        assets += [NSNull(), ["name": native], ["name": native, "state": "new"]]
+        assets += [NSNull(), ["name": unified], ["name": unified, "state": "new"]]
         var missingDraft = release("3.0.0")
         missingDraft.removeValue(forKey: "draft")
         XCTAssertNil(try stable.latest(in: feed([missingDraft, release("2.0.0", assets: assets),
                                                  release("1.0.0+build"), release("0.9.9")])))
-        assets += [["name": "LyricsAdapter-SwiftUI-2.0.0-mac-universal.dmg", "state": "uploaded"],
-                   ["name": native, "state": "uploaded"]]
+
+        // Accepts legacy SwiftUI DMG name when unified macOS DMG is absent.
+        var fallbackAssets = assets
+        fallbackAssets.append(["name": legacyNative, "state": "uploaded"])
+        let fallbackUpdate = try XCTUnwrap(stable.latest(in: feed([release("2.0.0", assets: fallbackAssets)])))
+        XCTAssertEqual(fallbackUpdate.assetName, legacyNative)
+
+        // Prefers unified macOS DMG (`LyricsAdapter-<ver>-mac-arm64.dmg`) when present.
+        assets += [["name": "LyricsAdapter-2.0.0-mac-universal.dmg", "state": "uploaded"],
+                   ["name": legacyNative, "state": "uploaded"],
+                   ["name": unified, "state": "uploaded"]]
         var unprefixed = release("2.0.0", assets: assets)
         unprefixed["tag_name"] = "2.0.0"
         let update = try XCTUnwrap(stable.latest(in: feed([unprefixed])))
-        XCTAssertEqual(update.assetName, native)
+        XCTAssertEqual(update.assetName, unified)
         XCTAssertEqual(update.releaseURL.absoluteString, "https://github.com/xwsjjctz/LyricsAdapter/releases/tag/2.0.0#assets")
     }
 

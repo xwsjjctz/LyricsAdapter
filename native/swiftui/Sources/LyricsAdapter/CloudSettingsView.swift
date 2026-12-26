@@ -4,11 +4,25 @@
 import Observation
 import SwiftUI
 
-enum CloudProviderChoice: String, CaseIterable, Identifiable, Sendable {
+enum CloudProviderChoice: String, Codable, CaseIterable, Identifiable, Sendable {
     case pan123
     case gdrive
 
     var id: String { rawValue }
+
+    var icon: NSImage {
+        let name = self == .pan123 ? "source-123pan" : "source-gdrive"
+        return Artwork.bundled(name, ext: "png").flatMap(NSImage.init(contentsOf:))
+            ?? NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) ?? NSImage()
+    }
+
+    @MainActor @ViewBuilder var settingsIcon: some View {
+        let image = icon
+        let edge: CGFloat = 16
+        let content = Image(nsImage: image).resizable().scaledToFit().frame(width: edge, height: edge)
+        if image.isTemplate { content }
+        else { content.clipShape(RoundedRectangle.artworkIcon(edge: edge)) }
+    }
 
     var symbolName: String {
         switch self {
@@ -424,7 +438,7 @@ final class CloudSettingsState {
 struct CloudSettingsView: View {
     let state: CloudSettingsState
     let language: AppLanguage
-    let onConnectCloud: (RemotePlaylist) -> Void
+    let onConnectCloud: (RemotePlaylist, CloudProviderChoice) -> Void
 
     @State private var confirmDisconnect = false
 
@@ -461,7 +475,10 @@ struct CloudSettingsView: View {
                 ),
                 role: .destructive
             ) {
-                Task { await state.disconnectGDrive(clearConfig: false, language: language) }
+                Task {
+                    await state.disconnectGDrive(clearConfig: false, language: language)
+                    onConnectCloud(RemotePlaylist(), .gdrive)
+                }
             }
             Button(
                 cloudLocalized(
@@ -472,7 +489,10 @@ struct CloudSettingsView: View {
                 ),
                 role: .destructive
             ) {
-                Task { await state.disconnectGDrive(clearConfig: true, language: language) }
+                Task {
+                    await state.disconnectGDrive(clearConfig: true, language: language)
+                    onConnectCloud(RemotePlaylist(), .gdrive)
+                }
             }
         } message: {
             Text(
@@ -503,24 +523,17 @@ struct CloudSettingsView: View {
 
                 Spacer(minLength: 8)
 
-                Menu {
-                    ForEach(CloudProviderChoice.allCases) { option in
+                IconMenu {
+                    CloudProviderChoice.allCases.map { option in
                         let isReady = option == .pan123 ? state.isPan123Ready : state.isGDriveReady
-                        Button {
-                            state.selectProvider(option)
-                        } label: {
-                            Label {
-                                Text(verbatim: "\(option.displayName(for: language)) · \(option.subtitle(for: language))\(isReady ? " ✓" : "")")
-                            } icon: {
-                                Image(systemName: option.symbolName)
-                            }
-                        }
+                        return IconMenuEntry(
+                            title: "\(option.displayName(for: language)) · \(option.subtitle(for: language))\(isReady ? " ✓" : "")",
+                            image: option.icon, selected: option == state.provider
+                        ) { state.selectProvider(option) }
                     }
                 } label: {
                     providerMenuTrigger
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
                 .fixedSize()
                 .accessibilityLabel(
                     cloudLocalized(
@@ -540,9 +553,7 @@ struct CloudSettingsView: View {
         let name = selected.displayName(for: language)
 
         return HStack(spacing: 7) {
-            Image(systemName: selected.symbolName)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.primary)
+            selected.settingsIcon
 
             Text(name)
                 .font(.system(size: 12.5, weight: .medium))
@@ -582,9 +593,7 @@ struct CloudSettingsView: View {
             if state.webdav.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 SettingsCard {
                     HStack(spacing: 8) {
-                        Image(systemName: CloudProviderChoice.pan123.symbolName)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.secondary)
+                        CloudProviderChoice.pan123.settingsIcon
                         Text(verbatim: CloudSettingsState.pan123PresetURL)
                             .font(.system(size: 11.5, design: .monospaced))
                             .foregroundStyle(.secondary)
@@ -617,7 +626,7 @@ struct CloudSettingsView: View {
             }
 
             WebDAVSettingsView(settings: state.webdav, language: language) { songs in
-                onConnectCloud(CloudSettingsState.remotePlaylist(from: songs))
+                onConnectCloud(CloudSettingsState.remotePlaylist(from: songs), .pan123)
             }
         }
     }
@@ -1034,7 +1043,7 @@ struct CloudSettingsView: View {
                             language: language
                         )
                     ) {
-                        state.scanAndSync(language: language, onConnectCloud: onConnectCloud)
+                        state.scanAndSync(language: language) { onConnectCloud($0, .gdrive) }
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(!state.canSyncGDrive)

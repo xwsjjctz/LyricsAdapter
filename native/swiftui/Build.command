@@ -1,8 +1,62 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-only
-# Standalone local build. An ad-hoc signature is not a distribution identity.
+# Local ad-hoc packaging (default) or signed + notarized arm64 release build.
+#
+# Usage:
+#   ./Build.command                                   # Build ad-hoc LyricsAdapter.app and open it
+#   ./Build.command --package-only                    # Build ad-hoc LyricsAdapter.app without opening
+#   ./Build.command --release --output-dir <dir>      # Build, Developer ID sign, notarize, DMG + ZIP + latest-mac.yml + appcast.xml
+#   ./Build.command --release --unsigned --output-dir <dir>  # Build ad-hoc DMG only (no auto-update metadata)
 set -euo pipefail
 cd "$(dirname "$0")"
+
+package_only=false
+release_mode=false
+unsigned_mode=false
+output_dir=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --package-only)
+            package_only=true
+            shift
+            ;;
+        --release)
+            release_mode=true
+            package_only=true
+            shift
+            ;;
+        --unsigned)
+            unsigned_mode=true
+            shift
+            ;;
+        --output-dir)
+            [[ $# -ge 2 ]] || { echo "Missing argument for --output-dir" >&2; exit 1; }
+            output_dir="$2"
+            shift 2
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [[ "${LA_SIGN_MODE:-}" == "release" ]]; then
+    release_mode=true
+    package_only=true
+fi
+
+# Resolve app version: LA_APP_VERSION > root package.json > Info.plist
+app_version="${LA_APP_VERSION:-}"
+if [[ -z "$app_version" && -f "../../package.json" ]] && command -v node >/dev/null 2>&1; then
+    app_version="$(node -p 'require("../../package.json").version')"
+fi
+if [[ -z "$app_version" ]]; then
+    app_version="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
+fi
+build_version="${LA_BUILD_VERSION:-$app_version}"
+
 build_flags=(-c release --arch arm64 -Xswiftc -Osize -Xlinker -dead_strip)
 if [[ -d Vendor ]]; then
     [[ -f Vendor/GRDB.swift/Package.swift && -f Vendor/melismakit/Package.swift ]]
@@ -13,14 +67,32 @@ fi
 bin="$(xcrun swift build -c release --arch arm64 --show-bin-path)"
 app="$PWD/LyricsAdapter.app"
 work="$(mktemp -d "$PWD/.build/package.XXXXXXXX")"
-trap 'rm -rf "$work"' EXIT
+
+temp_keychain=""
+orig_keychains=()
+cleanup() {
+    if [[ -n "$temp_keychain" ]]; then
+        if [[ ${#orig_keychains[@]} -gt 0 ]]; then
+            /usr/bin/security list-keychains -d user -s "${orig_keychains[@]}" >/dev/null 2>&1 || true
+        fi
+        /usr/bin/security delete-keychain "$temp_keychain" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
 staged="$work/LyricsAdapter.app"
 resources="$staged/Contents/Resources"
 mkdir -p "$staged/Contents/MacOS" "$resources/Covers"
 install -m 755 "$bin/LyricsAdapter" "$staged/Contents/MacOS/LyricsAdapter"
 xcrun strip -x "$staged/Contents/MacOS/LyricsAdapter"
 cp Info.plist "$staged/Contents/Info.plist"
-cp Sources/LyricsAdapter/Covers/default.webp Sources/LyricsAdapter/Covers/wall-background.jpg "$resources/Covers/"
+plutil -replace CFBundleShortVersionString -string "$app_version" "$staged/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$build_version" "$staged/Contents/Info.plist"
+if [[ -n "${SPARKLE_PUBLIC_ED_KEY:-}" ]]; then
+    plutil -replace SUPublicEDKey -string "$SPARKLE_PUBLIC_ED_KEY" "$staged/Contents/Info.plist"
+fi
+cp Sources/LyricsAdapter/Covers/default.webp Sources/LyricsAdapter/Covers/wall-background.jpg Sources/LyricsAdapter/Covers/source-*.png "$resources/Covers/"
 cp -Rp Sources/LyricsAdapter/Resources/*.lproj "$resources/"
 cp LICENSE NOTICES.md "$resources/"
 cp AppAssets/LICENSE "$resources/AppIcon-LICENSE"
@@ -68,9 +140,9 @@ cp "$vendor/melismakit/NOTICE" "$resources/MelismaKit-NOTICE"
 
 archive="$resources/CorrespondingSource.zip"
 /usr/bin/zip -9Xq "$archive" Package.swift Build.command Info.plist LICENSE NOTICES.md README.md .gitignore \
-    Packaging/{GRDB,MelismaKit}.swift AppAssets/{icon.png,LICENSE} Sources/LyricsAdapter/*.swift \
-    Sources/StatusLyricsAppKit/*.m Sources/StatusLyricsAppKit/include/*.h \
-    Sources/LyricsAdapter/Covers/default.webp Sources/LyricsAdapter/Covers/wall-background.jpg \
+    Packaging/{GRDB.swift,MelismaKit.swift,LyricsAdapter.entitlements} AppAssets/{icon.png,LICENSE} \
+    Sources/LyricsAdapter/*.swift Sources/StatusLyricsAppKit/*.m Sources/StatusLyricsAppKit/include/*.h \
+    Sources/LyricsAdapter/Covers/default.webp Sources/LyricsAdapter/Covers/wall-background.jpg Sources/LyricsAdapter/Covers/source-*.png \
     Sources/LyricsAdapter/Resources/*.lproj/*.strings Tests/LyricsAdapterTests/*.swift
 (cd "$sourceRoot"; find Vendor -type f | LC_ALL=C sort | /usr/bin/zip -9Xq "$archive" -@)
 
@@ -81,12 +153,14 @@ for size in 16 32 128 256 512; do
     sips -z "$((size*2))" "$((size*2))" AppAssets/icon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$resources/AppIcon.icns"
+
 sparkle=""
 if [[ -d "$bin/Sparkle.framework" ]]; then
     sparkle="$bin/Sparkle.framework"
 elif [[ -d "$PWD/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" ]]; then
     sparkle="$PWD/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
 fi
+sparkleDst=""
 if [[ -n "$sparkle" ]]; then
     frameworks="$staged/Contents/Frameworks"
     mkdir -p "$frameworks"
@@ -112,18 +186,151 @@ if [[ -n "$sparkle" ]]; then
     if ! xcrun otool -l "$staged/Contents/MacOS/LyricsAdapter" | grep -q "@executable_path/../Frameworks"; then
         xcrun install_name_tool -add_rpath "@executable_path/../Frameworks" "$staged/Contents/MacOS/LyricsAdapter"
     fi
+fi
+
+# Resolve signing identity & flags.
+sign_identity="-"
+sign_flags=(--force)
+entitlements_file="$PWD/Packaging/LyricsAdapter.entitlements"
+
+setup_release_signing() {
+    if [[ -n "${CSC_LINK:-}" ]]; then
+        [[ -n "${CSC_KEY_PASSWORD:-}" ]] || { echo "Missing CSC_KEY_PASSWORD for CSC_LINK." >&2; exit 1; }
+        local p12="$work/cert.p12"
+        if [[ -f "$CSC_LINK" ]]; then
+            cp "$CSC_LINK" "$p12"
+        else
+            printf '%s' "$CSC_LINK" | base64 --decode > "$p12"
+        fi
+        temp_keychain="$work/signing.keychain-db"
+        local kc_pass
+        kc_pass="$(uuidgen)"
+        while IFS= read -r line; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line#\"}"
+            line="${line%\"}"
+            [[ -n "$line" ]] && orig_keychains+=("$line")
+        done < <(/usr/bin/security list-keychains -d user)
+
+        /usr/bin/security create-keychain -p "$kc_pass" "$temp_keychain"
+        /usr/bin/security set-keychain-settings -lut 21600 "$temp_keychain"
+        /usr/bin/security unlock-keychain -p "$kc_pass" "$temp_keychain"
+        /usr/bin/security import "$p12" -P "$CSC_KEY_PASSWORD" -A -t cert -f pkcs12 -k "$temp_keychain" >/dev/null
+        /usr/bin/security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$kc_pass" "$temp_keychain" >/dev/null
+        /usr/bin/security list-keychains -d user -s "$temp_keychain" "${orig_keychains[@]}"
+        sign_identity="$(/usr/bin/security find-identity -v -p codesigning "$temp_keychain" \
+            | awk -F'"' '/Developer ID Application:/ { print $2; exit }')"
+    elif [[ -n "${LA_SIGN_IDENTITY:-}" ]]; then
+        sign_identity="$LA_SIGN_IDENTITY"
+    elif [[ -n "${CSC_NAME:-}" ]]; then
+        sign_identity="$CSC_NAME"
+    else
+        sign_identity="$(/usr/bin/security find-identity -v -p codesigning \
+            | awk -F'"' '/Developer ID Application:/ { print $2; exit }')"
+    fi
+    if [[ -z "$sign_identity" || "$sign_identity" == "-" ]]; then
+        echo "No Developer ID Application signing identity found." >&2
+        exit 1
+    fi
+    sign_flags=(--force --options runtime --timestamp)
+    if [[ -n "$temp_keychain" ]]; then
+        sign_flags+=(--keychain "$temp_keychain")
+    fi
+}
+
+notarize_file() {
+    local target="$1"
+    local args=(notarytool submit "$target" --wait)
+    if [[ -n "${APPLE_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+        args+=(--apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID")
+    elif [[ -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER:-}" ]]; then
+        args+=(--key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
+    else
+        local profile="${APPLE_KEYCHAIN_PROFILE:-LyricsAdapter}"
+        args+=(--keychain-profile "$profile")
+        if [[ -n "${APPLE_KEYCHAIN:-}" ]]; then
+            args+=(--keychain "$APPLE_KEYCHAIN")
+        fi
+    fi
+    xcrun "${args[@]}"
+}
+
+if [[ "$release_mode" == true && "$unsigned_mode" == false ]]; then
+    setup_release_signing
+fi
+
+if [[ -n "$sparkleDst" ]]; then
     find "$sparkleDst" -type d \( -name "*.xpc" -o -name "*.app" \) -print0 | while IFS= read -r -d '' item; do
-        /usr/bin/codesign --force --sign - "$item"
+        /usr/bin/codesign "${sign_flags[@]}" --sign "$sign_identity" "$item"
     done
     if [[ -f "$sparkleDst/Versions/B/Autoupdate" ]]; then
-        /usr/bin/codesign --force --sign - "$sparkleDst/Versions/B/Autoupdate"
+        /usr/bin/codesign "${sign_flags[@]}" --sign "$sign_identity" "$sparkleDst/Versions/B/Autoupdate"
     fi
-    /usr/bin/codesign --force --sign - "$sparkleDst"
+    /usr/bin/codesign "${sign_flags[@]}" --sign "$sign_identity" "$sparkleDst"
 fi
-/usr/bin/codesign --force --sign - "$staged"
-/usr/bin/codesign --verify --strict "$staged"
+
+if [[ "$release_mode" == true && "$unsigned_mode" == false ]]; then
+    /usr/bin/codesign "${sign_flags[@]}" --entitlements "$entitlements_file" --sign "$sign_identity" "$staged"
+else
+    /usr/bin/codesign --force --sign - "$staged"
+fi
+/usr/bin/codesign --verify --deep --strict "$staged"
+
+if [[ "$release_mode" == true ]]; then
+    out_dir="${output_dir:-$PWD/release}"
+    mkdir -p "$out_dir"
+    out_dir="$(cd "$out_dir" && pwd)"
+    dmg_name="LyricsAdapter-${app_version}-mac-arm64.dmg"
+    zip_name="LyricsAdapter-${app_version}-mac-arm64.zip"
+
+    if [[ "$unsigned_mode" == false ]]; then
+        notarize_zip="$work/notarize-app.zip"
+        /usr/bin/ditto -c -k --keepParent "$staged" "$notarize_zip"
+        notarize_file "$notarize_zip"
+        xcrun stapler staple "$staged"
+        xcrun stapler validate "$staged"
+        /usr/sbin/spctl --assess --type execute --verbose=2 "$staged"
+
+        # Publish ZIP after stapling so Squirrel.Mac & Sparkle receive a stapled .app.
+        rm -f "$out_dir/$zip_name"
+        /usr/bin/ditto -c -k --keepParent "$staged" "$out_dir/$zip_name"
+    fi
+
+    dmg_root="$work/dmg-root"
+    mkdir -p "$dmg_root"
+    cp -Rp "$staged" "$dmg_root/LyricsAdapter.app"
+    ln -s /Applications "$dmg_root/Applications"
+    rm -f "$out_dir/$dmg_name"
+    /usr/bin/hdiutil create -volname "LyricsAdapter" -srcfolder "$dmg_root" \
+        -ov -format UDZO "$out_dir/$dmg_name" >/dev/null
+
+    if [[ "$unsigned_mode" == false ]]; then
+        dmg_sign_flags=(--force --timestamp)
+        if [[ -n "$temp_keychain" ]]; then
+            dmg_sign_flags+=(--keychain "$temp_keychain")
+        fi
+        /usr/bin/codesign "${dmg_sign_flags[@]}" --sign "$sign_identity" "$out_dir/$dmg_name"
+        notarize_file "$out_dir/$dmg_name"
+        xcrun stapler staple "$out_dir/$dmg_name"
+        xcrun stapler validate "$out_dir/$dmg_name"
+
+        node ../../scripts/generateMacUpdateMetadata.cjs \
+            --dir "$out_dir" \
+            --version "$app_version" \
+            --build-version "$build_version" \
+            --arch arm64 \
+            --zip "$zip_name" \
+            --dmg "$dmg_name"
+        printf '已生成签名公证发布包：%s 与 %s\n' "$out_dir/$dmg_name" "$out_dir/$zip_name"
+    else
+        printf '已生成未签名 DMG：%s\n' "$out_dir/$dmg_name"
+    fi
+    exit 0
+fi
+
 if [[ -e "$app" || -L "$app" ]]; then
-    if [[ -L "$app" || "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" 2>/dev/null)" != "app.lyricsadapter.swiftui" ]]; then
+    existing_id="$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" 2>/dev/null || true)"
+    if [[ -L "$app" || ( "$existing_id" != "com.lyricsadapter.app" && "$existing_id" != "app.lyricsadapter.swiftui" ) ]]; then
         echo "目标不是此原生播放器的应用包，未覆盖：$app" >&2
         exit 1
     fi
@@ -134,4 +341,4 @@ if ! mv "$staged" "$app"; then
     exit 1
 fi
 printf '已生成：%s\n' "$app"
-if [[ ${1:-} != --package-only ]]; then open "$app"; fi
+if [[ "$package_only" == false ]]; then open "$app"; fi

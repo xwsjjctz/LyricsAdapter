@@ -52,6 +52,8 @@ describe('library collection header', () => {
   it('uses a playlist\'s own artwork, and leaves out the length until every song has loaded', () => {
     const { container } = render(<LibraryCollectionHeader collection={{ title: 'Road Trip', coverUrl: 'https://cdn.example/cover.jpg', trackCount: 40 }} tracks={tracks(20)} />);
     expect(container.querySelector('img')).toHaveAttribute('src', 'https://cdn.example/cover.jpg');
+    fireEvent.error(container.querySelector('img')!);
+    expect(container.querySelector('img')?.getAttribute('src')).toMatch(/default-cover\.jpg$/);
     expect(screen.queryByTestId(/^cover-/)).toBeNull();
     expect(screen.getByText(i18n.t('library.playlistSongCount', { count: 40 }))).toBeInTheDocument();
   });
@@ -80,7 +82,7 @@ describe('library collection header', () => {
     expect(container.querySelector('[title]')).toBeNull();
   });
 
-  it('shows a subtle cover placeholder and omits "0 songs" during a cold-start load', () => {
+  it('shows the player artwork and omits "0 songs" during a cold-start load', () => {
     const { container } = render(
       <LibraryCollectionHeader
         collection={{ title: 'Cloud', coverUrl: null, trackCount: 0 }}
@@ -88,7 +90,7 @@ describe('library collection header', () => {
         progress={{ label: 'Loading metadata', loaded: 0, total: 123 }}
       />,
     );
-    expect(container.querySelector('.library-collection-header__placeholder')).toBeInTheDocument();
+    expect(container.querySelector('.library-collection-header__art img')?.getAttribute('src')).toMatch(/default-cover\.jpg$/);
     expect(container.querySelector('.library-collection-header__details')).toBeNull();
     expect(screen.getByText('0/123')).toBeInTheDocument();
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');

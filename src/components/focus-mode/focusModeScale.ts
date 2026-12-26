@@ -3,7 +3,10 @@ import { useEffect, useState } from 'react';
 export const FOCUS_MODE_BASE_WIDTH = 1200;
 export const FOCUS_MODE_BASE_HEIGHT = 800;
 export const FOCUS_MODE_MAX_SCALE = 1.35;
-// Centre the singing line just above the middle of the landscape lyric pane.
+// The artwork keeps its original top and bottom spacing. Only the lyric
+// viewport extends through the bottom inset, with its singing line held still.
+export const FOCUS_TOP = 48;
+export const FOCUS_BOTTOM = 96;
 export const LANDSCAPE_LYRIC_ANCHOR = 0.46;
 
 export function calculateFocusModeScale(width: number, height: number): number {
@@ -17,25 +20,32 @@ export function calculateFocusModeScale(width: number, height: number): number {
   return Math.round(clampedScale * 1000) / 1000;
 }
 
-function readViewportScale(): number {
-  if (typeof window === 'undefined') return 1;
-  return calculateFocusModeScale(window.innerWidth, window.innerHeight);
+export function landscapeLyricAnchor(height: number, scale: number): number {
+  const viewport = height - FOCUS_TOP * scale;
+  if (viewport <= 0) return LANDSCAPE_LYRIC_ANCHOR;
+  return LANDSCAPE_LYRIC_ANCHOR * Math.max(0, viewport - FOCUS_BOTTOM * scale) / viewport;
 }
 
-export function useFocusModeScale(): number {
-  const [scale, setScale] = useState(readViewportScale);
+function readViewport() {
+  const height = typeof window === 'undefined' ? FOCUS_MODE_BASE_HEIGHT : window.innerHeight;
+  const scale = typeof window === 'undefined' ? 1 : calculateFocusModeScale(window.innerWidth, height);
+  return { scale, landscapeAnchor: landscapeLyricAnchor(height, scale) };
+}
+
+export function useFocusModeLayout() {
+  const [layout, setLayout] = useState(readViewport);
 
   useEffect(() => {
     let resizeFrame: number | null = null;
 
-    const updateScale = () => {
+    const updateLayout = () => {
       resizeFrame = null;
-      const nextScale = readViewportScale();
-      setScale(currentScale => currentScale === nextScale ? currentScale : nextScale);
+      const next = readViewport();
+      setLayout(current => current.scale === next.scale && current.landscapeAnchor === next.landscapeAnchor ? current : next);
     };
 
     const handleResize = () => {
-      if (resizeFrame === null) resizeFrame = window.requestAnimationFrame(updateScale);
+      if (resizeFrame === null) resizeFrame = window.requestAnimationFrame(updateLayout);
     };
 
     window.addEventListener('resize', handleResize);
@@ -45,5 +55,5 @@ export function useFocusModeScale(): number {
     };
   }, []);
 
-  return scale;
+  return layout;
 }

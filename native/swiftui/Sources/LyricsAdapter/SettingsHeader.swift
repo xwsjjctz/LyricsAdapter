@@ -3,7 +3,7 @@
 import SwiftUI
 
 enum SettingsSection: Int, CaseIterable {
-    case general, shortcuts, plugins, cloud, experimental
+    case general, plugins, cloud, experimental, shortcuts
 
     var tab: String { tab(for: L10n.currentLanguageSnapshot()) }
 
@@ -28,10 +28,10 @@ enum SettingsSection: Int, CaseIterable {
         case .experimental: L10n.string("settings.experimental.title", language: language)
         }
     }
-    var symbol: String { ["slider.horizontal.3", "keyboard", "puzzlepiece.extension", "cloud", "flask"][rawValue] }
+    var symbol: String { ["slider.horizontal.3", "puzzlepiece.extension", "cloud", "flask", "keyboard"][rawValue] }
 
     static func visible(at offset: CGFloat, bottom: CGFloat, headings: [Self: CGFloat]) -> Self {
-        if offset > 0 && bottom <= 2 { return .experimental }
+        if offset > 0 && bottom <= 2 { return .shortcuts }
         return allCases.last { (headings[$0] ?? .infinity) <= offset + 48 } ?? .general
     }
 }
