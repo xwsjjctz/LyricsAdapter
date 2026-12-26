@@ -34,10 +34,11 @@ final class LibraryStyleTests: XCTestCase {
 
     func testFocusControlContrastFollowsArtworkAndDimming() {
         let bright = CoverTint(red: 1, green: 1, blue: 1, luminance: 0.8)
-        XCTAssertEqual(bright.controlScheme(opacity: 1, flowing: true), .light)
-        XCTAssertEqual(bright.controlScheme(opacity: 0.4, flowing: true), .dark)
-        XCTAssertEqual(bright.controlScheme(opacity: 1, flowing: false), .dark)
-        XCTAssertEqual(CoverTint.fallback.controlScheme(opacity: 1, flowing: true), .dark)
+        XCTAssertEqual(bright.controlScheme(portrait: true, opacity: 1, flowing: true), .dark)
+        XCTAssertEqual(bright.controlScheme(portrait: false, opacity: 1, flowing: true), .light)
+        XCTAssertEqual(bright.controlScheme(portrait: false, opacity: 0.4, flowing: true), .dark)
+        XCTAssertEqual(bright.controlScheme(portrait: false, opacity: 1, flowing: false), .dark)
+        XCTAssertEqual(CoverTint.fallback.controlScheme(portrait: false, opacity: 1, flowing: true), .dark)
     }
 
     func testCoverTintSkipsGreysAndUsesNeighbouringHueOnlyForSingleColour() throws {

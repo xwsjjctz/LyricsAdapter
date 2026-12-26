@@ -101,6 +101,13 @@ final class MelismaFocusTests: XCTestCase {
         XCTAssertEqual(intro.time, 0)
     }
 
+    func testLyricMaskCoversOnlyThePortraitFooterThroughTheBottomEdge() {
+        for layout in [portrait, FocusLayout(size: CGSize(width: 394, height: 800))] {
+            XCTAssertEqual(layout.lyricFrame.maxY - layout.lyricFooterOverlap, layout.footer.minY)
+        }
+        XCTAssertEqual(desktop.lyricFooterOverlap, 0)
+    }
+
     func testPortraitShieldExpandsToFullMaskedLyricWidth() {
         XCTAssertEqual(portrait.lyricShield(controlsVisible: false), portrait.footer)
         let visible = portrait.lyricShield(controlsVisible: true)

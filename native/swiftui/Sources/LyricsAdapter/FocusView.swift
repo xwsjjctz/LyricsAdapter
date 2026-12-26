@@ -67,7 +67,8 @@ struct PlaybackSurface: View {
                             .position(x: footer.midX, y: footer.midY)
                     }
                     if controlsVisible {
-                        let scheme = tint.controlScheme(opacity: player.preferences.backdropOpacity ?? 1,
+                        let scheme = tint.controlScheme(portrait: layout.portrait,
+                                                        opacity: player.preferences.backdropOpacity ?? 1,
                                                         flowing: player.preferences.flowingBackdrop ?? true)
                         FocusController(portrait: layout.portrait, scale: layout.scale, hold: hold)
                             .environment(\.colorScheme, scheme)

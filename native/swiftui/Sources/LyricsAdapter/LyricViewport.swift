@@ -20,6 +20,17 @@ struct LyricViewport: View, Equatable {
 
     var body: some View {
         Group {
+            if layout.portrait {
+                lyrics.mask { PortraitLyricMask(layout: layout, controlsVisible: controlsVisible) }
+            } else {
+                lyrics
+            }
+        }
+        .contentShape(hitRegion, eoFill: true)
+    }
+
+    private var lyrics: some View {
+        Group {
             // MelismaKit 1.2 fixes vertical padding at 0.4em. Keep the native
             // spacing control functional for users who customized it.
             if MelismaFocus.enabled && player.preferences.lineGap == Preferences().lineGap {
@@ -37,7 +48,6 @@ struct LyricViewport: View, Equatable {
                     }
             }
         }
-        .contentShape(hitRegion, eoFill: true)
     }
 
     // An alpha mask alone cannot exclude an AppKit lyric surface from clicks.
@@ -49,6 +59,25 @@ struct LyricViewport: View, Equatable {
             path.addRect(shield.offsetBy(dx: -frame.minX, dy: -frame.minY))
         }
         return path
+    }
+}
+
+// Mask the full surface, including the native hover highlight. Vary only
+// alpha to preserve lyric layout and playback state when controls wake.
+private struct PortraitLyricMask: View {
+    let layout: FocusLayout
+    let controlsVisible: Bool
+
+    var body: some View {
+        let overlap = layout.lyricFooterOverlap
+        let fade = min(layout.lyricFade.bottom, max(0, layout.lyricFrame.height - overlap))
+        let lower = Color.black.opacity(controlsVisible ? 0 : 1)
+        VStack(spacing: 0) {
+            Color.black
+            LinearGradient(colors: [.black, lower], startPoint: .top, endPoint: .bottom)
+                .frame(height: fade)
+            lower.frame(height: overlap)
+        }
     }
 }
 

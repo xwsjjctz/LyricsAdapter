@@ -169,7 +169,9 @@ struct CoverTint: Equatable, Sendable {
 
     static let fallback = Self(red: 0.12, green: 0.12, blue: 0.15, luminance: 0.12)
 
-    func controlScheme(opacity: Double, flowing: Bool) -> ColorScheme {
+    func controlScheme(portrait: Bool, opacity: Double, flowing: Bool) -> ColorScheme {
+        // Only the landscape glass panel adapts to the artwork.
+        guard !portrait else { return .dark }
         // The classic artwork has an additional 45% black overlay.
         let brightness = luminance * opacity * (flowing ? 1 : 0.55)
         return brightness >= 0.5 ? .light : .dark

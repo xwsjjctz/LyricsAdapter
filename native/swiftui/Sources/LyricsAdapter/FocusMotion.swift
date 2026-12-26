@@ -34,6 +34,11 @@ struct FocusLayout: Equatable {
         let limit = max(0, lyricFrame.height / 4)
         return (min(portrait ? 24 : 72, limit), min(portrait ? 36 : 72, limit))
     }
+    // Keep the scroll viewport and its anchor fixed as controls fade in and out.
+    var lyricFooterOverlap: CGFloat {
+        guard portrait else { return 0 }
+        return max(0, lyricFrame.maxY - max(lyricFrame.minY, footer.minY))
+    }
     var footer: CGRect {
         let width = min(480, size.width - 40)
         return CGRect(x: (size.width - width) / 2, y: size.height - 234, width: width, height: 210)
