@@ -243,7 +243,7 @@
 "cloud.clearConnection" = "Clear Connection";
 "cloud.useSavedConnection" = "Use Saved Connection";
 "cloud.testAndSave" = "Test & Save";
-"cloud.webdavFootnote" = "Read-only scan for MP3 and FLAC. Credentials are stored only in your local Keychain.";
+"cloud.webdavFootnote" = "Read-only scan for MP3, FLAC and M4A. Credentials are stored only in your local Keychain.";
 "cloud.webdav.scanning" = "Scanning…";
 "cloud.webdav.accessingKeychain" = "Accessing Keychain…";
 "cloud.webdav.cleared" = "WebDAV connection cleared.";

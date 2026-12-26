@@ -44,7 +44,8 @@ final class WebDAVFixture: URLProtocol {
             \(Self.entry("/dav/10%20Ten.MP3"))
             \(Self.entry("10 Ten.MP3"))
             \(Self.entry("2%20Two.flac"))
-            \(Self.entry("ignore.m4a"))
+            \(Self.entry("11%20Eleven.M4A"))
+            \(Self.entry("ignore.txt"))
             <x:response><x:href>denied.mp3</x:href><x:propstat>
             <x:status>HTTP/1.1 403 Forbidden</x:status></x:propstat></x:response>
             <z:response><href>wrong.mp3</href><propstat>\(Self.good)</propstat></z:response>
@@ -97,9 +98,9 @@ final class WebDAVClientTests: XCTestCase {
         let login = try account("dav")
         let client = WebDAVClient(protocolClass: WebDAVFixture.self)
         let songs = try await client.scan(login)
-        XCTAssertEqual(songs.map(\.title), ["2 Two", "10 Ten", "一 & 二 #1?%20"])
+        XCTAssertEqual(songs.map(\.title), ["2 Two", "10 Ten", "11 Eleven", "一 & 二 #1?%20"])
         XCTAssertEqual(songs.last?.url.absoluteString, "https://dav.invalid/dav/sub/%E4%B8%80%20%26%20%E4%BA%8C%20%231%3F%2520.FLAC")
-        XCTAssertEqual(Set(songs.map(\.id)).count, 3)
+        XCTAssertEqual(Set(songs.map(\.id)).count, 4)
         XCTAssertTrue(songs.allSatisfy { $0.headers == ["Authorization": login.authorization] })
         let debug = String(reflecting: (songs, login))
         for secret in ["reader", "p:w", "cmVhZGVyOnA6dw=="] { XCTAssertFalse(debug.contains(secret)) }

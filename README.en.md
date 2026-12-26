@@ -26,11 +26,13 @@ Choose an installer from [GitHub Releases](https://github.com/xwsjjctz/LyricsAda
 
 Windows SmartScreen may display a warning. Check the download source before proceeding. On macOS, in-app updates depend on how the build was signed and configured. Check **Settings → General** for the update method available in your build.
 
-1. **Import music.** Drop MP3 or FLAC files or a folder into the window. To select files, press `⌘I` on Mac or `Ctrl+I` on Windows. Folder imports include subfolders.
+1. **Import music.** Drop MP3, FLAC or M4A files or a folder into the window. To select files, press `⌘I` on Mac or `Ctrl+I` on Windows. Folder imports include subfolders.
 2. **Play a track.** Click a cover or a row in the list. The floating bar lets you skip tracks, seek, adjust volume, and switch between sequential playback, shuffle, and repeat one.
 3. **Follow the lyrics.** Press `⌘Enter` or `Ctrl+Enter` to enter Focus Mode. Click a timed line to jump to that part of the song.
 
 Local playback requires no account. When you reopen the app, it restores your last local playback position and starts paused.
+
+M4A supports embedded covers and word timing in enhanced LRC. Native macOS plays AAC and ALAC directly. Electron plays AAC directly and decodes ALAC into a temporary file on demand, so the first play may take a moment. It uses the system decoder on macOS and requires FFmpeg on PATH on Windows and Linux.
 
 <details>
 <summary>Moving from Electron to SwiftUI on Mac</summary>

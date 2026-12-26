@@ -2,6 +2,7 @@ import { protocol, app } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import rangeParser from 'range-parser';
+import { clearM4APlaybackCache, m4aPlaybackPath } from '../services/m4aPlayback';
 import { logger } from '../logger';
 import { nodeReadableToWeb } from '../utils/nodeReadableToWeb';
 import { RENDERER_CORS_HEADERS } from './rendererOrigin';
@@ -40,6 +41,7 @@ function parseRangeHeader(rangeHeader: string, fileSize: number): { start: numbe
  * URL format: audio://<encoded-file-path>
  */
 export function registerAudioProtocol(): void {
+  app.once('will-quit', clearM4APlaybackCache);
   app.whenReady().then(() => {
     protocol.handle('audio', async (request) => {
       try {
@@ -75,9 +77,12 @@ export function registerAudioProtocol(): void {
           return new Response('Forbidden', { status: 403 });
         }
 
-        const ext = path.extname(resolvedPath).toLowerCase();
+        const playbackPath = path.extname(resolvedPath).toLowerCase() === '.m4a'
+          ? await m4aPlaybackPath(resolvedPath, stat)
+          : resolvedPath;
+        const ext = path.extname(playbackPath).toLowerCase();
         const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-        const fileSize = stat.size;
+        const fileSize = playbackPath === resolvedPath ? stat.size : (await fs.promises.stat(playbackPath)).size;
         const rangeHeader = request.headers.get('range');
 
         // Debug: log Range requests to verify streaming is working
@@ -104,7 +109,7 @@ export function registerAudioProtocol(): void {
           const { start, end } = range;
           const chunkSize = end - start + 1;
 
-          const stream = fs.createReadStream(resolvedPath, {
+          const stream = fs.createReadStream(playbackPath, {
             start,
             end,
             highWaterMark: 256 * 1024,
@@ -123,7 +128,7 @@ export function registerAudioProtocol(): void {
         }
 
         // No valid Range header → return full file as stream
-        const stream = fs.createReadStream(resolvedPath, {
+        const stream = fs.createReadStream(playbackPath, {
           highWaterMark: 256 * 1024,
         });
 

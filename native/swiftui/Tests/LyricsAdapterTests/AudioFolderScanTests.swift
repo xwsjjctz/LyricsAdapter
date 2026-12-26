@@ -29,9 +29,9 @@ final class AudioFolderScanTests: XCTestCase {
         let two = try entry("Album/2 Two.flac")
         let one = try entry("Album/CD2/1 One.MP3")
         try entry("Album/cover.jpg")
-        try entry("Album/notes.m4a")
+        let song = try entry("Album/Song.M4A")
         let scan = Importer.scan([root])
-        XCTAssertEqual(scan.files, [two, ten, one])
+        XCTAssertEqual(scan.files, [two, ten, song, one])
         XCTAssertFalse(scan.truncated)
     }
 

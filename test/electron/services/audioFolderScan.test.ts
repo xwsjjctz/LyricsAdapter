@@ -17,14 +17,14 @@ async function touch(...segments: string[]): Promise<string> {
 }
 
 describe('collectImportableAudio', () => {
-  it('lists MP3 and FLAC beneath a folder, its own files first and in natural order', async () => {
+  it('lists MP3, FLAC and M4A beneath a folder, its own files first and in natural order', async () => {
     const ten = await touch('Album', '10 Ten.mp3');
     const two = await touch('Album', '2 Two.flac');
     const discTwo = await touch('Album', 'CD2', '1 One.MP3');
     await touch('Album', 'cover.jpg');
-    await touch('Album', 'notes.m4a');
+    const song = await touch('Album', 'Song.M4A');
 
-    expect(await collectImportableAudio([root])).toEqual({ filePaths: [two, ten, discTwo], truncated: false });
+    expect(await collectImportableAudio([root])).toEqual({ filePaths: [two, ten, song, discTwo], truncated: false });
   });
 
   it('skips hidden folders and AppleDouble files', async () => {

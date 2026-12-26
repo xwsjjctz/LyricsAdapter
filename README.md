@@ -26,11 +26,13 @@
 
 Windows 安装包可能触发 SmartScreen 提示，请核对下载来源。macOS 的应用内更新取决于安装包的签名和更新配置，可在「设置 → 通用」查看当前更新方式。
 
-1. **导入音乐**。将 MP3、FLAC 或整个文件夹拖进窗口。也可以按 Mac 的 `⌘I` 或 Windows 的 `Ctrl+I` 选择文件。导入文件夹时会扫描子目录。
+1. **导入音乐**。将 MP3、FLAC、M4A 或整个文件夹拖进窗口。也可以按 Mac 的 `⌘I` 或 Windows 的 `Ctrl+I` 选择文件。导入文件夹时会扫描子目录。
 2. **开始播放**。点击封面或列表中的歌曲。底部播放栏可切歌、调节进度和音量，也能切换顺序、随机和单曲循环。
 3. **查看歌词**。按 `⌘Enter` 或 `Ctrl+Enter` 进入专注模式。点击有时间标记的歌词，直接跳到那一句。
 
 本地播放无需登录。重新打开应用时，本地曲库会恢复上次的播放位置并保持暂停。
+
+M4A 支持内嵌封面和增强 LRC 逐字歌词。macOS 原生版可直接播放 AAC 和 ALAC。Electron 直接播放 AAC，播放 ALAC 时会在临时目录解码，首次播放可能稍有等待。macOS 使用系统解码器，Windows 和 Linux 需要在 PATH 中提供 FFmpeg。
 
 <details>
 <summary>从 Mac 版 Electron 升级到 SwiftUI</summary>

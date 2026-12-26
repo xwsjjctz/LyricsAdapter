@@ -2,7 +2,7 @@
  * Shared lyrics parser. AMLL is the only implementation for LRC, QRC and YRC;
  * callers keep the app's persisted seconds-based shape at this boundary.
  */
-import { parseLrc, parseQrc, parseYrc, type LyricLine } from '@applemusic-like-lyrics/lyric';
+import { parseLrc, parseLrcA2, parseQrc, parseYrc, type LyricLine } from '@applemusic-like-lyrics/lyric';
 import type { SyncedLyricLine } from '../types';
 
 const LRC_HEADER_TAG = /^\[(ti|ar|al|by|offset|re|ve|length|sign):/i;
@@ -56,7 +56,22 @@ function decodeXml(value: string): string {
     .replace(/&amp;/gi, '&');
 }
 
-export function parseLRCLyrics(lrc: string): ParsedLrc {
+export function parseLRCLyrics(lrc: string, durationMs?: number): ParsedLrc {
+  if (/<\d{1,4}:\d{1,2}(?:\.\d+)?>/.test(lrc)) {
+    const lines = parseLrcA2(lrc);
+    // Enhanced LRC can omit the closing timestamp. AMLL then emits a
+    // zero-length final word. Keep its onset, just as the native timeline does.
+    let next = durationMs;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i]!;
+      const last = line.words.slice().reverse().find(word => word.word.trim());
+      if (last && last.endTime <= last.startTime) {
+        last.endTime = next != null && next > last.startTime ? next : last.startTime + 4000;
+      }
+      if (i === 0 || lines[i - 1]!.startTime < line.startTime) next = line.startTime;
+    }
+    if (lines.length) return fromAmlLines(lines, lrc, true);
+  }
   return fromAmlLines(parseLrc(lrc), lrc, false);
 }
 
