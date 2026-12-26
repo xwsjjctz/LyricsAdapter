@@ -9,7 +9,7 @@ internal sealed partial class MainWindow
     private sealed record PaletteItem(string Section, string Title, string Glyph, Action? Run = null,
         string Detail = "", string Subtitle = "", string Keys = "", string Keywords = "",
         Func<IEnumerable<PaletteItem>>? Children = null, bool Keep = false, string? Cover = null,
-        Song? Result = null);
+        Song? Result = null, string? CoverUrl = null);
 
     private IEnumerable<PaletteItem> Sources(string group)
     {
@@ -17,33 +17,32 @@ internal sealed partial class MainWindow
             new(group, Tr("切换到", "Switch to ") + label, icon, () => Browse(shelf),
                 Detail: shelf.Songs.Count.ToString(), Keywords: words);
         yield return Source(lib.Local, Tr("本地", "Local"), Symbols.Drive, "local library 本地音乐");
-        if (lib.Cloud.Songs.Count > 0)
-        {
-            bool google = lib.Cloud.Songs[0].Source == Origin.Drive;
-            yield return Source(lib.Cloud, google ? "Google Drive" : "123Pan", Symbols.Cloud, "cloud webdav 云端") with
-            {
-                Cover = Artwork.Asset(google ? "source-gdrive.png" : "source-123pan.png")
-            };
-        }
         yield return Source(lib.Online, Tr("在线播放记录", "Online History"), Symbols.History, "online recent 在线音乐");
     }
 
     private IEnumerable<PaletteItem> PlaylistItems(bool manage = false)
     {
-        foreach (var playlist in lib.Playlists)
+        foreach (var playlist in lib.Collections)
         {
+            string title = playlist.Label(Pref.English);
+            string group = Tr("歌单", "Playlists");
+            if (playlist.IsCatalogError)
+            {
+                yield return new(group, title, Symbols.Refresh, () => RefreshProvider(playlist.ProviderId!));
+                continue;
+            }
             bool hidden = Pref.HiddenPlaylists.Contains(playlist.Id);
             if (!manage && hidden) continue;
             if (manage)
             {
-                yield return new("", playlist.Name, hidden ? Symbols.Hidden : Symbols.Visibility, () =>
+                yield return new("", title, hidden ? Symbols.Hidden : Symbols.Visibility, () =>
                 {
-                    if (!Pref.HiddenPlaylists.Add(playlist.Id)) Pref.HiddenPlaylists.Remove(playlist.Id);
-                    Refresh(false);
-                }, Detail: hidden ? Tr("已隐藏", "Hidden") : Tr("显示中", "Shown"), Keep: true);
+                    ToggleVisibility(playlist);
+                }, Detail: hidden ? Tr("已隐藏", "Hidden") : Tr("显示中", "Shown"), Subtitle: playlist.Subtitle, Keep: true);
             }
-            else yield return new(Tr("歌单", "Playlists"), playlist.Name, Symbols.Playlist, () => Browse(playlist),
-                Detail: playlist.Songs.Count.ToString(), Cover: playlist.Songs.FirstOrDefault()?.Cover);
+            else yield return new(group, title, playlist.IsCloud ? Symbols.Cloud : Symbols.Playlist, () => Browse(playlist),
+                Detail: playlist.Count.ToString(), Subtitle: playlist.Subtitle, Cover: playlist.Cover, CoverUrl: playlist.CoverUrl,
+                Keywords: playlist == lib.WebDav ? "123pan webdav 云端" : playlist.IsCloud ? "google drive 云端" : playlist.Subtitle);
         }
     }
 
@@ -56,7 +55,7 @@ internal sealed partial class MainWindow
             Pref.List ? Symbols.Wall : Symbols.ViewList, ToggleLayout, Keywords: "wall list poster cover grid layout 经典 海报墙 布局");
         foreach (var entry in Sources(library)) yield return entry;
         yield return new(library, Tr("打开歌单", "Open playlist"), Symbols.Playlist,
-            Detail: lib.Playlists.Count(s => !Pref.HiddenPlaylists.Contains(s.Id)).ToString(),
+            Detail: lib.VisibleShelves.Count(s => s.IsCollection && !s.IsCatalogError).ToString(),
             Children: () => PlaylistItems(), Keywords: "playlist");
         yield return new(library, Tr("管理歌单显示", "Manage playlist visibility"), Symbols.Visibility,
             Children: () => PlaylistItems(true), Keywords: "playlist hide show 隐藏");
@@ -67,16 +66,19 @@ internal sealed partial class MainWindow
             yield return new(library, Tr("导入文件夹", "Import folder"), Symbols.AddFolder, () => Import(true),
                 Keywords: "import add folder directory scan 目录");
         }
-        if (scene?.Visible.Count > 0)
+        if (!lib.View.ReadOnly && scene?.Visible.Count > 0)
             yield return new(library, Tr("选择多首歌曲", "Select multiple songs"), Symbols.Select, () =>
             {
                 if (Focusing) ToggleFocus();
                 if (scene != null) scene.MultiSelect = true;
                 Invalidate();
             }, Keywords: "select multiple remove batch 多选");
-        if (lib.View == lib.Cloud)
-            yield return new(library, Tr("刷新云端曲库", "Refresh cloud library"), Symbols.Sync, () => Settings(Section.Cloud),
-                Keywords: "refresh sync cloud webdav");
+        if (lib.View.ReadOnly)
+            yield return new(library, lib.View.IsCloud ? Tr("刷新云端曲库", "Refresh cloud library") : Tr("刷新当前歌单", "Refresh playlist"),
+                Symbols.Sync, () => RefreshShelf(lib.View), Keywords: "refresh sync cloud webdav playlist");
+        if (!preview && PluginManager.Available)
+            yield return new(library, Tr("刷新在线歌单", "Refresh online playlists"), Symbols.Refresh, DiscoverPlaylists,
+                Keywords: "refresh sync qq netease 网易云");
         yield return new(library, Tr("自动匹配歌词", "Find Lyrics Automatically"), Symbols.Lyrics, () =>
         {
             Pref.AutoMatchLyrics = !Pref.AutoMatchLyrics;
@@ -129,7 +131,7 @@ internal sealed partial class MainWindow
             if (query.Length == 0 || Matches($"{entry.Title} {entry.Keys} {entry.Keywords}", query))
                 yield return parent == null ? entry : entry with { Section = parent.Title };
             else if (entry.Children != null)
-                foreach (var child in entry.Children().Where(c => Matches(c.Title, query)))
+                foreach (var child in entry.Children().Where(c => Matches($"{c.Title} {c.Keywords}", query)))
                     yield return child with { Title = entry.Title + " › " + child.Title, Section = entry.Section };
         }
     }

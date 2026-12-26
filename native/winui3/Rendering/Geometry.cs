@@ -41,11 +41,11 @@ internal static class Geometry
     }
 }
 
-internal readonly record struct Layout(float Width, float Height)
+internal readonly record struct Layout(float Width, float Height, bool Grouped = false)
 {
     public bool Portrait => Width <= Height;
     public bool Narrow => Width < 1080;
-    public float Scale => Portrait ? 1 : Clamp(Min(Width / 1200, Height / 800), 1, 1.35f);
+    public float Scale => Portrait ? 1 : MathF.Round(Clamp(Min(Width / 1200, Height / 800), 1, 1.35f), 3);
     public Rect Screen => new(0, 0, Width, Height);
     public Rect Bar => Geometry.Box(Width / 2, Height - 50, Min(720, Width - 40), 72);
     public Rect Source => new(Bar.X + 14, Bar.MidY() - 22.5, 44, 44);
@@ -57,7 +57,8 @@ internal readonly record struct Layout(float Width, float Height)
     private float Left => (Width - Content) / 2 + 24 * Scale;
     private float First => (Content - 48 * Scale - Gap) * (Narrow ? .44f : .47f);
     public Rect Lyrics => Portrait ? new(20, 156, Width - 40, Height - 156)
-        : new(Left + First + Gap, 48 * Scale, Content - 48 * Scale - First - Gap, Height - 144 * Scale);
+        : new(Left + First + Gap, 48 * Scale, Content - 48 * Scale - First - Gap, Height - 48 * Scale);
+    public float LyricAnchor => Portrait ? .1f * Lyrics.H() : .46f * Max(0, Height - 144 * Scale);
     public float Title => Portrait ? 20 : Narrow ? 24 : 30 * Scale;
     public float Artist => Portrait ? 14 : Narrow ? 16 : 18 * Scale;
     public float MetadataGap => Narrow ? 20 : 28 * Scale;
@@ -67,19 +68,28 @@ internal readonly record struct Layout(float Width, float Height)
         float edge = Narrow ? Clamp(Max(Width * .27f, Width * .75f - 470), 140, 340) : 340 * Scale;
         edge = Min(edge, Max(108, Height - metadataHeight - MetadataGap - 120));
         return Geometry.Box(lyrics ? Left + First / 2 : Width / 2,
-            Lyrics.MidY() - (metadataHeight + MetadataGap) / 2, edge, edge);
+            48 * Scale + (Height - 144 * Scale - metadataHeight - MetadataGap) / 2, edge, edge);
     }
 
     public float Sidebar => Portrait ? 0 : Clamp(Width * .19f, 160, 232);
     public float Pane => Width - Sidebar;
-    public float Sleeve => Portrait ? Clamp(Pane * .26f, 112, 220) : Clamp(Min(Pane * .076f, Height * .11f), 52, 88);
-    public float HeadingSize => Portrait ? Clamp(Pane * .0675f, 24, 32) : Clamp(Min(Pane * .032f, Height * .046f), 22, 34);
+    public bool WidePortrait => Portrait && !Grouped && Pane >= 900;
+    public float HeaderColumn => WidePortrait ? Clamp(Pane * .28f, 260, 340) : 0;
+    public float Sleeve => WidePortrait ? HeaderColumn - 48 : Portrait ? Clamp(Pane * .26f, 112, 220) : Clamp(Min(Pane * .076f, Height * .11f), 52, 88);
+    public float HeadingSize => WidePortrait ? 26 : Portrait ? Clamp(Pane * .0675f, 24, 32) : Clamp(Min(Pane * .032f, Height * .046f), 22, 34);
     public float HeadingTop => 38 + (Portrait ? 20 : Clamp(Height * .02f, 10, 22));
     public float HeadingEnd => HeadingTop + Sleeve + (Portrait ? 24 : Clamp(Height * .03f, 14, 30));
-    public float RowsTop => HeadingEnd + (Pane <= 480 ? 16 : 37);
+    // Cap the banner and rows together. The locate button tracks the
+    // leading edge of the duration column, including on wide monitors.
+    public float ListMargin => Portrait || Grouped ? 0 : Max(0, Pane - 1200) / 2 + Clamp(Pane * .04f - 22, 0, 36);
+    public float DurationWidth => Pane <= 480 ? 52 : 72;
+    public float ColumnGap => Pane <= 480 ? 8 : 16;
+    public float LocateInset => ListMargin + 22 + DurationWidth;
+    public float RowsTop => (Grouped ? 84 : WidePortrait ? 38 : HeadingEnd) + (Pane <= 480 ? 16 : 37);
     public const int Row = 53;
-    public Rect RowRect(int i, double scroll) => new(Sidebar + 14, RowsTop + i * Row - scroll, Pane - 28, Row);
-    public Rect Thumb(int i, double scroll) => new(Sidebar + 22, RowsTop + i * Row + 6.5 - scroll, 40, 40);
+    public Rect RowRect(int i, double scroll) => new(Sidebar + ListMargin + HeaderColumn + 14,
+        RowsTop + i * Row - scroll, Pane - 2 * ListMargin - HeaderColumn - 28, Row);
+    public Rect Thumb(int i, double scroll) => new(RowRect(i, scroll).X + 8, RowsTop + i * Row + 6.5 - scroll, 40, 40);
 }
 
 internal sealed class FocusMotion

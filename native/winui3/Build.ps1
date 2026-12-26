@@ -3,6 +3,9 @@
 param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
     [switch]$Publish,
+    [switch]$Installer,
+    [string]$PreviousPackage,
+    [string]$ReleaseNotes,
     [switch]$SystemWinUI,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]*$')][string]$PublishLabel,
     [ValidateSet('zip', '7z', 'both')][string]$Archive,
@@ -52,9 +55,15 @@ function New-WinUIArchive([string]$Folder, [string]$FileList, [string]$Format) {
     }
 }
 
+if ($Installer -and ($SystemWinUI -or $NoTaskbar -or $NoPlugins -or $Configuration -ne 'Release')) {
+    throw 'The installer requires the complete self-contained Release build.'
+}
+if (($PreviousPackage -or $ReleaseNotes) -and !$Installer) { throw 'Use -Installer to generate an update.' }
+if ($PreviousPackage) { $PreviousPackage = (Resolve-Path -LiteralPath $PreviousPackage).Path }
+if ($ReleaseNotes) { $ReleaseNotes = (Resolve-Path -LiteralPath $ReleaseNotes).Path }
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    if ($Archive) { $Publish = $true }
+    if ($Archive -or $Installer) { $Publish = $true }
     if ($Flow -and !$Preview) { throw '-Flow overrides the current setting only in -Preview mode.' }
     if (!$NoPlugins) {
         if (!(Test-Path -LiteralPath '../../node_modules/esbuild/package.json')) {
@@ -101,6 +110,10 @@ try {
         Write-Host ('{0} files, {1:N2} MiB' -f $files.Count, ($size / 1MB))
         foreach ($format in @('zip', '7z')) {
             if ($Archive -in @($format, 'both')) { New-WinUIArchive $folder $fileList $format }
+        }
+        if ($Installer) {
+            & "$PSScriptRoot/Installer.ps1" -Version $version -Folder $folder -FileList $fileList `
+                -PreviousPackage $PreviousPackage -ReleaseNotes $ReleaseNotes
         }
     }
     Write-Output $app

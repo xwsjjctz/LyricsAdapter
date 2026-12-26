@@ -34,10 +34,12 @@ internal sealed class LyricStage : IDisposable
     private (int Size, int Gap, int Width, int Dpi, bool Enhanced) key;
     private int index = -1, generation = -1, firstRow;
     private double followAt, changedAt;
+    private double? revealAt;
     private float scroll, anchor;
     public bool Animating { get; private set; }
     public bool Browsing => followAt > 0;
     public bool AutoFollowDue(double time) => Browsing && time >= followAt;
+    public bool IsVisible(Captions doc) => ReferenceEquals(captions, doc) && hits.Count > 0;
     public int? Hit(Point p)
     {
         foreach (var hit in hits) if (hit.Area.Contains(p)) return hit.Ms;
@@ -49,7 +51,13 @@ internal sealed class LyricStage : IDisposable
         scroll = Clamp(scroll + (float)amount, -anchor, rows[^1].Top - anchor);
         followAt = now + 3;
     }
-    public void Follow() { followAt = 0; scroll = 0; }
+    private void Follow() { followAt = 0; scroll = 0; }
+    public void Synchronize()
+    {
+        hits.Clear();
+        generation = -1;
+        Follow();
+    }
 
     private static Segment[][] Measure(Row row)
     {
@@ -119,24 +127,41 @@ internal sealed class LyricStage : IDisposable
         Follow();
     }
 
-    public void Draw(CanvasDrawingSession ds, Rect view, Captions doc, Preferences prefs, int position, int seek,
-        bool portrait, bool playing, bool reduced, double now, float dt, float alpha, Point cursor)
+    public void Draw(CanvasDrawingSession ds, Layout layout, Captions doc, Preferences prefs, int position, int seek,
+        bool playing, bool clockReady, bool reduced, double now, float dt, float alpha, float controls, Point cursor)
     {
         hits.Clear(); Animating = false;
-        if (doc.Lines.Length == 0 || view.Width < 50 || view.Height < 30 || alpha <= 0) return;
-        float padding = Min(6, prefs.FontSize * .22f) + prefs.FontSize * .32f;
+        if (doc.Lines.Length == 0)
+        {
+            if (rows.Length != 0) Clear();
+            return;
+        }
+        Rect view = layout.Lyrics;
+        bool portrait = layout.Portrait;
+        if (view.Width < 50 || view.Height < 30) return;
+        float padding = Max(6, prefs.FontSize * .22f) + prefs.FontSize * .32f;
         float width = view.W() - padding * 2;
+        if (width <= 0) return;
         var newKey = (prefs.FontSize, prefs.LineGap, (int)width, (int)ds.Dpi, prefs.EnhancedFont);
         int at = doc.Index(position);
-        if (doc != captions || newKey != key || firstRow > 0 && at < firstRow + 48 ||
+        bool installing = !ReferenceEquals(doc, captions);
+        if (installing) revealAt = null;
+        if (installing || newKey != key || firstRow > 0 && at < firstRow + 48 ||
             firstRow + rows.Length < doc.Lines.Length && at >= firstRow + rows.Length - 48)
         {
             key = newKey;
             LayoutRows(ds, doc, width, prefs, at);
         }
         int active = at - firstRow;
-        bool jump = generation != seek || reduced;
-        if (jump || followAt > 0 && now >= followAt) Follow();
+        // Install at zero opacity, using the player's clock. An opening
+        // source has no running clock yet. A restored, paused track does.
+        bool waiting = revealAt == null;
+        if (clockReady) revealAt ??= now;
+        float reveal = revealAt is { } start ? reduced ? 1 : Ease((now - start) / .22, .2, .3) : 0;
+        Animating = revealAt != null && reveal < 1;
+        alpha *= reveal;
+        bool jump = generation != seek || waiting || reduced;
+        if (generation != seek || AutoFollowDue(now)) Follow();
         if (index != active) changedAt = now;
         generation = seek;
         index = active;
@@ -145,7 +170,7 @@ internal sealed class LyricStage : IDisposable
             var current = rows[Max(0, index)];
             anchor = current.Top + (portrait ? 0 : current.Height / 2);
         }
-        float top = view.Y() + view.H() * (portrait ? .10f : .46f) - anchor - scroll;
+        float top = view.Y() + layout.LyricAnchor - anchor - scroll;
         float fadeTop = Min(portrait ? 24 : 72, view.H() / 4), fadeBottom = Min(portrait ? 36 : 72, view.H() / 4);
         using var clip = ds.CreateLayer(alpha, view);
         using var mask = new CanvasLinearGradientBrush(ds, [
@@ -156,6 +181,17 @@ internal sealed class LyricStage : IDisposable
         ])
         { StartPoint = new(0, view.Y()), EndPoint = new(0, view.Bottom.F()) };
         using var fade = ds.CreateLayer(mask);
+        // Fade the complete lyric surface, including hovered rows. The
+        // viewport, row cache and active-line anchor do not move on wake.
+        float footer = Max(view.Y(), layout.Footer.Y());
+        float footerFade = Clamp(footer - view.Y(), 1, fadeBottom);
+        using var lower = portrait && controls > 0
+            ? new CanvasLinearGradientBrush(ds, White(), White(1 - controls))
+            {
+                StartPoint = new(0, footer - footerFade), EndPoint = new(0, footer)
+            } : null;
+        using var shield = lower != null ? ds.CreateLayer(lower) : null;
+        bool highlighted = false;
         for (int i = 0; i < rows.Length; i++)
         {
             var row = rows[i];
@@ -185,15 +221,20 @@ internal sealed class LyricStage : IDisposable
                 row.Light += ((hot ? 1 : 0) - row.Light) * (1 - MathF.Exp(-t * 12));
                 Animating |= Abs(row.Offset - target) > .15 || Abs(row.Light - (hot ? 1 : 0)) > .01;
             }
-            if (row.Offset > view.Bottom + 18 || row.Offset + row.Height < view.Y - 18) continue;
+            if (alpha <= 0 || row.Offset > view.Bottom + 18 || row.Offset + row.Height < view.Y - 18) continue;
             var box = new Rect(view.X + padding, row.Offset, width, row.Height);
-            hits.Add((box.Inset(-padding * .5f), row.Line.Start));
-            bool hover = box.Contains(cursor);
-            if (hover) ds.FillRoundedRectangle(box.Inset(-padding * .62f), 12, 12, White(.09));
+            var area = box.Inset(-padding * .6f);
+            hits.Add((area, row.Line.Start));
+            bool hover = !highlighted && view.Contains(cursor) && area.Contains(cursor);
+            if (hover)
+            {
+                highlighted = true;
+                ds.FillRoundedRectangle(area, 12, 12, White(.08));
+            }
             var before = ds.Transform;
             ds.Transform = Matrix3x2.CreateScale(row.Scale, new Vector2(row.Line.Right ? box.Right.F() : box.X(), box.MidY())) * before;
             float blur = prefs.BlurLines && !Browsing && !hover && !hot ? Min(4.5f, 1.4f + distance * .65f) * (1 - row.Light) : 0;
-            float a = (hover || Browsing ? .64f : .34f) + .6f * row.Light;
+            float a = (float)Lerp(hover ? .92 : Browsing ? .72 : .37, 1, row.Light) * .96f;
             if (blur > .25)
             {
                 using var list = new CanvasCommandList(ds);
@@ -282,9 +323,11 @@ internal sealed class LyricStage : IDisposable
         ds.DrawTextLayout(row.Text, 0, y, brush);
         ds.Transform = original;
     }
-    public void Dispose()
+    private void Clear()
     {
         foreach (var row in rows) row.Dispose();
-        rows = []; captions = null;
+        rows = []; captions = null; revealAt = null;
+        hits.Clear(); Follow();
     }
+    public void Dispose() => Clear();
 }

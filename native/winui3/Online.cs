@@ -10,7 +10,7 @@ namespace LyricsAdapter.WinUI;
 internal sealed partial class MainWindow
 {
     private PluginManager? pluginManager;
-    private PluginManager Manager => pluginManager ??= new(Paths.Root);
+    private PluginManager Manager => preview ? throw new InvalidOperationException("Preview") : pluginManager ??= new(Paths.Root);
     private OnlineProvider Providers => new(Manager);
     private ComboBox Choice(string name, string[] labels, int selected = 0)
     {
@@ -42,6 +42,7 @@ internal sealed partial class MainWindow
     }
     partial void Online(string query)
     {
+        if (preview) { Notify(Tr("预览模式不运行插件", "Plugins are disabled in preview.")); return; }
         PluginInfo[] sources;
         try { sources = Manager.Installed.Where(x => x.Music && x.Enabled).ToArray(); }
         catch (Exception ex) { Notify(Explain(ex)); return; }
@@ -59,35 +60,51 @@ internal sealed partial class MainWindow
         body.Children.Add(status);
         body.Children.Add(results);
         var token = ShowPanel(Tr("在线音乐", "Online music"), ScrollBox(body), 460, 540);
-        void Run(string? playlist = null)
+        void Run()
         {
             WithStatus(search, status, token, async ct =>
             {
                 var plugin = sources[source.SelectedIndex];
                 Pref.Provider = plugin.Id;
-                var songs = await Providers.Search(plugin.Id, input.Text.Trim(), playlist, ct);
+                var songs = await Providers.Search(plugin.Id, input.Text.Trim(), ct);
                 ct.ThrowIfCancellationRequested();
+                if (plugin != sources[source.SelectedIndex]) return;
                 if (songs.Count == 0) { status.Text = Tr("没有找到匹配的歌曲。", "No matching tracks."); return; }
-                lib.ReplaceRemote(lib.Online, songs);
+                lib.ReplaceRemote(lib.Online, songs.Concat(lib.Online.Songs));
                 Browse(lib.Online);
             });
         }
         search.Click += (_, _) => Run();
-        source.SelectionChanged += (_, _) => { results.Children.Clear(); status.Text = ""; };
-        playlists.Click += (_, _) => WithStatus(playlists, status, token, async ct =>
+        source.SelectionChanged += (_, _) => { catalogChanged = null; results.Children.Clear(); status.Text = ""; };
+        void ListPlaylists()
         {
-            string selected = sources[source.SelectedIndex].Id;
-            var entries = await Providers.Playlists(selected, ct);
-            if (ct.IsCancellationRequested || selected != sources[source.SelectedIndex].Id) return;
+            if (token.IsCancellationRequested || source.SelectedIndex < 0) return;
+            var selected = sources[source.SelectedIndex];
             results.Children.Clear();
-            foreach (var list in entries) results.Children.Add(Btn(list.Name, () => Run(list.Key)));
-            status.Text = entries.Length > 0 ? "" : Tr("没有可用歌单", "No playlists available");
-        });
+            foreach (var shelf in lib.VisibleShelves.Where(s => s.ProviderId == selected.Id))
+                results.Children.Add(Btn(shelf.Label(Pref.English), () => Browse(shelf)));
+            status.Text = discovery.ContainsKey(selected.Id) ? Tr("正在读取歌单…", "Loading playlists…") :
+                results.Children.Count != 0 ? "" : Tr("没有可见歌单", "No visible playlists");
+        }
+        playlists.Click += (_, _) =>
+        {
+            var selected = sources[source.SelectedIndex];
+            try
+            {
+                if (!selected.SupportsPlaylists) { status.Text = Tr("此音源不支持歌单", "This source does not support playlists."); return; }
+                if (!Manager.CanLoadPlaylists(selected)) { PluginDetails(selected); return; }
+                catalogChanged = ListPlaylists;
+                if (!discovery.ContainsKey(selected.Id)) RefreshProvider(selected.Id);
+                ListPlaylists();
+            }
+            catch (Exception ex) { status.Text = Explain(ex); }
+        };
         input.KeyDown += (_, e) => { if (e.Key == VirtualKey.Enter) { e.Handled = true; Run(); } };
         DispatcherQueue.TryEnqueue(() => { if (!token.IsCancellationRequested) input.Focus(FocusState.Programmatic); });
     }
     private void Translation()
     {
+        if (preview) { Notify(Tr("预览模式不运行插件", "Plugins are disabled in preview.")); return; }
         if (lib.Current is not { } song || player.Captions is not { Lines.Length: > 0 } original) return;
         try
         {

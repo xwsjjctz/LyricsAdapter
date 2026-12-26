@@ -13,7 +13,7 @@ internal sealed partial class MainWindow
     {
         var toggle = Switch(Pref.Taskbar, x => { Pref.Taskbar = x; UpdateTaskbar(); Save(); });
         AccentControl(toggle);
-        toggle.IsEnabled = File.Exists(TaskbarLyrics.Host);
+        toggle.IsEnabled = !preview && File.Exists(TaskbarLyrics.Host);
         string hint = toggle.IsEnabled ?
             Tr("拖动歌词可调整位置。", "Drag the lyrics to reposition them.") :
             Tr("这个构建不包含任务栏组件。", "Taskbar component unavailable in this build.");
@@ -26,7 +26,7 @@ internal sealed partial class MainWindow
     }
     private void UpdateTaskbar()
     {
-        if (!Pref.Taskbar)
+        if (preview || !Pref.Taskbar)
         {
             taskbar?.Dispose(); taskbar = null;
             return;
@@ -51,6 +51,7 @@ internal sealed partial class MainWindow
         player.OpenRemote = OpenRemote;
         player.RemoteLyrics = RemoteLyrics;
         UpdateTaskbar();
+        if (!preview) DispatcherQueue.TryEnqueue(DiscoverPlaylists);
     }
     partial void ServiceTick(double now)
     {
@@ -58,6 +59,7 @@ internal sealed partial class MainWindow
     }
     partial void DisposeServices()
     {
+        CancelShelfLoad();
         drive?.Retire();
         pluginManager?.Dispose();
         taskbar?.Dispose();

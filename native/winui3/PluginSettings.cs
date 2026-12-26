@@ -14,13 +14,23 @@ namespace LyricsAdapter.WinUI;
 
 internal sealed partial class MainWindow
 {
-    private void PluginChange(Action action)
+    private void PluginChange(Action action, string? provider = null)
     {
-        try { action(); Settings(Section.Plugins); }
+        try
+        {
+            action();
+            if (provider != null) RefreshProvider(provider, reset: true);
+            Settings(Section.Plugins);
+        }
         catch (Exception ex) { Paths.Log("plugin change", ex); Notify(Explain(ex)); }
     }
     partial void Plugins(StackPanel body, CancellationToken token, string? expandedPlugin)
     {
+        if (preview)
+        {
+            body.Children.Add(Text(Tr("预览模式不加载或运行个人插件。", "Personal plugins are disabled in preview.")));
+            return;
+        }
         if (!PluginManager.Available)
         {
             body.Children.Add(Text(Tr("此构建未启用插件。", "Plugin support is disabled in this build.")));
@@ -175,7 +185,7 @@ internal sealed partial class MainWindow
         bool replace = Manager.Installed.Any(x => x.Id == info.Id);
         if (replace) body.Children.Add(Text(Tr("同名插件将被替换，并保留其原有凭据。", "This replaces the existing plugin and retains its credentials.")));
         if (preview) body.Children.Add(Text(Tr("预览模式只检查清单，不能安装插件。", "Preview is read-only. Installation is unavailable."), 13));
-        var trust = Btn(Tr("信任并安装", "Trust and install"), () => PluginChange(() => Manager.Install(package)), true);
+        var trust = Btn(Tr("信任并安装", "Trust and install"), () => PluginChange(() => Manager.Install(package), info.Id), true);
         trust.IsEnabled = !preview;
         body.Children.Add(Pair(Btn(Tr("取消", "Cancel"), () => Settings(Section.Plugins)), trust));
         ShowPanel(info.Name, ScrollBox(body), 446, 560);
@@ -188,7 +198,7 @@ internal sealed partial class MainWindow
         var label = Stack(4);
         label.Children.Add(Text(plugin.Name + " · " + plugin.Version, 12));
         if (!plugin.Enabled) label.Children.Add(Text(Tr("已禁用", "Disabled"), 12, 400, .78));
-        else if (!preview && plugin.Music && (plugin.RequiresCookie || plugin.Id is "qq" or "netease"))
+        else if (!preview && (plugin.Music && plugin.RequiresCookie || plugin.SupportsPlaylists))
         {
             bool signed = Manager.HasSecret(plugin.Id, "cookie");
             label.Children.Add(Text(signed ? Tr("已登录", "Signed in") : Tr("未登录", "Signed out"), 12, 400, .78));
@@ -201,7 +211,7 @@ internal sealed partial class MainWindow
                 Tr("将删除 Windows 客户端内的插件、设置和登录信息，保留 Electron 版本。",
                     "Removes the plugin, settings and sign-in data from this client. The Electron copy is preserved."),
                 Tr("卸载", "Uninstall"));
-            if (confirm && !token.IsCancellationRequested) PluginChange(() => Manager.Uninstall(plugin.Id));
+            if (confirm && !token.IsCancellationRequested) PluginChange(() => Manager.Uninstall(plugin.Id), plugin.Id);
         });
         remove.IsEnabled = !preview;
         controls.Children.Add(remove);
@@ -215,7 +225,7 @@ internal sealed partial class MainWindow
         details.Content = title;
         details.Height = 28;
         controls.Children.Add(details);
-        var toggle = Switch(plugin.Enabled, on => PluginChange(() => Manager.SetEnabled(plugin.Id, on)));
+        var toggle = Switch(plugin.Enabled, on => PluginChange(() => Manager.SetEnabled(plugin.Id, on), plugin.Id));
         toggle.IsEnabled = !preview;
         AccentControl(toggle);
         AutomationProperties.SetName(toggle, Tr("启用 ", "Enable ") + plugin.Name);
@@ -274,9 +284,10 @@ internal sealed partial class MainWindow
         if (preview) { body.Children.Add(Text(Tr("预览模式", "Read-only preview"))); return; }
         if (plugin.Enabled)
         {
-            if (plugin.Music)
+            if (plugin.Music || plugin.SupportsPlaylists)
             {
-                body.Children.Add(SheetButton(Tr("在线搜索", "Search online"), () => { Pref.Provider = plugin.Id; Online(""); }, true));
+                if (plugin.Music)
+                    body.Children.Add(SheetButton(Tr("在线搜索", "Search online"), () => { Pref.Provider = plugin.Id; Online(""); }, true));
                 bool signed = Manager.HasSecret(plugin.Id, "cookie");
                 var cookie = SecretField("Cookie", signed ? Tr("已保存", "Saved") : Tr("手动登录", "Manual sign-in"));
                 AccentControl(cookie);
@@ -289,6 +300,7 @@ internal sealed partial class MainWindow
                     ct.ThrowIfCancellationRequested();
                     if (!result.Flag("valid")) { status.Text = Tr("验证失败", "Verification failed"); return; }
                     Manager.Credentials(plugin.Id, new() { { "cookie", raw }, { "credential", "" } });
+                    RefreshProvider(plugin.Id, reset: true);
                     cookie.Password = ""; status.Text = Tr("登录信息已保存", "Saved");
                     PluginDetails(plugin);
                 });
@@ -298,7 +310,9 @@ internal sealed partial class MainWindow
                 if (plugin.Id is "qq" or "netease")
                     login.Children.Add(SheetButton(Tr("扫码登录", "Sign in by QR"), () => LoginQr(plugin)));
                 if (signed) login.Children.Add(SheetButton(Tr("退出登录", "Sign out"), () => PluginChange(() =>
-                    Manager.Credentials(plugin.Id, new() { { "cookie", "" }, { "credential", "" } }))));
+                    Manager.Credentials(plugin.Id, new() { { "cookie", "" }, { "credential", "" } }), plugin.Id)));
+                if (signed && plugin.SupportsPlaylists)
+                    login.Children.Add(SheetButton(Tr("刷新歌单", "Refresh playlists"), () => RefreshProvider(plugin.Id)));
                 body.Children.Add(ScrollBox(login, true));
             }
             if (plugin.Platform && plugin.Manifest.GetProperty("contributes").TryGetProperty("configuration", out var fields))
@@ -348,6 +362,7 @@ internal sealed partial class MainWindow
                 else if (spec.Str("type") == "boolean")
                 {
                     var toggle = Switch(value.ValueKind == JsonValueKind.True, _ => { });
+                    AccentControl(toggle);
                     body.Children.Add(Row(title, toggle));
                     reads[key] = () => toggle.IsOn;
                 }
@@ -364,6 +379,9 @@ internal sealed partial class MainWindow
             {
                 var updates = reads.Select(pair => (pair.Key, Value: pair.Value())).Where(p => p.Value != null).ToDictionary(p => p.Key, p => p.Value);
                 await Manager.Call(item.Id, "configuration", [updates], ct);
+                // A successful save rotated the account even if the panel was
+                // dismissed while the completed call awaited UI dispatch.
+                if (item.Music || item.SupportsPlaylists) RefreshProvider(item.Id, reset: true);
                 if (!ct.IsCancellationRequested) PluginDetails(item);
             });
             body.Children.Add(save);
@@ -413,6 +431,7 @@ internal sealed partial class MainWindow
                 if (state != "done" || poll.Str("cookie") is not { Length: > 0 } cookie) throw new InvalidDataException("QR result");
                 string credential = poll.TryGetProperty("credential", out var details) ? details.ToString() : "";
                 Manager.Credentials(plugin.Id, new() { { "cookie", cookie }, { "credential", credential } });
+                RefreshProvider(plugin.Id, reset: true);
                 PluginDetails(plugin); return;
             }
             output.Text = Tr("二维码已过期，请刷新。", "QR code expired. Refresh to continue.");

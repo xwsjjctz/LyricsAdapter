@@ -35,56 +35,105 @@ public static class ElectronImport
         cmd.Transaction = tx;
         cmd.CommandText = "PRAGMA user_version";
         if (Convert.ToInt32(cmd.ExecuteScalar()) != 1) throw new InvalidDataException("Electron schema");
-        cmd.CommandText = "SELECT key,value FROM settings WHERE key IN ('la_library_layout','app-language','app-theme','la_bg_blur_trans','la_focus_amll_background_enabled','la_focus_glass_expansion','la_focus_lyrics_font_size','la_focus_lyrics_line_gap','la_windows_taskbar_lyrics_enabled')";
+        cmd.CommandText = """
+            SELECT key,value FROM settings WHERE key IN (
+                'la_library_layout','app-language','app-theme','la_bg_blur_trans','la_focus_bg_blur_radius',
+                'la_focus_amll_background_enabled','la_focus_glass_expansion','la_focus_lyrics_font_size',
+                'la_focus_lyrics_line_gap','la_focus_lyric_line_spacing','la_focus_inactive_lyric_blur',
+                'la_focus_amll_lyrics_enabled','la_focus_enhanced_font_enabled','la_windows_taskbar_lyrics_enabled')
+            """;
         var p = result.Options;
+        var settings = new Dictionary<string, string>();
         using (var rows = cmd.ExecuteReader())
-            while (rows.Read())
-            {
-                var value = rows.GetString(1);
-                switch (rows.GetString(0))
-                {
-                    case "la_library_layout": p.List = value == "list"; break;
-                    case "app-language": p.English = value.StartsWith("en", StringComparison.OrdinalIgnoreCase); break;
-                    case "app-theme": p.Light = value == "light"; break;
-                    case "la_focus_amll_background_enabled": p.Flow = value == "true"; break;
-                    case "la_focus_glass_expansion": p.Glass = value != "false"; break;
-                    case "la_focus_lyrics_font_size" when int.TryParse(value, out int font): p.FontSize = font; break;
-                    case "la_focus_lyrics_line_gap" when int.TryParse(value, out int gap): p.LineGap = gap; break;
-                    case "la_bg_blur_trans" when double.TryParse(value, CultureInfo.InvariantCulture, out double alpha): p.BackdropOpacity = alpha; break;
-                    case "la_windows_taskbar_lyrics_enabled": p.Taskbar = value == "true"; break;
-                }
-            }
+            while (rows.Read()) settings[rows.GetString(0)] = rows.GetString(1).Trim().ToLowerInvariant();
+        bool Flag(string key, bool fallback) => bool.TryParse(settings.GetValueOrDefault(key), out bool b) ? b : fallback;
+        double Number(string key, double fallback) =>
+            double.TryParse(settings.GetValueOrDefault(key), NumberStyles.Float, CultureInfo.InvariantCulture, out var n)
+                && double.IsFinite(n) ? n : fallback;
+        p.List = settings.GetValueOrDefault("la_library_layout") == "list";
+        p.English = settings.GetValueOrDefault("app-language")?.StartsWith("en", StringComparison.Ordinal) == true;
+        p.Light = settings.GetValueOrDefault("app-theme") is "light" or "default-light" or "brutalist";
+        p.Flow = Flag("la_focus_amll_background_enabled", p.Flow);
+        p.Glass = Flag("la_focus_glass_expansion", p.Glass);
+        p.WordSync = Flag("la_focus_amll_lyrics_enabled", p.WordSync);
+        p.EnhancedFont = Flag("la_focus_enhanced_font_enabled", p.EnhancedFont);
+        p.Taskbar = Flag("la_windows_taskbar_lyrics_enabled", p.Taskbar);
+        p.BlurLines = Number("la_focus_inactive_lyric_blur", p.BlurLines ? 1 : 0) > 0;
+        p.Blur = (int)Math.Round(Math.Clamp(Number("la_focus_bg_blur_radius", p.Blur), 40, 80));
+        p.FontSize = (int)Math.Round(Math.Clamp(Number("la_focus_lyrics_font_size", p.FontSize), 24, 40));
+        double gap = Number("la_focus_lyric_line_spacing", Number("la_focus_lyrics_line_gap", p.LineGap));
+        p.LineGap = (int)Math.Round(Math.Clamp(gap, 12, 48));
+        p.BackdropOpacity = Number("la_bg_blur_trans", p.BackdropOpacity);
 
         cmd.CommandText = "SELECT playback_json FROM workspace_state WHERE singleton=1 AND library_initialized=1";
         string json = cmd.ExecuteScalar() as string ?? "{}";
-        cmd.CommandText = "SELECT track_id,record_json FROM tracks WHERE slot_id='local' ORDER BY position";
+        // Keep original positions even if a file is duplicated or unsupported.
+        var byPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var byId = new Dictionary<string, string>();
+        var byIndex = new Dictionary<int, string>();
+        cmd.CommandText = "SELECT track_id,record_json,position FROM tracks WHERE slot_id='local' ORDER BY position";
         using (var rows = cmd.ExecuteReader())
             while (rows.Read())
             {
                 using var doc = JsonDocument.Parse(rows.GetString(1));
                 var r = doc.RootElement;
-                var file = r.Str("filePath");
-                if (!Path.IsPathFullyQualified(file)) continue;
-                result.Local.Songs.Add(new Song(rows.GetString(0), file, Path.GetFileNameWithoutExtension(file), "", "", 0)
-                { Size = (long)r.Num("fileSize"), Modified = (long)r.Num("lastModified") });
+                var file = r.Str("filePath").Trim();
+                if (!Path.IsPathFullyQualified(file) || !CloudFiles.IsAudioPath(file)) continue;
+                string id = rows.GetString(0);
+                if (id.Length == 0) id = file;
+                if (!byPath.TryGetValue(file, out var key))
+                {
+                    if (byId.ContainsKey(id)) continue;
+                    byPath[file] = key = id;
+                    var title = r.Str("title").Trim();
+                    result.Local.Songs.Add(new Song(id, file, title.Length > 0 ? title : Path.GetFileNameWithoutExtension(file),
+                        r.Str("artist").Trim(), r.Str("album").Trim(), Math.Max(0, r.Num("duration")))
+                    { Size = (long)r.Num("fileSize"), Modified = (long)r.Num("lastModified") });
+                }
+                byIndex[rows.GetInt32(2)] = key;
+                byId.TryAdd(id, key);
+                if (r.Str("id") is { Length: > 0 } recordId) byId.TryAdd(recordId, key);
             }
         tx.Commit();
         ReadCache(result.Local, roaming);
         using var wrapper = JsonDocument.Parse(json);
-        using var playback = JsonDocument.Parse(wrapper.RootElement.Str("_json") is { Length: > 0 } nested ? nested : json);
-        var w = playback.RootElement;
-        var local = w.Field("localSlot");
-        var active = w.Field(w.Str("activeSlotId") + "Slot");
+        // Current Electron wraps the workspace in _json. Older releases
+        // stored individual slots either as objects or as JSON strings.
+        var w = Slot(wrapper.RootElement, "_json", wrapper.RootElement);
+        var local = Slot(w, "localSlot", Slot(w, "local", Slot(w, "playback", Slot(w, "active", w))));
+        var active = Slot(w, w.Str("activeSlotId") + "Slot", Slot(w, "active", local));
         p.Volume = active.Num("volume", local.Num("volume", .5));
-        p.Mode = active.Str("playbackMode") switch { "repeat" or "loop" or "single" => PlaybackMode.Repeat, "random" or "shuffle" => PlaybackMode.Random, _ => PlaybackMode.Order };
+        string mode = active.Str("playbackMode");
+        p.Mode = (mode.Length > 0 ? mode : local.Str("playbackMode")) switch
+        {
+            "repeat-one" or "repeatOne" or "repeat" or "loop" or "single" => PlaybackMode.Repeat,
+            "random" or "shuffle" => PlaybackMode.Random,
+            _ => PlaybackMode.Order
+        };
         p.Normalize();
-        int index = (int)local.Num("currentTrackIndex");
-        var current = result.Local.Songs.ElementAtOrDefault(index) ?? result.Local.Songs.FirstOrDefault();
-        result.Select(result.Local, current);
-        result.Local.Position = Math.Clamp(local.Num("currentTime"), 0, current?.Duration is > 0 ? current.Duration : 86400);
+        string selected = local.Str("currentTrackId");
+        var target = byId.GetValueOrDefault(selected) ?? byPath.GetValueOrDefault(selected)
+            ?? byIndex.GetValueOrDefault((int)local.Num("currentTrackIndex", -1));
+        var current = result.Local.Songs.FirstOrDefault(s => s.Id == target);
+        result.Select(result.Local, current ?? result.Local.Songs.FirstOrDefault());
+        if (current != null)
+            result.Local.Position = Math.Clamp(local.Num("currentTime"), 0, current.Duration > 0 ? current.Duration : 86400);
         result.Local.Scroll = Math.Max(0, local.Num("scrollPosition"));
-        result.Imported = true;
+        result.Imported = result.Local.Songs.Count > 0 || settings.Count > 0 || json != "{}";
         return result;
+    }
+
+    private static JsonElement Slot(JsonElement parent, string name, JsonElement fallback)
+    {
+        var slot = parent.Field(name);
+        if (slot.ValueKind == JsonValueKind.Object) return slot;
+        if (slot.ValueKind != JsonValueKind.String) return fallback;
+        try
+        {
+            using var document = JsonDocument.Parse(slot.GetString()!);
+            return document.RootElement.ValueKind == JsonValueKind.Object ? document.RootElement.Clone() : fallback;
+        }
+        catch (JsonException) { return fallback; }
     }
 
     private static void ReadCache(Shelf local, string roaming)
@@ -116,7 +165,7 @@ public static class ElectronImport
                             if (File.Exists(candidate)) cover = candidate;
                         }
                     }
-                    var duration = item.Num("duration");
+                    var duration = item.Num("duration", original.Duration);
                     var lines = item.Field("syncedLyrics").Each().Select(line => new Line(
                         Lyrics.Ms(line.Num("time")), 0, line.Str("text"),
                         line.Field("words").Each().Select(w => new Word(Lyrics.Ms(w.Num("time")),
@@ -125,8 +174,8 @@ public static class ElectronImport
                     local.Songs[i] = original with
                     {
                         Title = item.Str("title") is { Length: > 0 } title ? title : original.Title,
-                        Artist = item.Str("artist"),
-                        Album = item.Str("album"),
+                        Artist = item.Str("artist") is { Length: > 0 } artist ? artist : original.Artist,
+                        Album = item.Str("album") is { Length: > 0 } album ? album : original.Album,
                         Duration = duration,
                         Cover = cover,
                         CachedLyrics = timeline.Length > 0 ? timeline : Lyrics.Parse(item.Str("lyrics"), "lrc", duration)

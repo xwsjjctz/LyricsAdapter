@@ -10,6 +10,8 @@ public record PluginInfo(string Id, string Name, string Version, string Main, st
     JsonElement Manifest, string Digest, bool Enabled)
 {
     public bool Music => Capabilities.Contains("search") && Capabilities.Contains("stream");
+    // The two original sources predate the explicit playlists capability.
+    public bool SupportsPlaylists => (!Platform || Music) && (Id is "qq" or "netease" || Capabilities.Contains("playlists"));
     public bool Platform => Manifest.TryGetProperty("manifestVersion", out _);
     public IEnumerable<string> Translators => Platform ? Manifest.GetProperty("contributes").GetProperty("providers").EnumerateArray()
         .Where(p => p.GetProperty("type").GetString() == "lyrics.translation").Select(p => p.GetProperty("id").GetString()!) : [];
@@ -22,6 +24,7 @@ public sealed class PluginManager : IDisposable
     internal sealed record Data(Dictionary<string, string> Secrets, Dictionary<string, string> Settings);
     private sealed class Slot(PluginInfo info)
     {
+        public readonly string Session = Guid.NewGuid().ToString("N");
         public PluginInfo Info = info;
         public readonly SemaphoreSlim Service = new(1, 1);
         public PluginGuest? Guest;
@@ -33,7 +36,7 @@ public sealed class PluginManager : IDisposable
     private readonly SemaphoreSlim available = new(4, 4);
     private readonly object gate = new();
     private bool disposed;
-    public static bool Available => PluginGuest.Available;
+    public static bool Available => !Paths.Preview && PluginGuest.Available;
     private static readonly HashSet<string> Actions = ["searchMusic","getRecommendedSongs","getSongDetails","getLyrics",
         "getPlaylists","getPlaylistSongs","validateCookie","stream","action","translate","clearTranslation","load","configuration"];
     private const int ManifestLimit = 64 * 1024, CodeLimit = 20 * 1024 * 1024, PackageLimit = 24 * 1024 * 1024;
@@ -52,10 +55,22 @@ public sealed class PluginManager : IDisposable
         }
     }
     public PluginInfo[] Installed { get { lock (gate) return slots.Values.Select(s => s.Info).ToArray(); } }
+    internal string Session(string id)
+    {
+        lock (gate) return !disposed && slots.TryGetValue(id, out var slot) && slot.Info.Enabled
+            ? slot.Session : throw new UnauthorizedAccessException();
+    }
+    public bool IsCurrent(RemoteSource? source)
+    {
+        lock (gate) return !disposed && source != null && slots.TryGetValue(source.Provider, out var slot) &&
+            slot.Info.Enabled && slot.Session == source.Connection;
+    }
     public bool HasSecret(string id, string key)
     {
         lock (gate) return slots.ContainsKey(id) && Load(id).Secrets.TryGetValue(key, out var value) && value.Length > 0;
     }
+    public bool CanLoadPlaylists(PluginInfo plugin) =>
+        plugin.Enabled && plugin.SupportsPlaylists && HasSecret(plugin.Id, "cookie");
     private Data Load(string id) => store.Read<Data>("plugin-" + id) ?? new([], []);
     private static void CheckDirectory(string dir)
     {
@@ -249,13 +264,16 @@ public sealed class PluginManager : IDisposable
             return (slot.Guest, before);
         }
     }
-    public async Task<JsonElement> Call(string id, string op, object[] args, CancellationToken ct)
+    public async Task<JsonElement> Call(string id, string op, object[] args, CancellationToken ct, string? session = null)
     {
         if (!Actions.Contains(op)) throw new InvalidDataException("Unsupported plugin call");
         Slot slot;
         lock (gate)
         {
             if (disposed || !slots.TryGetValue(id, out slot!) || !slot.Info.Enabled) throw new UnauthorizedAccessException();
+            if (session != null && slot.Session != session) throw new OperationCanceledException("Plugin account changed");
+            if ((op is "getPlaylists" or "getPlaylistSongs") && !CanLoadPlaylists(slot.Info))
+                throw new UnauthorizedAccessException();
         }
         await slot.Service.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -279,7 +297,11 @@ public sealed class PluginManager : IDisposable
                     if (disposed || slots.GetValueOrDefault(id) != slot || slot.Guest != proc) throw new OperationCanceledException();
                     if (!Same(before.Secrets, after.Secrets) || !Same(before.Settings, after.Settings))
                         store.Write("plugin-" + id, after);
-                    if (op == "configuration" && args.Length != 0) slot.Stop();
+                    if (op == "configuration" && args.Length != 0)
+                    {
+                        slot.Stop();
+                        slots[id] = new(slot.Info);
+                    }
                 }
                 return result.GetProperty("data");
             }

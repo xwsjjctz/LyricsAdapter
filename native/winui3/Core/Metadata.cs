@@ -20,15 +20,18 @@ public static class Metadata
         if (!File.Exists(cover) && meta.EmbeddedPictures.FirstOrDefault()?.PictureData is { Length: > 0 and < 33554432 } bytes)
             cover = Artwork(bytes);
         return new Song(id, file, string.IsNullOrWhiteSpace(meta.Title) ? existing?.Title ?? Path.GetFileNameWithoutExtension(file) : meta.Title,
-            meta.Artist ?? "", meta.Album ?? "", meta.DurationMs / 1000, cover)
+            string.IsNullOrWhiteSpace(meta.Artist) ? existing?.Artist ?? "" : meta.Artist,
+            string.IsNullOrWhiteSpace(meta.Album) ? existing?.Album ?? "" : meta.Album,
+            meta.DurationMs > 0 ? meta.DurationMs / 1000d : existing?.Duration ?? 0, cover)
         { Size = info.Length, Modified = time, CaptionFile = existing?.CaptionFile, AdvanceMs = existing?.AdvanceMs ?? 0, CachedLyrics = existing?.CachedLyrics };
     }
 
-    public static string Artwork(byte[] bytes)
+    public static string? Artwork(byte[] bytes)
     {
         string path = Paths.Cache(Convert.ToHexString(SHA256.HashData(bytes)) + ".cover");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (File.Exists(path)) return path;
+        if (Paths.Preview) return null;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temp = path + Guid.NewGuid().ToString("N");
         try
         {

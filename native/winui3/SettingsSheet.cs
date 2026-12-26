@@ -210,9 +210,28 @@ internal sealed partial class MainWindow
         pathStack.Children.Add(heading);
         pathStack.Children.Add(Pair(path, choose, 8));
         pathRow.Children.Add(pathStack);
-        string version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "";
-        return Form(FormRow(language, languages), pathRow,
-            FormRow(Tr("关于", "About"), SingleLine("LyricsAdapter v" + version, 14, 400, .55)));
+        var rows = new List<FrameworkElement>
+        {
+            FormRow(language, languages), pathRow,
+            FormRow(Tr("关于", "About"), SingleLine("LyricsAdapter v" + AppVersion, 14, 400, .55)),
+            FormRow(Tr("软件更新", "Software update"), SheetButton(Tr("检查更新", "Check for updates"), CheckUpdates))
+        };
+        if (updater != null)
+        {
+            var download = Option(Tr("自动下载更新", "Download updates automatically"), Pref.DownloadAutomatically,
+                value => { Pref.DownloadAutomatically = value; Save(); },
+                Tr("下载完成后退出时安装。", "Installs on exit once downloaded."));
+            download.Visibility = Pref.CheckAutomatically ? Visibility.Visible : Visibility.Collapsed;
+            rows.Add(Option(Tr("自动检查更新", "Check automatically"), Pref.CheckAutomatically, value =>
+            {
+                Pref.CheckAutomatically = value;
+                download.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+                Save();
+                if (value) _ = FindUpdate(true);
+            }));
+            rows.Add(download);
+        }
+        return Form([.. rows]);
     }
 
     private Grid Option(string title, bool initial, Action<bool> change, string? hint = null)

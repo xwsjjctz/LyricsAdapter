@@ -10,7 +10,8 @@ namespace LyricsAdapter.WinUI.Rendering;
 // worth of full resolution covers. All cache ownership stays on the UI thread.
 internal sealed class Artwork(CanvasDevice device, Action invalidate) : IDisposable
 {
-    private readonly Dictionary<(string, int), (CanvasBitmap Image, long Age)> cache = [];
+    private readonly record struct Decoded(CanvasBitmap Image, long Age, CollectionTint? Tint, double Brightness);
+    private readonly Dictionary<(string, int), Decoded> cache = [];
     private readonly HashSet<(string, int)> pending = [], failed = [];
     private readonly SemaphoreSlim readers = new(4);
     private readonly CancellationTokenSource lifetime = new();
@@ -18,6 +19,32 @@ internal sealed class Artwork(CanvasDevice device, Action invalidate) : IDisposa
     private long age;
     public static string Asset(string name) => Path.Combine(AppContext.BaseDirectory, "Assets", name);
     public static readonly string Icon = Asset("icon.ico");
+    public CollectionTint? Tint(Song song) => song.Cover is { Length: > 0 } file &&
+        cache.TryGetValue((file, 128), out var entry) ? entry.Tint : null;
+    public double Brightness(Song song)
+    {
+        if (song.Cover is { Length: > 0 } file)
+        {
+            if (cache.TryGetValue((file, 320), out var image)) return image.Brightness;
+            if (cache.TryGetValue((file, 128), out var thumb)) return thumb.Brightness;
+        }
+        return .12;
+    }
+    // Match CoverTint's neutral-inclusive mean on the decoder thread, before
+    // the premultiplied BGRA pixels move to the GPU.
+    private static double MeanBrightness(byte[] pixels)
+    {
+        double total = 0;
+        int count = 0;
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            byte alpha = pixels[i + 3];
+            if (alpha < 128) continue;
+            total += (.1424 * (pixels[i] + pixels[i + 2]) + .7152 * pixels[i + 1]) / alpha;
+            count++;
+        }
+        return count > 0 ? total / count : .12;
+    }
     // Hold the painted background until the actual next cover is ready.
     // A temporary icon during decoding would cause two consecutive fades.
     public CanvasBitmap? Backdrop(Song song)
@@ -36,7 +63,7 @@ internal sealed class Artwork(CanvasDevice device, Action invalidate) : IDisposa
         var key = (file, edge);
         if (cache.TryGetValue(key, out var val))
         {
-            cache[key] = (val.Image, ++age);
+            cache[key] = val with { Age = ++age };
             return val.Image;
         }
         if (!disposed && !failed.Contains(key) && pending.Count < 72 && pending.Add(key)) Decode(file, edge, url);
@@ -65,11 +92,14 @@ internal sealed class Artwork(CanvasDevice device, Action invalidate) : IDisposa
                 var pixels = await frame.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
                     new BitmapTransform { ScaledWidth = w, ScaledHeight = h, InterpolationMode = BitmapInterpolationMode.Fant },
                     ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb);
-                return (w, h, bytes: pixels.DetachPixelData());
+                var bytes = pixels.DetachPixelData();
+                CollectionTint? tint = edge == 128 ? CollectionTint.Sample(bytes, (int)w, (int)h) : null;
+                double brightness = edge is 128 or 320 ? MeanBrightness(bytes) : .12;
+                return (w, h, bytes, tint, brightness);
             });
             if (disposed) return;
             var bitmap = CanvasBitmap.CreateFromBytes(device, data.bytes, (int)data.w, (int)data.h, DirectXPixelFormat.B8G8R8A8UIntNormalized);
-            cache[key] = (bitmap, ++age);
+            cache[key] = new(bitmap, ++age, data.tint, data.brightness);
             if (cache.Count > 100)
             {
                 var oldest = cache.MinBy(x => x.Value.Age);

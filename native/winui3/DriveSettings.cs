@@ -41,18 +41,25 @@ internal sealed partial class MainWindow
         var connect = IconButton(saved == null ? Tr("登录 Google Drive", "Sign in to Google Drive") :
             Tr("重新授权", "Sign in again"), Symbols.Login, primary: saved == null);
         var disconnect = IconButton(Tr("断开连接", "Disconnect"), Symbols.Logout, () => ForgetCloud(true));
+        connect.IsEnabled = !preview;
         disconnect.IsEnabled = client != null;
         connect.Click += (_, _) => WithStatus(connect, status, token, async ct =>
         {
             string clientId = id.Text.Trim();
             string key = secret.Password;
             if (key.Length == 0 && saved?.ClientId == clientId) key = saved.ClientSecret;
-            var candidate = new Drive(new DriveAccount(clientId, key), KeepDrive);
+            // A pending browser login must never write into the current account.
+            var candidate = new Drive(new DriveAccount(clientId, key), static _ => { });
             status.Text = Tr("等待 Google Drive 只读授权…", "Waiting for read-only access…");
             await candidate.SignIn(async url => await Launcher.LaunchUriAsync(url), ct);
             ct.ThrowIfCancellationRequested();
-            drive?.Retire();
-            drive = candidate;
+            if (drive != client) throw new OperationCanceledException();
+            var next = new Drive(candidate.Account, KeepDrive);
+            if (client != null) client.Retire(() => KeepDrive(next.Account));
+            else KeepDrive(next.Account);
+            drive = next;
+            DisconnectShelf(lib.GoogleDrive);
+            Refresh();
             Settings(Section.Cloud);
         });
         actions.Children.Add(connect);
@@ -209,7 +216,7 @@ internal sealed partial class MainWindow
                 var songs = await client.Scan(key, ScanProgress(status, ct), ct);
                 ct.ThrowIfCancellationRequested();
                 if (key != client.Account.FolderId) client.SetFolder(key, key);
-                PresentCloud(songs, client.Request);
+                PresentCloud(lib.GoogleDrive, songs, client.Request);
             }
             finally { busy = false; Update(); }
         });

@@ -23,7 +23,7 @@ internal sealed partial class MainWindow : Window
 {
     private readonly Grid root = new() { IsTabStop = true, UseSystemFocusVisuals = false };
     private static bool Flag(string value) => Environment.GetCommandLineArgs().Skip(1).Contains(value, StringComparer.OrdinalIgnoreCase);
-    private readonly bool preview = Flag("--preview");
+    private readonly bool preview = Paths.Preview;
     private bool startInFocus = Flag("--focus");
     private bool previewSwitcher = Flag("--preview") && Flag("--switcher");
     private readonly CanvasControl canvas = new();
@@ -45,7 +45,7 @@ internal sealed partial class MainWindow : Window
     private Preferences Pref => lib.Options;
     private string Tr(string zh, string en) => Pref.English ? en : zh;
     private bool Focusing => scene?.Focus.Open == true;
-    private Rendering.Layout Layout => new((float)canvas.ActualWidth, (float)canvas.ActualHeight);
+    private Rendering.Layout Layout => new((float)canvas.ActualWidth, (float)canvas.ActualHeight, lib.View.Group.Length > 0);
     private string? warning;
     private readonly record struct Theme(bool Light, bool Wall, bool Focus, bool Language, bool Panel);
     private Theme? applied;
@@ -86,6 +86,15 @@ internal sealed partial class MainWindow : Window
         root.Children.Add(shade);
         root.Children.Add(chrome);
         root.Loaded += (_, _) => FocusCanvas();
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState == WindowActivationState.Deactivated) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!closed && root.XamlRoot is { } xaml && FocusManager.GetFocusedElement(xaml) == null)
+                    FocusCanvas();
+            });
+        };
         Content = root;
         ConfigureTitleBar();
         AppWindow.SetIcon(Artwork.Icon);
@@ -101,7 +110,9 @@ internal sealed partial class MainWindow : Window
         }
         AppWindow.Changed += (_, _) =>
         {
+            bool wasHidden = hidden;
             hidden = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+            if (wasHidden && !hidden && Focusing) scene?.ResetLyrics();
             if (!hidden) Invalidate();
         };
         canvas.CreateResources += (sender, _) =>
@@ -115,13 +126,16 @@ internal sealed partial class MainWindow : Window
             {
                 startInFocus = false;
                 scene.Focus.Set(true, Now, Pref.Glass, true);
+                ActivateControls();
             }
             if (warning != null) Notify(warning);
             StyleWindow();
         };
         canvas.Draw += Render;
-        canvas.SizeChanged += (_, _) =>
+        canvas.SizeChanged += (_, e) =>
         {
+            if (Focusing && (e.PreviousSize.Width <= e.PreviousSize.Height) != (e.NewSize.Width <= e.NewSize.Height))
+                ActivateControls();
             if (cycleShelf != null) Cycle(0);
             else ResizePanel();
             Invalidate();
@@ -133,6 +147,7 @@ internal sealed partial class MainWindow : Window
         timer.Tick += Tick;
         timer.Start();
         InitializeServices();
+        InitializeUpdates();
         player.RefreshLyrics();
         RepairMetadata();
     }
@@ -208,6 +223,7 @@ internal sealed partial class MainWindow : Window
         player.Dispose(); store?.Dispose();
         scene?.Dispose(); scene = null;
         canvas.RemoveFromVisualTree();
+        ApplyPendingUpdate();
     }
     private void Notify(string message)
     {
@@ -284,8 +300,8 @@ internal sealed partial class MainWindow : Window
                     if (id == "mute") { onSpeaker = false; volumeUntil = Now + .5; }
                     Hold(false);
                 };
-                button.GotFocus += (_, _) => { if (button.FocusState == FocusState.Keyboard) Hold(true); };
-                button.LostFocus += (_, _) => Hold(false);
+                button.GotFocus += (_, _) => { if (button.FocusState == FocusState.Keyboard) Hold(true, keyboard: true); };
+                button.LostFocus += (_, _) => Hold(false, keyboard: true);
                 button.RegisterPropertyChangedCallback(Button.IsPressedProperty,
                     (_, _) => TransportFeedback(id, button.IsPressed));
                 button.Click += (_, _) => { ActivateTransport(id); Wake(); };
@@ -315,20 +331,29 @@ internal sealed partial class MainWindow : Window
         ClosePanel();
         scene.HideVolume();
         scene.Focus.Set(!Focusing, Now, Pref.Glass, scene.Reduced);
-        scene.ControlsUntil = Focusing && !Layout.Portrait ? Now + 1 : 0;
+        if (Focusing) scene.FinishSelection();
+        ActivateControls();
         scene.ResetLyrics();
         StyleWindow(); Invalidate();
     }
+    private void ActivateControls()
+    {
+        pointerHold = keyboardHold = false;
+        if (scene != null) scene.ControlsUntil = Focusing && !Layout.Portrait ? Now + 1 : 0;
+    }
     private void Wake()
     {
-        if (scene != null && Focusing && !hold) scene.ControlsUntil = Now + 1;
+        if (scene != null && Focusing && !pointerHold && !keyboardHold) scene.ControlsUntil = Now + 1;
         Invalidate();
     }
-    private bool hold;
-    private void Hold(bool state)
+    private bool pointerHold, keyboardHold;
+    private void Hold(bool state, bool keyboard = false)
     {
-        hold = state;
-        if (scene != null && Focusing) scene.ControlsUntil = state ? double.MaxValue : Now + 1;
+        if (scene == null || !Focusing || (keyboard ? keyboardHold : pointerHold) == state) return;
+        if (keyboard) keyboardHold = state;
+        else pointerHold = state;
+        scene.ControlsUntil = pointerHold || keyboardHold ? double.MaxValue : Now + 1;
+        Invalidate();
     }
     private void ToggleLayout()
     {
@@ -339,20 +364,29 @@ internal sealed partial class MainWindow : Window
     private void Browse(Shelf shelf)
     {
         ClosePanel();
+        if (shelf.IsCatalogError) { RefreshShelf(shelf); return; }
+        if (shelf.IsProvider && !lib.Collections.Contains(shelf)) return;
+        if (lib.View != shelf) CancelShelfLoad();
         if (Focusing) ToggleFocus();
         lib.View = shelf;
         Refresh();
+        if (shelf.ReadOnly && (!shelf.Loaded || shelf.Failed) && !shelf.Loading) shelfTask = LoadShelf(shelf);
     }
     private void Locate()
     {
         if (lib.Current == null) return;
+        if (!CurrentAccount(lib.Current)) return;
+        lib.RestorePlayingShelf();
         Browse(lib.Active);
         if (scene?.Visible.All(t => t.Id != lib.Current.Id) == true)
         {
             lib.View.Search = lib.View.Group = lib.View.Category = "";
             Refresh();
         }
-        scene?.Locate(scene.Visible.ToList().FindIndex(t => t.Id == lib.Current.Id));
+        if (scene == null) return;
+        int index = scene.Visible.ToList().FindIndex(t => t.Id == lib.Current.Id);
+        if (index >= 0) scene.Locate(index);
+        else Notify(Tr("当前歌曲已不在列表中", "This track is no longer in the list."));
     }
     partial void InitializeServices();
     partial void ServiceTick(double now);

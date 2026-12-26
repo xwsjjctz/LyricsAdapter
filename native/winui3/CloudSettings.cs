@@ -13,7 +13,7 @@ internal sealed partial class MainWindow
     private readonly Dictionary<string, Func<string, string, MediaRequest>> connections = [];
     private WebDavAccount? davAccount;
     private Drive? drive;
-    private bool usingDrive, accountsLoaded;
+    private bool usingDrive, davLoaded, driveLoaded;
 
     private static TextBox Field(string name, string initial = "", string placeholder = "")
     {
@@ -62,22 +62,26 @@ internal sealed partial class MainWindow
     }
     partial void CloudSettings(StackPanel body, CancellationToken token, Action<bool> setDirty)
     {
-        if (!accountsLoaded)
+        // Keep the second provider usable if the first account cannot be
+        // decrypted. Never offer an empty draft over an unreadable account.
+        Exception? davError = null, driveError = null;
+        if (!preview && !davLoaded)
+        {
+            try { davAccount = secrets.Read<WebDavAccount>("dav"); davLoaded = true; }
+            catch (Exception ex) { Paths.Log("webdav account", ex); davError = ex; }
+        }
+        if (!preview && !driveLoaded)
         {
             try
             {
-                if (!preview)
+                if (secrets.Read<DriveAccount>("drive") is { } savedDrive)
                 {
-                    davAccount = secrets.Read<WebDavAccount>("dav");
-                    if (secrets.Read<DriveAccount>("drive") is { } savedDrive)
-                    {
-                        drive = new(savedDrive, KeepDrive);
-                        usingDrive = davAccount == null;
-                    }
+                    drive = new(savedDrive, KeepDrive);
+                    usingDrive = davAccount == null;
                 }
-                accountsLoaded = true;
+                driveLoaded = true;
             }
-            catch (Exception ex) { Paths.Log("accounts", ex); body.Children.Add(Text(Explain(ex))); return; }
+            catch (Exception ex) { Paths.Log("drive account", ex); driveError = ex; }
         }
         var selector = Stack(6);
         string label = Tr("云端来源", "Cloud source");
@@ -93,9 +97,12 @@ internal sealed partial class MainWindow
         foreach (bool google in new[] { false, true })
         {
             var option = Stack(8, Orientation.Horizontal);
-            string text = google ? "Google Drive" : "123Pan";
+            string text = google ? "Google Drive · OAuth 2.0" : lib.WebDav.Label(Pref.English) + " · WebDAV";
+            if (google ? drive != null : davAccount != null) text += " ✓";
             var image = new BitmapImage(new Uri("ms-appx:///Assets/" + (google ? "source-gdrive.png" : "source-123pan.png")));
-            option.Children.Add(new Image { Width = 18, Height = 18, Source = image });
+            var icon = ArtworkTile(18);
+            icon.Children.Add(new Image { Source = image, Stretch = Microsoft.UI.Xaml.Media.Stretch.UniformToFill });
+            option.Children.Add(icon);
             option.Children.Add(SingleLine(text));
             AutomationProperties.SetName(option, text);
             source.Items.Add(option);
@@ -108,8 +115,10 @@ internal sealed partial class MainWindow
         bool davDirty = false, driveDirty = false;
         var dav = Stack(12);
         var googleDrive = Stack(16);
-        DavSettings(dav, token, dirty => { davDirty = dirty; setDirty(davDirty || driveDirty); });
-        DriveSettings(googleDrive, token, dirty => { driveDirty = dirty; setDirty(davDirty || driveDirty); });
+        if (davError != null) dav.Children.Add(Text(Explain(davError)));
+        else DavSettings(dav, token, dirty => { davDirty = dirty; setDirty(davDirty || driveDirty); });
+        if (driveError != null) googleDrive.Children.Add(Text(Explain(driveError)));
+        else DriveSettings(googleDrive, token, dirty => { driveDirty = dirty; setDirty(davDirty || driveDirty); });
         var server = Card(dav, new(16));
         var account = Card(googleDrive, new(16));
         var forms = new Grid();
@@ -138,7 +147,7 @@ internal sealed partial class MainWindow
 
     private void DavSettings(StackPanel body, CancellationToken token, Action<bool> dirty)
     {
-        const string preset = "https://webdav.123pan.cn/webdav";
+        const string preset = "https://dav.123pan.cn/webdav";
         var saved = davAccount;
         var address = Field(Tr("服务器及音乐目录", "Server and music folder"), saved?.Address ?? "", preset);
         var user = Field(Tr("账号", "Account"), saved?.Username ?? "", Tr("账号", "Account"));
@@ -161,7 +170,7 @@ internal sealed partial class MainWindow
         user.TextChanged += (_, _) => Mark();
         pass.PasswordChanged += (_, _) => Mark();
         var status = StatusLine();
-        var fill = SheetButton(Tr("使用 123Pan 地址", "Use 123Pan URL"), () => address.Text = preset);
+        var fill = SheetButton(Tr("使用 123网盘地址", "Use 123Pan URL"), () => address.Text = preset);
         fill.Visibility = Visibility.Collapsed;
         address.GotFocus += (_, _) =>
         {
@@ -169,6 +178,7 @@ internal sealed partial class MainWindow
         };
         address.TextChanged += (_, _) => fill.Visibility = address.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         var scan = SheetButton(Tr("测试并保存", "Test and save"), primary: true);
+        scan.IsEnabled = !preview;
         scan.Click += (_, _) => WithStatus(scan, status, token, async ct =>
         {
             string endpoint = WebDav.Root(address.Text).AbsoluteUri;
@@ -181,8 +191,10 @@ internal sealed partial class MainWindow
             var songs = await client.Scan(ScanProgress(status, ct), ct);
             ct.ThrowIfCancellationRequested();
             if (!preview) secrets.Write("dav", account);
+            if (davAccount != null && (davAccount.Username != name || davAccount.Address != endpoint))
+                DisconnectShelf(lib.WebDav);
             davAccount = account;
-            PresentCloud(songs, (key, _) => client.Request(key));
+            PresentCloud(lib.WebDav, songs, (key, _) => client.Request(key));
         });
         var notes = Stack(0);
         notes.Children.Add(fill);
@@ -195,31 +207,67 @@ internal sealed partial class MainWindow
     {
         if (!ct.IsCancellationRequested) label.Text = Tr($"已发现 {n} 首，正在扫描…", $"Scanning… {n} tracks found");
     });
-    private void PresentCloud(List<Song> songs, Func<string, string, MediaRequest> resolve)
+    private void PruneConnections()
     {
+        var keep = lib.Clouds.Select(s => s.Songs.FirstOrDefault()?.Remote?.Connection)
+            .Append(lib.Current?.Remote?.Connection).ToHashSet();
+        foreach (var old in connections.Keys.Where(key => !keep.Contains(key)).ToArray()) connections.Remove(old);
+    }
+    private void ApplyCloud(Shelf shelf, List<Song> songs, Func<string, string, MediaRequest> resolve)
+    {
+        if (songs.Count == 0)
+        {
+            DisconnectShelf(shelf);
+            Notify(Tr("该目录中没有可播放的歌曲", "No playable tracks in this folder."));
+            return;
+        }
         string id = Guid.NewGuid().ToString("N");
-        // Keep the resolver of a playing queue even if another account is browsed.
-        foreach (string old in connections.Keys.Where(key => key != lib.Current?.Remote?.Connection).ToArray()) connections.Remove(old);
         connections[id] = resolve;
-        lib.ReplaceRemote(lib.Cloud, songs.Select(s => s with { Remote = s.Remote! with { Connection = id } }));
-        Browse(lib.Cloud);
-        Notify(Tr($"云端曲库已同步 {songs.Count} 首", $"Synced {songs.Count} tracks"));
+        lib.ReplaceRemote(shelf, songs.Select(s => s with { Remote = s.Remote! with { Connection = id } }));
+        // A playing snapshot may still use the previous connection after a rescan.
+        PruneConnections();
+        Notify(shelf.Label(Pref.English) + " · " + Tr($"已同步 {songs.Count} 首", $"Synced {songs.Count} tracks"));
+    }
+    private void PresentCloud(Shelf shelf, List<Song> songs, Func<string, string, MediaRequest> resolve)
+    {
+        if (pendingShelf == shelf) CancelShelfLoad();
+        ApplyCloud(shelf, songs, resolve);
+        if (songs.Count > 0) Browse(shelf);
+        else Refresh();
+    }
+    private void DisconnectShelf(Shelf shelf)
+    {
+        if (pendingShelf == shelf) CancelShelfLoad();
+        if (lib.Active == shelf)
+        {
+            lib.Select(lib.Local, lib.Local.Current ?? lib.Local.Songs.FirstOrDefault(), resume: true);
+            player.Reconcile();
+        }
+        if (lib.View == shelf) lib.View = lib.Local;
+        shelf.Songs.Clear();
+        shelf.CurrentId = null;
+        shelf.Scroll = shelf.Position = 0;
+        shelf.Category = shelf.Search = shelf.Group = "";
+        shelf.Loaded = shelf.Failed = false;
+        PruneConnections();
     }
     private void ForgetCloud(bool google)
     {
         try
         {
-            if (!preview) secrets.Forget(google ? "drive" : "dav");
-            if (google) { drive?.Retire(); drive = null; } else davAccount = null;
-            var origin = google ? Origin.Drive : Origin.WebDav;
-            if (lib.Current?.Source == origin)
+            if (preview) return;
+            if (google)
             {
-                lib.Select(lib.Local, lib.Local.Current ?? lib.Local.Songs.FirstOrDefault(), resume: true);
-                player.Reconcile();
+                if (drive is { } client) client.Retire(() => secrets.Forget("drive"));
+                else secrets.Forget("drive");
+                drive = null;
             }
-            if (lib.Cloud.Songs.FirstOrDefault()?.Source == origin) lib.ReplaceRemote(lib.Cloud, []);
-            foreach (var key in connections.Keys.Where(key => key != lib.Current?.Remote?.Connection &&
-                key != lib.Cloud.Songs.FirstOrDefault()?.Remote?.Connection).ToArray()) connections.Remove(key);
+            else
+            {
+                secrets.Forget("dav");
+                davAccount = null;
+            }
+            DisconnectShelf(google ? lib.GoogleDrive : lib.WebDav);
             Refresh(); Settings(Section.Cloud);
         }
         catch (Exception ex) { Notify(Explain(ex)); }

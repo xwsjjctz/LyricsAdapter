@@ -5,44 +5,92 @@ using System.Text;
 
 namespace LyricsAdapter.Core;
 
-public record OnlineList(string Key, string Name);
+public record OnlineList(string Key, string Name, int SongCount, string? CoverUrl);
 public sealed class OnlineProvider(PluginManager plugins)
 {
     private static bool Https(string address) => address.Length <= 8192 && Uri.TryCreate(address, UriKind.Absolute, out var url) &&
         url.Scheme == "https" && RemoteHttp.Safe(url);
     private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
-    private static RemoteSource Descriptor(Song track) => track.Remote ?? throw new InvalidDataException("Online track");
+    internal static string CoverPath(string url) => Paths.Cache("online-" + Hash(url) + ".cover");
+    private static RemoteSource Descriptor(Song track) => track.Remote is { Connection: not null } source
+        ? source : throw new InvalidDataException("Online track");
     public async Task<OnlineList[]> Playlists(string id, CancellationToken ct)
     {
         var result = await plugins.Call(id, "getPlaylists", [], ct).ConfigureAwait(false);
-        return result.EnumerateArray().Take(500).Select(x => new OnlineList(x.Str("id"), x.Str("name")))
-            .Where(s => s.Key.Length is > 0 and <= 4096 && s.Name.Length is > 0 and <= 2048).ToArray();
+        if (result.ValueKind != JsonValueKind.Array) throw new InvalidDataException("Playlists");
+        var lists = new List<OnlineList>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in result.EnumerateArray())
+        {
+            string key = row.Str("id"), name = row.Str("name"), cover = row.Str("coverUrl");
+            if (string.IsNullOrWhiteSpace(key) || Encoding.UTF8.GetByteCount(key) > 4096 ||
+                string.IsNullOrWhiteSpace(name) || name.Length > 2048 ||
+                row.Field("songCount") is not { ValueKind: JsonValueKind.Number } count ||
+                !count.TryGetInt32(out int total) || total < 0 || !seen.Add(key)) continue;
+            lists.Add(new(key, name, total, Https(cover) ? cover : null));
+            if (lists.Count == 500) break;
+        }
+        return [.. lists];
     }
-    public async Task<List<Song>> Search(string id, string query, string? playlist, CancellationToken ct)
+    public async Task<List<Song>> PlaylistSongs(string id, OnlineList list, CancellationToken ct)
+    {
+        const int pageSize = 30, maxSongs = 20000;
+        string session = plugins.Session(id);
+        int offset = 0;
+        var songs = new List<Song>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        do
+        {
+            ct.ThrowIfCancellationRequested();
+            var page = await plugins.Call(id, "getPlaylistSongs", [list.Key, offset, pageSize], ct, session).ConfigureAwait(false);
+            int before = songs.Count;
+            foreach (var song in ReadSongs(id, session, page, pageSize))
+                if (seen.Add(song.Id) && songs.Count < maxSongs) songs.Add(song);
+            // Advance by raw rows, not by distinct songs. Stop if the source
+            // ignores offsets or returns only previously seen songs.
+            int rows = page.GetArrayLength();
+            if (before == songs.Count || rows < pageSize) break;
+            offset += rows;
+        } while (offset < Math.Min(list.SongCount, maxSongs));
+        return songs;
+    }
+    public async Task<List<Song>> Search(string id, string query, CancellationToken ct)
     {
         if (Encoding.UTF8.GetByteCount(query) > 4096) throw new InvalidDataException("Query");
-        string method = playlist != null ? "getPlaylistSongs" : query.Length == 0 ? "getRecommendedSongs" : "searchMusic";
-        object[] args = playlist != null ? [playlist, 0, 100] : query.Length == 0 ? [] : [query, 60];
-        var result = await plugins.Call(id, method, args, ct).ConfigureAwait(false);
+        string method = query.Length == 0 ? "getRecommendedSongs" : "searchMusic";
+        object[] args = query.Length == 0 ? [] : [query, 60];
+        string session = plugins.Session(id);
+        var result = await plugins.Call(id, method, args, ct, session).ConfigureAwait(false);
+        return ReadSongs(id, session, result, 100);
+    }
+    private static List<Song> ReadSongs(string id, string session, JsonElement result, int limit)
+    {
+        if (result.ValueKind != JsonValueKind.Array || result.GetArrayLength() > limit)
+            throw new InvalidDataException("Song page");
         var songs = new List<Song>();
-        foreach (var item in result.EnumerateArray().Take(100))
+        foreach (var item in result.EnumerateArray())
         {
             string key = item.Str("songmid"), title = item.Str("songname");
-            if (key.Length is 0 or > 4096 || title.Length is 0 or > 2048) continue;
+            if (string.IsNullOrWhiteSpace(key) || Encoding.UTF8.GetByteCount(key) > 4096 ||
+                string.IsNullOrWhiteSpace(title) || title.Length > 2048)
+                throw new InvalidDataException("Song record");
             string artist = item.TryGetProperty("singer", out var people) && people.ValueKind == JsonValueKind.Array
                 ? string.Join(" / ", people.EnumerateArray().Take(32).Select(p => p.Str("name")).Where(s => s.Length > 0)) : "";
-            double length = item.TryGetProperty("interval", out var value) && value.ValueKind == JsonValueKind.Number &&
-                value.TryGetDouble(out double n) && n is >= 0 and <= 86400 ? n : 0;
+            double length = 0;
+            if (item.Field("interval") is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } value &&
+                (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out length) || length is < 0 or > 86400))
+                throw new InvalidDataException("Song duration");
             string? art = new[] { item.Str("coverUrlFullSize"), item.Str("coverUrl") }.FirstOrDefault(Https);
-            string? path = art != null ? Paths.Cache("online-" + Hash(art) + ".cover") : null;
+            string? path = art != null ? CoverPath(art) : null;
             songs.Add(new Song("online:" + id + ":" + key, "", title, artist, item.Str("albumname"), length, path, Origin.Online)
-            { Remote = new(id, key, art, item.Str("mediaMid")) });
+            { Remote = new(id, key, art, item.Str("mediaMid"), Connection: session) });
         }
         return songs.DistinctBy(x => x.Id).ToList();
     }
     public static async Task CacheArtwork(string address, string path, CancellationToken ct)
     {
-        if (!Https(address) || Paths.Cache("online-" + Hash(address) + ".cover") != path) throw new InvalidDataException("Artwork");
+        if (Paths.Preview) return;
+        if (!Https(address) || CoverPath(address) != path) throw new InvalidDataException("Artwork");
         using var res = await RemoteHttp.Get(new(new Uri(address), "image/jpeg", AllowRedirect: true), null, ct).ConfigureAwait(false);
         if (res.Content.Headers.ContentType?.MediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) != true)
             throw new InvalidDataException("Artwork");
@@ -62,7 +110,7 @@ public sealed class OnlineProvider(PluginManager plugins)
         var track = Descriptor(song);
         if (quality is not ("128" or "320" or "flac" or "m4a")) quality = "320";
         object[] args = track.Details is { Length: > 0 } mediaId ? [track.Key, quality, mediaId] : [track.Key, quality];
-        var result = await plugins.Call(track.Provider, "stream", args, ct).ConfigureAwait(false);
+        var result = await plugins.Call(track.Provider, "stream", args, ct, track.Connection).ConfigureAwait(false);
         string url = result.Str("url");
         if (!Https(url)) throw new InvalidDataException("Stream URL");
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -89,7 +137,7 @@ public sealed class OnlineProvider(PluginManager plugins)
     {
         var track = Descriptor(song);
         if (!plugins.Installed.Any(p => p.Id == track.Provider && p.Enabled && p.Capabilities.Contains("lyrics"))) return Captions.Empty;
-        var result = await plugins.Call(track.Provider, "getLyrics", [track.Key], ct).ConfigureAwait(false);
+        var result = await plugins.Call(track.Provider, "getLyrics", [track.Key], ct, track.Connection).ConfigureAwait(false);
         var format = result.Str("wordLyricsFormat");
         if (format is "qrc" or "yrc" or "ttml")
         {

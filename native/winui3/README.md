@@ -2,7 +2,16 @@
 
 与 [SwiftUI 客户端](../swiftui/README.md) 同级的 Windows x64 原生客户端。使用 C#、.NET 10、WinUI 3、Win2D 和 Windows MediaPlayer。默认打开曲库并暂停在上次的播放位置。
 
-## 在 Windows 上运行
+## 安装与更新
+
+运行本地构建生成的 `LyricsAdapter-win-x64-Setup.exe`，或在原生版发布后从 [GitHub Releases](https://github.com/xwsjjctz/LyricsAdapter/releases) 下载同名安装包。安装完成后从开始菜单打开 **LyricsAdapter**。安装程序面向当前用户，程序位于 `%LOCALAPPDATA%\LyricsAdapter.Desktop`。开始菜单快捷方式放在发布者子目录，能与 Electron 版并存。原有 Windows 原生版的数据目录保持不变。
+
+- 安装版启动约 20 秒后检查更新，随后每 6 小时检查一次。默认后台下载，在应用正常退出后安装，不会打断播放。可在「设置 → 通用」关闭自动检查或自动下载。
+- 在「设置 → 通用 → 软件更新」或「Ctrl+K → 功能 → 检查更新」查看版本、发行说明和下载进度。下载完成后可选择立即重启。下载失败时可重试。
+- 当前版本为 `0.*` 或带预发布后缀时接收预发布与正式版，其他版本只接收正式版。更新来自本仓库的 GitHub Releases。客户端定时查询，无需常驻服务或用户令牌。
+- 便携版手动升级。退出旧版本，将新压缩包解到新目录并运行 `LyricsAdapter.exe`，或运行原生安装器切换到自动更新。不要将文件解压到 Electron 的安装目录。
+
+## 本地构建
 
 需安装 .NET 10 SDK、Windows SDK 10.0.26100.0（含 FXC）和 [uv](https://docs.astral.sh/uv/)。字体转换使用仓库已有的 [Material Symbols Rounded](../../assets/material-symbols-rounded.woff2)，由 uv 读取 [脚本](Fonts/prepare.py) 中声明的 Python 依赖，不会安装系统字体。
 
@@ -19,18 +28,16 @@ npm ci
 .\native\winui3\Build.ps1 -Run
 .\native\winui3\Build.ps1 -Publish
 .\native\winui3\Build.ps1 -Publish -SystemWinUI
+.\native\winui3\Build.ps1 -Installer -Archive 7z
 ```
 
 两个 Release 版本均包含裁剪后的 .NET 10、Win2D、任务栏歌词和插件适配脚本。输出位于 `native/winui3/.artifacts/publish/`。复制完整子目录或解压压缩包，运行 `LyricsAdapter.exe`。
-
-当前原生客户端免安装。升级时退出旧版本，解压到新目录，再打开新版本。请勿覆盖 Electron 的安装目录。程序改名后仍使用原有的用户数据目录。
-
-`Ctrl+K` 的功能页提供「检查更新」。它检查 GitHub Releases 中带有原生 Windows 压缩包的较新正式版本，并打开对应发布页。它会跳过草稿和预发布，不会自动下载安装。[发布工作流](../../.github/workflows/release.yml) 目前只为 Windows 构建 Electron 安装器。
 
 | 构建选项 | 输出目录 | 使用条件 |
 | --- | --- | --- |
 | `-Publish` | `win-x64` | 便携版，自带 WinUI 和所需的 Windows App SDK 组件 |
 | `-Publish -SystemWinUI` | `win-x64-system` | 精简版，使用已安装的 Windows App Runtime 2.7.2 x64 或兼容版本 |
+| `-Installer` | `win-x64`、`installer` | 完整 Release 版和 [Velopack 安装器](https://docs.velopack.io/packaging/operating-systems/windows)，包含 .NET、WinUI、任务栏宿主和插件适配脚本 |
 
 加上 `-Archive zip`、`-Archive 7z` 或 `-Archive both` 可按本次 MSBuild 发布清单压缩。7z 格式需要构建机安装 7-Zip。若旧版本还在运行，添加 `-PublishLabel glass` 可将目录和压缩包都输出到 `.artifacts/publish-glass/`，避免覆盖旧文件。调试时使用 `-Configuration Debug` 保留调试支持。要临时查看流光，可运行以下命令。加上 `-Portrait` 可查看窄屏布局。
 
@@ -38,6 +45,14 @@ npm ci
 .\native\winui3\Build.ps1 -Run -Preview -Focus -Flow
 .\native\winui3\Build.ps1 -Run -Preview -Switcher
 ```
+
+### 发布到 GitHub
+
+[Installer.ps1](Installer.ps1) 将与 SDK 同版本的 vpk 放入本地 `.artifacts`，只打包 MSBuild 当次发布清单列出的文件。版本来自仓库根目录的 `package.json`。本地可传入 `-PreviousPackage <前一版本的完整 nupkg>` 和 `-ReleaseNotes <说明.md>`。构建命令仅生成文件，不会创建 Release。
+
+[发布工作流](../../.github/workflows/release.yml) 验证 Electron 产物后调用 [Release.ps1](Release.ps1)，将原生安装器、便携 7z、`releases.win.json`、完整包和可用的差分包一同上传到草稿，上传完成才公开。首个原生版本提供完整包。后续版本优先下载符合通道条件并带 GitHub SHA-256 摘要的旧完整包作为差分基准，客户端无法使用差分时退回完整包。Electron 继续使用自己的安装器和 `latest.yml`。
+
+签名可选。在 GitHub Actions 中同时配置 `WIN_SIGN_PFX`（Base64 编码的 PFX）和 `WIN_SIGN_PASSWORD`，由临时 Windows 构建机导入证书并使用 [Velopack 的 Windows 签名选项](https://docs.velopack.io/packaging/signing)。只设置其中一项会中止打包。两项均为空时生成未签名的原生安装器和更新包，Windows 可能显示未知发布者。便携压缩包直接取自发布目录。
 
 ## 操作
 
@@ -62,12 +77,16 @@ npm ci
 
 ## 用户数据
 
-- 首次运行通过 [ElectronImport](Core/ElectronImport.cs) 只读导入 `%USERPROFILE%\.la\state.sqlite3` 中的本地歌曲引用、播放进度和部分偏好。只在路径、文件大小和修改时间吻合时复用 Electron 的索引、封面和缓存歌词。
+- 首次运行通过 [ElectronImport](Core/ElectronImport.cs) 只读导入 `%USERPROFILE%\.la\state.sqlite3` 中的本地歌曲引用、播放进度、播放模式、主题和专注模式偏好。只在路径、文件大小和修改时间吻合时复用 Electron 的索引、封面和缓存歌词。已有 Windows 会话不会被重复导入覆盖。
 - 后续启动读取 `%LOCALAPPDATA%\LyricsAdapter.WinUI3\library.sqlite`。两个客户端的播放状态独立。修改标签会导出副本，移出曲库不删除音频。
-- `--preview` 从 Electron 重新读取快照，初始静音，不保存曲库和设置。`--flow` 与 `--wall` 可在预览中覆盖背景和布局。`--focus` 和 `--portrait` 控制初始视图和窗口尺寸。
+- `--preview` 从 Electron 重新读取快照，初始静音，不保存曲库和设置，也不加载个人插件、连接云端或检查应用更新。`--flow` 与 `--wall` 可在预览中覆盖背景和布局。`--focus` 和 `--portrait` 控制初始视图和窗口尺寸。
 - 云端账户需要重新授权。Windows 端使用当前用户的 DPAPI 保存配置和凭据。音乐插件需在设置中审阅、确认安装。独立进程和 Node 权限限制无法保证任意第三方代码的安全，只安装可信插件。
 
 ### 插件首次使用
+
+123 网盘（WebDAV）与 Google Drive 可分别同步，两者可以同时显示。本地歌单、云端曲库和插件歌单可独立筛选、切换和管理显示状态。远端歌曲只保留在当前会话，重启后需要重新同步云端曲库。
+
+已启用、已登录并支持歌单的音乐插件在启动和账号变化时请求歌单目录。打开歌单后按每页 30 首拉取并去重。首次实际调用会触发下述 Node.js 下载。普通切换与刷新不影响播放队列。退出或更换账号会清理对应来源的播放记录，若正在播放该账号的歌曲则回到暂停的本地曲库。
 
 本地音乐播放、浏览设置和列出 Electron 插件不会下载 Node.js。在命令面板中输入关键词只搜索本地索引，启用音乐插件后可选择「在线搜索」将当前关键词发送给列出的音源。首次查看插件清单、请求官方目录或调用已安装的插件时，客户端从 nodejs.org 下载固定版本的 Windows x64 压缩包（约 36 MiB）。[运行时管理器](Core/Plugins/PluginRuntime.cs) 校验压缩包的 SHA-256，只提取 `node.exe` 和 `LICENSE` 到 `%LOCALAPPDATA%\LyricsAdapter.WinUI3\Runtimes\node-v24.19.0-win-x64`，约占 89 MiB。它不安装 npm，也不修改 `PATH`。
 
@@ -91,7 +110,7 @@ npm ci
 | 播放、系统媒体键 | Windows.Media.Playback.MediaPlayer + MediaSource | 优先用[自动 SMTC 集成](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/system-media-transport-controls)，避免重复会话。先验证本地 MP3/FLAC，再验证 WebDAV 和在线源的请求头、Range、跳播及换址续播。用 [IRandomAccessStream](https://learn.microsoft.com/en-us/uwp/api/windows.media.core.mediasource.createfromstream) 适配需自行管理请求的源。 |
 | 标签 | [ATL](https://github.com/Zeugma440/atldotnet) 先做只读评估 | 对照[现有逐字标签处理](../../electron/services/metadata/wordLyricsTagService.ts)，验证 MP3 TXXX、FLAC 自定义 QRC/YRC、封面和未知字段。验证前保留原有写入路径。 |
 | 插件、任务栏 | 按需启动独立 Node 进程，复用 [PluginGuest](../../electron/plugin-host/pluginGuest.ts)；保留 [Win32 任务栏宿主](../windows-taskbar-host/win32/Main.cpp) | 适配插件传输、取消和凭据回写。普通本地播放不依赖 Node。按[现有协议](../../electron/native/windowsTaskbarHost.ts)推送任务栏状态并接收控制指令。 |
-| 部署 | [.NET 10 LTS](https://dotnet.microsoft.com/en-us/platform/support/policy) + [Windows App SDK 自包含部署](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps) | 先验证独立安装、更新和卸载。自包含增加包体，需实际测量；ARM64 单独验证原生依赖。 |
+| 部署 | [.NET 10 LTS](https://dotnet.microsoft.com/en-us/platform/support/policy)、[Windows App SDK 自包含部署](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps) 和 [Velopack](https://docs.velopack.io/integrating/overview) | x64 安装版自带运行时。精简便携版复用系统 Windows App Runtime。 |
 
 ## 歌词与流光
 

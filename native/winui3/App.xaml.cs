@@ -4,6 +4,18 @@ using LyricsAdapter.Core;
 
 namespace LyricsAdapter.WinUI;
 
+internal static class Program
+{
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        // Install/update hooks must exit before XAML, the player or SQLite start.
+        if (!args.Contains("--preview", StringComparer.OrdinalIgnoreCase))
+            Velopack.VelopackApp.Build().Run();
+        XamlGeneratedProgram.XamlGeneratedMain();
+    }
+}
+
 public sealed partial class App : Application
 {
     private Window? window;

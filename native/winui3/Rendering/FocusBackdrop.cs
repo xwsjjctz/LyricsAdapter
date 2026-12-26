@@ -21,8 +21,10 @@ internal sealed class FocusBackdrop(CanvasDevice device) : IDisposable
     private bool flowing;
     private int blur;
     private double changedAt = -2, phase;
+    private double brightness = .12, previousBrightness = .12, artworkBrightness = .12;
     private float energy, mean, kick, velocity;
     public bool Animating { get; private set; }
+    public bool LightControls { get; private set; }
 
     private static float Scale(double width, double height) => (float)Math.Min(.5, Math.Sqrt(512000 / (width * height)));
 
@@ -96,11 +98,11 @@ internal sealed class FocusBackdrop(CanvasDevice device) : IDisposable
         }
         changedAt = now;
     }
-    public void Draw(CanvasDrawingSession ds, Rect bounds, string key, CanvasBitmap? image, Preferences prefs,
+    public void Draw(CanvasDrawingSession ds, Rect bounds, string key, CanvasBitmap? image, double luminance, Preferences prefs,
         double now, float dt, bool playing, bool reduced, float level, float transition)
     {
         Animating = false;
-        if (prefs.BackdropOpacity <= 0) { ds.FillRectangle(bounds, Black()); return; }
+        if (prefs.BackdropOpacity <= 0) { LightControls = false; ds.FillRectangle(bounds, Black()); return; }
         bool useMesh = prefs.Flow && shader != null;
         float scale = Scale(bounds.Width, bounds.Height);
         int w = Math.Max(1, (int)(bounds.Width * scale)), h = Math.Max(1, (int)(bounds.Height * scale));
@@ -109,7 +111,12 @@ internal sealed class FocusBackdrop(CanvasDevice device) : IDisposable
             bool newTrack = track != key;
             bool sourceChanged = painted != image || newTrack || flowing != useMesh;
             bool resized = current == null || current.SizeInPixels.Width != w || current.SizeInPixels.Height != h;
-            if (newTrack && !reduced) Transition(now);
+            if (newTrack && !reduced)
+            {
+                previousBrightness = brightness;
+                Transition(now);
+            }
+            artworkBrightness = luminance;
             if (sourceChanged)
             {
                 mesh?.Dispose(); mesh = null;
@@ -133,6 +140,10 @@ internal sealed class FocusBackdrop(CanvasDevice device) : IDisposable
         }
         float mix = reduced ? 1 : Blend(now);
         if (previous != null && mix >= 1) { previous.Dispose(); previous = null; }
+        // Follow the actual artwork blend, including the 45% black layer
+        // painted by Classic when flow is off or the shader is unavailable.
+        brightness = previous != null ? Lerp(previousBrightness, artworkBrightness, mix) : artworkBrightness;
+        LightControls = brightness * prefs.BackdropOpacity * (flowing ? 1 : .55) >= .5;
         ds.FillRectangle(bounds, Black());
         if (current == null) return;
         using (var alpha = prefs.BackdropOpacity < 1 ? ds.CreateLayer((float)prefs.BackdropOpacity) : null)

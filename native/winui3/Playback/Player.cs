@@ -33,7 +33,10 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
     public Func<Song, CancellationToken, Task<(IRandomAccessStream Stream, string Mime)>>? OpenRemote { get; set; }
     public Func<Song, CancellationToken, Task<Captions>>? RemoteLyrics { get; set; }
     public Captions Captions { get; private set; } = Captions.Empty;
+    public bool CaptionsLoading { get; private set; }
     public int SeekGeneration { get; private set; }
+    // A deferred Play All must yield to a newer selection or transport action.
+    public int TransportRevision { get; private set; }
     public double Position => library.Active.Position;
     public int CaptionMs => Lyrics.Ms(Position) + (library.Current?.AdvanceMs ?? 0);
     public double Duration => length > 0 ? length : library.Current?.Duration ?? 0;
@@ -59,6 +62,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
         captionLoad = new();
         var ct = captionLoad.Token;
         Captions = Captions.Empty;
+        CaptionsLoading = library.Current != null;
         Changed?.Invoke();
         if (library.Current is not { } song) return;
         try
@@ -69,10 +73,18 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
             if (ct.IsCancellationRequested) return;
             Captions = result;
             SeekGeneration++;
-            Changed?.Invoke();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Paths.Log("captions", ex); }
+        finally
+        {
+            // A cancelled request must never finish the next track's load.
+            if (!ct.IsCancellationRequested)
+            {
+                CaptionsLoading = false;
+                Changed?.Invoke();
+            }
+        }
     }
 
     public void Toggle()
@@ -87,6 +99,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
     }
     public void Pause()
     {
+        TransportRevision++;
         intent = false;
         if (ready) { media?.Pause(); Tick(); }
         Changed?.Invoke();
@@ -94,6 +107,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
     public void Resume()
     {
         if (library.Current == null) return;
+        TransportRevision++;
         if (!intent && !ready) pendingSince = Stopwatch.GetTimestamp();
         intent = true;
         if (ready) media!.Play();
@@ -123,6 +137,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
     public void Seek(double seconds, bool play = false)
     {
         if (!double.IsFinite(seconds) || library.Current == null) return;
+        TransportRevision++;
         library.Active.Position = Math.Clamp(seconds, 0, Duration > 0 ? Math.Max(0, Duration - .01) : 86400);
         SeekGeneration++;
         if (ready) media!.PlaybackSession.Position = TimeSpan.FromSeconds(Position);
@@ -144,6 +159,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
     }
     private void Release(bool reuse = false)
     {
+        TransportRevision++;
         epoch++;
         loading?.Cancel();
         loading?.Dispose();

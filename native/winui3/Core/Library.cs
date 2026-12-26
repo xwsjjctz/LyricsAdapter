@@ -38,6 +38,8 @@ public sealed class Preferences
     public bool Glass { get; set; } = true;
     public bool BlurLines { get; set; } = true;
     public bool WordSync { get; set; } = true;
+    public bool CheckAutomatically { get; set; } = true;
+    public bool DownloadAutomatically { get; set; } = true;
     public bool Taskbar { get; set; }
     public string TaskbarPlacement { get; set; } = "auto";
     public double? TaskbarPosition { get; set; }
@@ -69,12 +71,44 @@ public sealed class Shelf
     public string Group { get; set; } = "";
     public string Category { get; set; } = "";
     public bool IsPlaylist => Id.StartsWith("playlist:", StringComparison.Ordinal);
+    public bool IsCloud => Id is "cloud:webdav" or "cloud:gdrive";
+    public string? ProviderId { get; init; }
+    public OnlineList? Playlist { get; private set; }
+    public string Subtitle { get; init; } = "";
+    public bool IsProvider => ProviderId != null;
+    public bool IsCatalogError => IsProvider && Playlist == null;
+    public bool ReadOnly => IsCloud || IsProvider;
+    public bool IsCollection => ReadOnly || IsPlaylist;
+    public bool Loading { get; set; }
+    public bool Failed { get; set; }
+    public bool Loaded { get; set; }
+    public int Count => Loaded || Playlist == null ? Songs.Count : Playlist.SongCount;
+    private Song? artwork;
+    public Song? Artwork => artwork ?? Songs.FirstOrDefault();
+    public string? Cover => Artwork?.Cover;
+    public string? CoverUrl => Artwork?.Remote?.Art;
+    public string CountLabel(bool english) => (english ? $"{Count} {(Count == 1 ? "song" : "songs")}" : $"{Count} 首") +
+        (Subtitle.Length == 0 ? "" : " · " + Subtitle);
+    internal void Describe(OnlineList list)
+    {
+        Playlist = list;
+        Name = list.Name;
+        artwork = list.CoverUrl is { } url
+            ? new Song(Id, "", Name, "", "", 0, OnlineProvider.CoverPath(url), Origin.Online) { Remote = new(ProviderId!, list.Key, url) }
+            : null;
+    }
+    internal static Shelf Cloud(string id, string name, string icon) => new()
+    {
+        Id = id, Name = name,
+        artwork = new Song(id, "", name, "", "", 0, Path.Combine(AppContext.BaseDirectory, "Assets", icon))
+    };
     public Song? Current => Songs.FirstOrDefault(x => x.Id == CurrentId);
     public string Label(bool english) => Id switch
     {
         "local" => english ? "Local Music" : "本地音乐",
-        "cloud" => english ? "Cloud Library" : "云端曲库",
-        "online" => english ? "Online Music" : "在线音乐",
+        "cloud:webdav" => english ? "123Pan" : "123网盘",
+        "online" => english ? "Online History" : "在线播放记录",
+        _ when IsCatalogError => english ? $"{Subtitle} · Retry playlists" : $"{Subtitle} · 重试加载歌单",
         _ => Name
     };
     public IEnumerable<Song> Filtered()
@@ -95,12 +129,16 @@ public sealed class Shelf
 public sealed class Library
 {
     public Shelf Local { get; } = new() { Id = "local" };
-    public Shelf Cloud { get; } = new() { Id = "cloud" };
+    public Shelf WebDav { get; } = Shelf.Cloud("cloud:webdav", "123Pan", "source-123pan.png");
+    public Shelf GoogleDrive { get; } = Shelf.Cloud("cloud:gdrive", "Google Drive", "source-gdrive.png");
     public Shelf Online { get; } = new() { Id = "online" };
     public List<Shelf> Playlists { get; } = [];
-    public IEnumerable<Shelf> Shelves => [Local, Cloud, Online, .. Playlists];
+    private readonly Dictionary<string, Shelf[]> providers = [];
+    public IEnumerable<Shelf> Clouds => new[] { WebDav, GoogleDrive }.Where(s => s.Loaded);
+    public IEnumerable<Shelf> Collections => Playlists.Concat(Clouds).Concat(providers.Values.SelectMany(items => items));
+    public IEnumerable<Shelf> Shelves => new[] { Local, Online }.Concat(Collections);
     // Keep hidden playlists in storage and in the playback queue.
-    public IEnumerable<Shelf> VisibleShelves => Shelves.Where(s => !s.IsPlaylist || !Options.HiddenPlaylists.Contains(s.Id));
+    public IEnumerable<Shelf> VisibleShelves => Shelves.Where(s => !s.IsCollection || !Options.HiddenPlaylists.Contains(s.Id));
     public Shelf View { get; set; }
     public Shelf Active { get; private set; }
     public Song? Current { get; private set; }
@@ -110,22 +148,99 @@ public sealed class Library
     public bool Imported { get; set; }
     public Library() { View = Active = Local; }
 
+    // Account transitions remove private rows even if the next account reuses
+    // every playlist ID and songmid. A regular catalog refresh does not do this.
+    public bool ForgetProvider(string id)
+    {
+        bool FromSource(Song song) => song.Source == Origin.Online && song.Remote?.Provider == id;
+        providers.Remove(id);
+        if (View.ProviderId == id) View = Online;
+        if (Online.Songs.RemoveAll(FromSource) > 0)
+        {
+            Online.Search = Online.Group = Online.Category = "";
+            Online.Scroll = 0;
+        }
+        if (Online.CurrentId?.StartsWith("online:" + id + ":", StringComparison.Ordinal) == true)
+        {
+            Online.CurrentId = null;
+            Online.Position = 0;
+        }
+        if (Active.ProviderId == id || (Current != null && FromSource(Current)))
+        {
+            Select(Local, Local.Current ?? Local.Songs.FirstOrDefault(), resume: true);
+            return true;
+        }
+        if (Active == Online) Queue.RemoveAll(FromSource);
+        return false;
+    }
+
+    public void ReplaceProvider(string id, string name, OnlineList[]? lists)
+    {
+        var previous = providers.GetValueOrDefault(id) ?? [];
+        var prior = previous.ToDictionary(s => s.Id);
+        string prefix = "provider:" + id + ":";
+        Shelf[] next = lists == null
+            ? [new Shelf { Id = "failed:" + id, ProviderId = id, Subtitle = name, Failed = true },
+                .. previous.Where(s => !s.IsCatalogError)]
+            : lists.Select(list =>
+            {
+                string key = prefix + list.Key;
+                var shelf = prior.TryGetValue(key, out var existing) ? existing :
+                    new Shelf { Id = key, ProviderId = id, Subtitle = name };
+                shelf.Describe(list);
+                // Refresh rows on the next visit. Keep the last-known songs
+                // available until the new page sequence completes successfully.
+                shelf.Loaded = false;
+                return shelf;
+            }).ToArray();
+        if (next.Length == 0) providers.Remove(id);
+        else providers[id] = next;
+        if (View.ProviderId == id)
+            View = next.FirstOrDefault(s => s.Id == View.Id) ?? Online;
+    }
+
+    // Recover the playing snapshot without selecting the track again. The media
+    // stream, queue and playback position keep running while the browser moves.
+    public void RestorePlayingShelf()
+    {
+        if (Current == null || Current.Source == Origin.Local) return;
+        if (Active.IsProvider && !Collections.Contains(Active))
+        {
+            Online.Position = Active.Position;
+            Online.CurrentId = Current.Id;
+            Active = Online;
+        }
+        else if (Active.Songs.Any(song => song.Id == Current.Id)) return;
+        if (Active == Online)
+            ReplaceRemote(Online, Queue.Concat(Online.Songs));
+        else
+            ReplaceRemote(Active, Queue);
+    }
+
     public void Select(Shelf shelf, Song? song, IEnumerable<Song>? queue = null, bool resume = false)
     {
         Active = shelf;
         Current = song;
-        Queue = queue?.ToList() ?? (shelf == Cloud || shelf == Online ? [.. shelf.Songs] : shelf.Songs);
+        Queue = queue?.ToList() ?? (shelf.ReadOnly || shelf == Online ? [.. shelf.Songs] : shelf.Songs);
         if (song != null && !Queue.Any(t => t.Id == song.Id)) Queue = [song];
         if (!resume || song?.Id != shelf.CurrentId) shelf.Position = 0;
         shelf.CurrentId = song?.Id;
     }
     public void ReplaceRemote(Shelf shelf, IEnumerable<Song> songs)
     {
-        if (shelf != Cloud && shelf != Online) throw new ArgumentException(nameof(shelf));
+        if (!shelf.ReadOnly && shelf != Online) throw new ArgumentException(nameof(shelf));
         var rows = songs.DistinctBy(s => s.Id).Take(20000).ToList();
         shelf.Songs.Clear(); shelf.Songs.AddRange(rows);
-        shelf.Search = shelf.Group = shelf.Category = "";
-        shelf.Scroll = 0;
+        shelf.Loaded = true;
+        shelf.Failed = false;
+        if (shelf == Online)
+        {
+            shelf.Search = shelf.Group = shelf.Category = "";
+            shelf.Scroll = 0;
+        }
+        else if (shelf.Category.Length > 0 && !rows.Any(song =>
+            (shelf.Group == "album" ? song.Album : song.Artist) == shelf.Category))
+            shelf.Group = shelf.Category = "";
         if (shelf != Active && shelf.Current == null) { shelf.CurrentId = null; shelf.Position = 0; }
     }
     public Song? Neighbor(int delta, bool ended)
@@ -139,15 +254,17 @@ public sealed class Library
     }
     public void Update(Song updated)
     {
-        foreach (var s in Shelves)
+        bool Same(Song song) => song.Id == updated.Id && song.Source == updated.Source &&
+            song.Remote?.Connection == updated.Remote?.Connection;
+        foreach (var s in updated.Source == Origin.Local ? Playlists.Prepend(Local) : Shelves)
         {
-            int i = s.Songs.FindIndex(t => t.Id == updated.Id);
+            int i = s.Songs.FindIndex(Same);
             if (i >= 0) s.Songs[i] = updated;
         }
-        int pos = Queue.FindIndex(t => t.Id == updated.Id);
+        int pos = Queue.FindIndex(Same);
         if (pos >= 0) Queue[pos] = updated;
-        if (Current?.Id == updated.Id) Current = updated;
-        DirtyTracks = true;
+        if (Current != null && Same(Current)) Current = updated;
+        if (updated.Source == Origin.Local) DirtyTracks = true;
     }
     public void Move(Shelf shelf, int from, int to)
     {

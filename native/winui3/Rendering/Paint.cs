@@ -31,7 +31,7 @@ internal static class Paint
     public static void Cover(this CanvasDrawingSession ds, CanvasBitmap? image, Rect dest, float corner = 0, float opacity = 1, float zoom = 1)
     {
         if (dest.Width < .5 || dest.Height < .5 || opacity <= 0) return;
-        using var path = corner > 0 ? CanvasGeometry.CreateRoundedRectangle(ds, dest, corner, corner) : null;
+        using var path = corner > 0 ? PanelShape(ds, dest, corner) : null;
         using var clip = path != null ? ds.CreateLayer(1, path) : null;
         if (image == null)
         {
@@ -69,10 +69,14 @@ internal static class Paint
     public static float CornerExtent(Rect box, float radius) =>
         Math.Min(1.419748f * radius, Math.Min(box.W(), box.H()) * .5f);
 
-    public static CanvasGeometry PanelShape(ICanvasResourceCreator device, Rect box, float radius)
+    public static CanvasGeometry PanelShape(ICanvasResourceCreator device, Rect box, float radius) =>
+        PanelShape(device, box, new Vector4(radius));
+
+    // Clockwise, starting at the top left. In a four-cover collage the
+    // outer corners remain continuous while the inner edges meet squarely.
+    public static CanvasGeometry PanelShape(ICanvasResourceCreator device, Rect box, Vector4 radii)
     {
-        float r = CornerExtent(box, radius);
-        if (r < .01f) return CanvasGeometry.CreateRectangle(device, box);
+        if (radii == Vector4.Zero) return CanvasGeometry.CreateRectangle(device, box);
         using var path = new CanvasPathBuilder(device);
         // Two mirrored cubics per corner. The first three points are
         // collinear at each straight edge (zero curvature). At the diagonal
@@ -80,20 +84,24 @@ internal static class Paint
         const float mid = .793700526f; // cube root of 1/2
         const float inner = 2 * mid - 1;
         const float outer = inner - 6 * (1 - mid) * (1 - mid) / mid;
-        void Corner(Vector2 origin, Vector2 a, Vector2 b)
+        void Corner(Vector2 corner, Vector2 first, Vector2 last, float radius)
         {
+            if (radius < .01f) { path.AddLine(corner); return; }
+            float r = CornerExtent(box, radius);
+            var a = first * r;
+            var b = last * r;
+            var origin = corner - a - b;
             path.AddLine(origin + a);
             path.AddCubicBezier(origin + a + outer * b, origin + a + inner * b, origin + mid * (a + b));
             path.AddCubicBezier(origin + b + inner * a, origin + b + outer * a, origin + b);
         }
-        float left = box.X() + r, top = box.Y() + r;
-        float right = box.Right.F() - r, bottom = box.Bottom.F() - r;
-        Vector2 x = new(r, 0), y = new(0, r);
-        path.BeginFigure(new Vector2(left, box.Y()));
-        Corner(new(right, top), -y, x);
-        Corner(new(right, bottom), x, y);
-        Corner(new(left, bottom), y, -x);
-        Corner(new(left, top), -x, -y);
+        float left = box.X(), top = box.Y(), right = box.Right.F(), bottom = box.Bottom.F();
+        Vector2 x = Vector2.UnitX, y = Vector2.UnitY;
+        path.BeginFigure(new Vector2(left + CornerExtent(box, radii.X), top));
+        Corner(new(right, top), -y, x, radii.Y);
+        Corner(new(right, bottom), x, y, radii.Z);
+        Corner(new(left, bottom), y, -x, radii.W);
+        Corner(new(left, top), -x, -y, radii.X);
         path.EndFigure(CanvasFigureLoop.Closed);
         return CanvasGeometry.CreatePath(path);
     }

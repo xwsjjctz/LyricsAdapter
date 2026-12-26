@@ -281,7 +281,7 @@ internal sealed partial class MainWindow
             case "volumeDown10": player.SetVolume(Pref.Volume - .1); break;
             case "toggleMute": ActivateTransport("mute"); break;
             case "togglePlaybackMode": ActivateTransport("mode"); break;
-            case "toggleFocusMode": ToggleFocus(); break;
+            case "toggleFocusMode": ToggleFocus(); return;
             case "importMusic": Import(false); break;
             case "importFolder": Import(true); break;
             case "toggleCommandPalette": Palette(false); break;

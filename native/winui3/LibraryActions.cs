@@ -1,47 +1,60 @@
 // SPDX-License-Identifier: GPL-3.0-only
-using System.Net.Http;
-using System.Text.Json;
 using LyricsAdapter.Core;
+using LyricsAdapter.WinUI.Rendering;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
 using Windows.Foundation;
 using Windows.Storage.Pickers;
-using Windows.System;
 using WinRT.Interop;
 
 namespace LyricsAdapter.WinUI;
 
 internal sealed partial class MainWindow
 {
-    private static void Item(MenuFlyout menu, string label, Action run)
-    {
-        var item = new MenuFlyoutItem { Text = label };
-        item.Click += (_, _) => run();
-        menu.Items.Add(item);
-    }
     private void ContextMenu(Song song, Point at)
     {
         var menu = new MenuFlyout();
-        Item(menu, Tr("播放", "Play"), () => player.Play(lib.View, song, scene?.Visible));
+        var shelf = lib.View;
+        Item(menu, Tr("播放", "Play"), () =>
+        {
+            if (lib.View == shelf && CurrentAccount(song)) player.Play(shelf, song, scene?.Visible);
+        }, Symbols.Play);
         if (song.Source == Origin.Local)
         {
-            Item(menu, Tr("编辑歌曲信息…", "Edit metadata…"), () => EditTags(song));
-            Item(menu, Tr("选择歌词文件…", "Choose lyrics…"), () => PickLyrics(song));
-            Item(menu, Tr("添加到歌单…", "Add to playlist…"), () => NewList(song));
+            if (!preview) Item(menu, Tr("编辑歌曲信息…", "Edit metadata…"), () => EditTags(song), Symbols.Info);
+            Item(menu, Tr("选择歌词文件…", "Choose lyrics…"), () => PickLyrics(song), Symbols.Lyrics);
+            Item(menu, Tr("添加到歌单…", "Add to playlist…"), () => NewList(song), Symbols.Add);
         }
         else DownloadMenu(menu, song);
-        Item(menu, Tr("选择多首歌曲", "Select multiple"), () => { scene?.Selection.Add(song.Id); Invalidate(); });
-        if (lib.View != lib.Cloud)
+        if (!lib.View.ReadOnly)
+        {
+            Item(menu, Tr("选择多首歌曲", "Select multiple"), () => { scene?.Selection.Add(song.Id); Invalidate(); }, Symbols.Select);
             Item(menu, lib.View == lib.Local ? Tr("从曲库移除", "Remove from library") : Tr("从列表移除", "Remove from list"), () => Remove([song.Id]));
+        }
         menu.ShowAt(canvas, at);
     }
     partial void DownloadMenu(MenuFlyout menu, Song song);
+    private void ToggleVisibility(Shelf shelf)
+    {
+        if (!Pref.HiddenPlaylists.Add(shelf.Id)) Pref.HiddenPlaylists.Remove(shelf.Id);
+        Refresh(false);
+        Save();
+    }
     private void ShelfMenu(Shelf shelf, Point point)
     {
         var menu = new MenuFlyout();
-        Item(menu, Tr("播放全部", "Play all"), () => { Browse(shelf); PlayAll(false); });
-        Item(menu, Tr("新建歌单", "Create playlist"), () => NewList(null));
+        if (shelf.IsCatalogError)
+        {
+            Item(menu, Tr("重试加载歌单", "Retry playlists"), () => RefreshShelf(shelf), Symbols.Refresh);
+            menu.ShowAt(canvas, point);
+            return;
+        }
+        Item(menu, Tr("播放全部", "Play all"), () => PlayShelf(shelf), Symbols.Play);
+        if (shelf.ReadOnly) Item(menu, Tr("刷新", "Refresh"), () => RefreshShelf(shelf), Symbols.Refresh);
+        if (shelf.IsCollection)
+            Item(menu, Tr("隐藏歌单", "Hide playlist"), () => ToggleVisibility(shelf), Symbols.Hidden);
+        Item(menu, Tr("新建歌单", "Create playlist"), () => NewList(null), Symbols.Add);
         if (shelf.IsPlaylist)
         {
             Item(menu, Tr("重命名", "Rename"), () => NewList(null, shelf));
@@ -140,6 +153,7 @@ internal sealed partial class MainWindow
 
     private void EditTags(Song song)
     {
+        if (preview) return;
         var fields = Stack();
         var title = new TextBox { Header = Tr("标题", "Title"), Text = song.Title, MaxLength = 512 };
         var artist = new TextBox { Header = Tr("艺术家", "Artist"), Text = song.Artist, MaxLength = 512 };
@@ -169,32 +183,5 @@ internal sealed partial class MainWindow
         }
         fields.Children.Add(Btn(Tr("选择目录并导出副本", "Choose folder and export"), Export, true));
         ShowPanel(Tr("编辑歌曲信息", "Edit metadata"), ScrollBox(fields), 478, 510);
-    }
-
-    private async void CheckUpdates()
-    {
-        try
-        {
-            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 4_194_304 };
-            var current = typeof(App).Assembly.GetName().Version!;
-            client.DefaultRequestHeaders.UserAgent.ParseAdd($"LyricsAdapter/{current.ToString(3)}");
-            using var doc = JsonDocument.Parse(await client.GetStringAsync("https://api.github.com/repos/xwsjjctz/LyricsAdapter/releases", lifetime.Token));
-            foreach (var release in doc.RootElement.EnumerateArray())
-            {
-                if (release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean()) continue;
-                string tag = release.GetProperty("tag_name").GetString() ?? "";
-                string number = tag.TrimStart('v');
-                if (!Version.TryParse(number, out var ver) || ver <= current) continue;
-                // Build.ps1 uses a stable archive name. The release tag carries
-                // the version. An Electron installer alone is not an update.
-                if (!release.GetProperty("assets").EnumerateArray().Any(a => a.GetProperty("name").GetString() is
-                    "LyricsAdapter-win-x64.zip" or "LyricsAdapter-win-x64.7z" or
-                    "LyricsAdapter-win-x64-system.zip" or "LyricsAdapter-win-x64-system.7z")) continue;
-                await Launcher.LaunchUriAsync(new Uri("https://github.com/xwsjjctz/LyricsAdapter/releases/tag/" + Uri.EscapeDataString(tag)));
-                return;
-            }
-            Notify(Tr("未找到更新的 LyricsAdapter 正式版", "No newer stable release of LyricsAdapter found"));
-        }
-        catch (Exception ex) { Paths.Log("update", ex); Notify(Tr("无法检查更新", "Update check failed")); }
     }
 }

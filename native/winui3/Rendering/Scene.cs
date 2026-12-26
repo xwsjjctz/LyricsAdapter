@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
-using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Windows.Foundation;
 using LyricsAdapter.Core;
@@ -30,6 +29,7 @@ internal sealed partial class Scene : IDisposable
     private Layout l;
     private double now, previous, boot = -1;
     private float dt, zoom, controls;
+    private int lyricAdvance;
     private bool disposed;
     private Rect cover;
     public readonly FocusMotion Focus = new();
@@ -67,12 +67,29 @@ internal sealed partial class Scene : IDisposable
         (now < StatusUntil && time >= StatusUntil) ||
         (Focus.Open && (now < ControlsUntil && time >= ControlsUntil || lyrics.AutoFollowDue(time)));
     public bool Ready => boot >= 0 && now - boot > .35;
-    public bool IsBar(Point point) => Focus.Open ? controls > .05 && l.Footer.Contains(point) : Track != null && l.Bar.Contains(point);
+    public bool IsBar(Point point) => Focus.Open ? ControlOpacity > .05 && l.Footer.Contains(point) : Track != null && l.Bar.Contains(point);
     public bool OnArt(Point point) => Track != null && (Focus.Open ? cover.Contains(point) : new Rect(l.Bar.X, l.Bar.Y, l.Width < 560 ? l.Bar.Width - 120 : 184, l.Bar.Height).Contains(point));
-    public void ScrollLyrics(double amount) => lyrics.Browse(amount, now);
-    public int? LyricAt(Point p) => lyrics.Hit(p);
-    public void ResetLyrics() => lyrics.Follow();
-    public float ControlOpacity => Focus.Open ? controls * Phase(Focus.Fraction(now), .55, .92) : 1 - Phase(Focus.Fraction(now), 0, .13);
+    // The dormant portrait controls own a wake-only target. Once the
+    // transport appears, shield the entire masked width, even between buttons.
+    public bool InLyricShield(Point p)
+    {
+        if (!Focus.Open) return false;
+        if (!l.Portrait) return IsBar(p);
+        return l.Footer.Contains(p) || (controls > 0 || ControlsUntil > now || Dragging)
+            && p.Y >= l.Footer.Y && l.Lyrics.Contains(p);
+    }
+    private bool LyricInput(Point p) => Focus.Open && (Focus.Glass || !Focus.Moving(now)) &&
+        l.Lyrics.Contains(p) && !InLyricShield(p) && lyrics.IsVisible(player.Captions);
+    public void ScrollLyrics(Point origin, double amount, double time)
+    {
+        if (LyricInput(origin)) lyrics.Browse(amount, time);
+    }
+    public int? LyricAt(Point p) => LyricInput(p) ? lyrics.Hit(p) : null;
+    public void ResetLyrics() => lyrics.Synchronize();
+    public float ControlOpacity => Focus.Open
+        ? controls * (Focus.Glass ? Phase(Focus.Fraction(now), l.Portrait ? .48 : .56, .92) : (float)Focus.Fraction(now))
+        : 1 - Phase(Focus.Fraction(now), 0, .14);
+    private bool LightControls => Focus.Open ? !l.Portrait && backdrop.LightControls : P.Light;
     public float StartupOpacity => boot < 0 ? 1 : Reduced ? 1 - Phase(now - boot, .35, .36) : 1 - Ease(Phase(now - boot, .417, .91), .4, .2);
     public Scene(CanvasDevice device, Library library, Player player, Action invalidate)
     {
@@ -87,6 +104,8 @@ internal sealed partial class Scene : IDisposable
         now = time; dt = (float)Clamp(time - previous, .001, .068); previous = time;
         if (scene == null || layout != l || scene.Dpi != ds.Dpi)
         {
+            if (scene != null && Focus.Moving(now)) Focus.Set(Focus.Open, now, Focus.Glass, true);
+            if (l.Portrait != layout.Portrait) controls = 0;
             l = layout;
             scene?.Dispose(); composed?.Dispose();
             scene = new(device, l.Width, l.Height, ds.Dpi);
@@ -122,13 +141,14 @@ internal sealed partial class Scene : IDisposable
                 }
                 if (p > 0) DrawFocus(draw, p);
             }
+            if (p <= 0) DrawLocate(draw, scene);
             if (Selecting && p <= 0) DrawSelection(draw, scene);
         }
         ds.DrawImage(output);
-        if (Track != null && p > 0 && controls > 0)
+        if (Track != null && Focus.Open && p > 0 && controls > 0)
         {
-            float a = controls * Phase(p, l.Portrait ? .48 : .56, .92);
-            if (!l.Portrait) fx.Glass(ds, output, l.Footer, 24 * l.Scale, Material.Focus, false, a);
+            float a = ControlOpacity;
+            if (!l.Portrait) fx.Glass(ds, output, l.Footer, 24 * l.Scale, Material.Focus, LightControls, a);
             using var layer = ds.CreateLayer(a);
             DrawFocusControls(ds);
         }
@@ -196,7 +216,7 @@ internal sealed partial class Scene : IDisposable
         {
             using var shape = PanelShape(ds, aperture, radius);
             using var clip = ds.CreateLayer(opacity, shape);
-            backdrop.Draw(ds, l.Screen, song.Id, art.Backdrop(song), P, now, dt, player.Playing, Reduced,
+            backdrop.Draw(ds, l.Screen, song.Id, art.Backdrop(song), art.Brightness(song), P, now, dt, player.Playing, Reduced,
                 P.Flow && !Reduced ? player.Level(dt) : 0, opacity);
         }
         NeedsFrame |= backdrop.Animating || Abs(zoom - (player.Playing && !Reduced ? 1 : 0)) > .002;
@@ -211,16 +231,17 @@ internal sealed partial class Scene : IDisposable
         float artistH = l.Artist * (l.Portrait ? 1.4f : 1.55f);
         float albumH = song.Album.Length == 0 ? 0 : l.Portrait ? 20 : 24 * l.Scale;
         float height = titleHeight + spacing + artistH + albumH;
-        var target = l.Artwork(height, player.Captions.Lines.Length > 0 || player.Captions.Source == "");
+        var target = l.Artwork(height, player.Captions.Lines.Length > 0 || player.CaptionsLoading);
         cover = Mix(l.Source, target, travel);
-        if (player.Captions.Lines.Length > 0)
+        if (lyricAdvance != song.AdvanceMs)
         {
-            var view = l.Lyrics;
-            if (l.Portrait) view.Height = Max(40, view.Height - 234 * controls);
-            lyrics.Draw(ds, view, player.Captions, P, player.CaptionMs, player.SeekGeneration, l.Portrait, player.Playing, Reduced, now, dt,
-                glass ? Phase(p, l.Portrait ? .68 : .58, .92) : (float)p, Pointer);
-            NeedsFrame |= lyrics.Animating;
+            lyricAdvance = song.AdvanceMs;
+            ResetLyrics();
         }
+        lyrics.Draw(ds, l, player.Captions, P, player.CaptionMs, player.SeekGeneration, player.Playing, !player.Pending,
+            Reduced, now, dt, glass ? Phase(p, l.Portrait ? .68 : .58, .92) : (float)p,
+            controls, Focus.Open && !InLyricShield(Pointer) ? Pointer : new(-100, -100));
+        NeedsFrame |= lyrics.Animating;
         using (var alpha = ds.CreateLayer(glass ? Phase(p, 0, .14) : (float)p))
         {
             double x = l.Portrait ? target.Right + 14 : target.MidX() - labelWidth / 2;
@@ -241,7 +262,7 @@ internal sealed partial class Scene : IDisposable
         }
         float corner = (float)Lerp(12, l.Portrait ? 12 : 16 * l.Scale, travel);
         float shadowScale = Math.Clamp(cover.W() / 340, .42f, 1.35f);
-        using var coverShape = CanvasGeometry.CreateRoundedRectangle(ds, cover, corner, corner);
+        using var coverShape = PanelShape(ds, cover, corner);
         ds.SoftShadow(coverShape, cover, 12 * shadowScale, 6 * shadowScale, (l.Portrait ? .16f : .21f) * travel);
         ds.Cover(image, cover, corner, 1, 1 + .10f * Smooth(zoom));
         ds.Transform = matrix;

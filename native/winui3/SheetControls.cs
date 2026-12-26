@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using LyricsAdapter.WinUI.Rendering;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using static LyricsAdapter.WinUI.Rendering.Paint;
 
@@ -16,6 +19,76 @@ internal sealed partial class MainWindow
     private SolidColorBrush Accent => new(Pref.Light ? Rgb(0, 103, 225) : Rgb(50, 121, 246));
     private SolidColorBrush Tone(double opacity) => new(Pref.Light ? Black(opacity) : White(opacity));
     private static SolidColorBrush ClearBrush() => new(Colors.Transparent);
+
+    // Use the Win2D contour on the XAML host itself, so both a placeholder
+    // and the eventual artwork have the same continuous corners.
+    private Grid ArtworkTile(double edge)
+    {
+        var tile = new Grid { Width = edge, Height = edge, VerticalAlignment = VerticalAlignment.Center };
+        ClipSurface(tile, edge, edge, (float)edge * .23f);
+        return tile;
+    }
+
+    private void ClipSurface(FrameworkElement surface, double width, double height, float radius)
+    {
+        if (width <= 0 || height <= 0) return;
+        var visual = ElementCompositionPreview.GetElementVisual(surface);
+        var compositor = visual.Compositor;
+        using var shape = PanelShape(canvas, new(0, 0, width, height), radius);
+        visual.Clip = compositor.CreateGeometricClip(compositor.CreatePathGeometry(new CompositionPath(shape)));
+    }
+
+    private static MenuFlyoutItem Item(MenuFlyout menu, string label, Action run, string? glyph = null)
+    {
+        var item = new MenuFlyoutItem { Text = label };
+        if (glyph != null) item.Icon = Symbols.Icon(glyph, 18);
+        item.Click += (_, _) => run();
+        menu.Items.Add(item);
+        return item;
+    }
+
+    private void ShelfPicker(Windows.Foundation.Point at)
+    {
+        if (Layout.Grouped) { Groups(lib.View.Group); return; }
+        var life = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        var token = life.Token;
+        var list = Stack(2);
+        var picker = new Flyout
+        {
+            Content = SheetScroll(list),
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft
+        };
+        picker.Closed += (_, _) => { life.Cancel(); life.Dispose(); };
+        foreach (var shelf in lib.VisibleShelves)
+        {
+            var art = ArtworkTile(18);
+            art.Children.Add(Symbols.Icon(shelf.IsCloud ? Symbols.Cloud : shelf.IsCollection ? Symbols.Playlist : Symbols.Music, 17));
+            if (shelf.Artwork is { Cover: { Length: > 0 } file } song)
+                art.Loaded += (_, _) => LoadThumbnail(art, file, song.Remote?.Art, token);
+            bool active = lib.View == shelf;
+            string title = shelf.Label(Pref.English), count = shelf.CountLabel(Pref.English);
+            var entry = BareButton(title + " " + count, () => { picker.Hide(); Browse(shelf); });
+            entry.CornerRadius = new(0);
+            entry.SizeChanged += (_, e) => ClipSurface(entry, e.NewSize.Width, e.NewSize.Height, 7);
+            AutomationProperties.SetItemStatus(entry, active ? Tr("已选中", "Selected") : "");
+            var row = Stack(9, Orientation.Horizontal);
+            row.Margin = new(8, 6, 8, 6);
+            var check = Symbols.Icon(Symbols.Check, 16);
+            check.Opacity = active ? 1 : 0;
+            row.Children.Add(check);
+            row.Children.Add(art);
+            var name = SingleLine(title, 14, active ? 600 : 400);
+            name.MaxWidth = Math.Min(200, Layout.Width * .34);
+            row.Children.Add(name);
+            var detail = SingleLine(count, 12, 400, .62);
+            detail.MaxWidth = Math.Min(120, Layout.Width * .24);
+            row.Children.Add(detail);
+            entry.Content = row;
+            entry.HorizontalAlignment = HorizontalAlignment.Stretch;
+            list.Children.Add(entry);
+        }
+        picker.ShowAt(canvas, new FlyoutShowOptions { Position = at });
+    }
 
     private static TextBlock SingleLine(string text, double size = 14, int weight = 400, double opacity = 1)
     {
@@ -223,6 +296,10 @@ internal sealed partial class MainWindow
             toggle.MinHeight = 0;
             toggle.Height = 30;
             toggle.Width = 40;
+            // Scale the built-in template as a whole so the thumb travel,
+            // pressed state and keyboard focus still use native geometry.
+            toggle.RenderTransformOrigin = new(.5, .5);
+            toggle.RenderTransform = new ScaleTransform { ScaleX = .8, ScaleY = .8 };
         }
         if (control is Slider slider)
         {

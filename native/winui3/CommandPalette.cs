@@ -34,6 +34,7 @@ internal sealed partial class MainWindow
     {
         bool features = false, composing = false;
         int index = -1, pages = 0;
+        int displayLimit = 100;
         var items = new List<PaletteItem>();
         var rows = new List<PaletteRow>();
         var results = new List<Song>();
@@ -159,8 +160,10 @@ internal sealed partial class MainWindow
             string query = Query();
             IEnumerable<PaletteItem> entries = features ? FindCommands(parents.FirstOrDefault(), query) :
                 MusicItems(query, search, pages, results, OnlineAction(query), () => pages++);
-            items.AddRange(entries.Take(200));
-            if (items.Count == 200 && items[^1].Glyph != Symbols.ExpandMore) items.RemoveAt(199);
+            items.AddRange(entries.Take(displayLimit + 1));
+            if (items.Count > displayLimit)
+                items[^1] = new(items[^1].Section, Tr("查看更多", "Show more"), Symbols.ExpandMore,
+                    () => displayLimit += 100, Keep: true);
             string? group = null;
             double height = 12;
             for (int i = 0; i < items.Count; ++i)
@@ -227,7 +230,7 @@ internal sealed partial class MainWindow
             {
                 foreach (var source in providers)
                 {
-                    var found = await Providers.Search(source.Id, query, null, ct);
+                    var found = await Providers.Search(source.Id, query, ct);
                     ct.ThrowIfCancellationRequested();
                     results.AddRange(found);
                 }
@@ -248,6 +251,7 @@ internal sealed partial class MainWindow
             if (token.IsCancellationRequested) return;
             request?.Cancel(); request?.Dispose(); request = null;
             Busy(false);
+            displayLimit = 100;
             pages = 0; results.Clear(); message = "";
             PaintList();
         }
@@ -275,8 +279,8 @@ internal sealed partial class MainWindow
             switch (e.Key)
             {
                 case VirtualKey.Tab: SwitchMode(!features); return true;
-                case VirtualKey.Down: Select(Min(index + 1, rows.Count - 1), true); return true;
-                case VirtualKey.Up: Select(Max(index - 1, 0), true); return true;
+                case VirtualKey.Down: Select(index + 1 < rows.Count ? index + 1 : 0, true); return true;
+                case VirtualKey.Up: Select(index > 0 ? index - 1 : rows.Count - 1, true); return true;
                 case VirtualKey.Enter: Run(index); return true;
                 case VirtualKey.Back when input.Text.Length == 0 && parents.Count > 0:
                 case VirtualKey.Escape when parents.Count > 0:
@@ -288,6 +292,7 @@ internal sealed partial class MainWindow
         library.Button.Click += (_, _) => SwitchMode(false);
         commands.Button.Click += (_, _) => SwitchMode(true);
         panelKey = Handle;
+        catalogChanged = () => PaintList(index);
         input.TextCompositionStarted += (_, _) => composing = true;
         input.TextCompositionEnded += (_, _) => { composing = false; RefreshQuery(); };
         input.TextChanged += (_, _) => { if (!composing) RefreshQuery(); };

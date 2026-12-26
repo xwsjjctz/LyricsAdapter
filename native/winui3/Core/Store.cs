@@ -6,12 +6,14 @@ namespace LyricsAdapter.Core;
 
 public static class Paths
 {
+    public static readonly bool Preview = Environment.GetCommandLineArgs().Skip(1).Contains("--preview", StringComparer.OrdinalIgnoreCase);
     public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LyricsAdapter.WinUI3");
     public static readonly string Electron = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".la");
     public static readonly string Roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
     public static string Cache(string file) => Path.Combine(Root, "Covers", file);
     public static void Log(string action, Exception ex)
     {
+        if (Preview) return;
         try
         {
             Directory.CreateDirectory(Root);
@@ -89,7 +91,7 @@ public sealed class Store : IDisposable
             shelf.Category = route.Category;
         }
         var active = library.Shelves.FirstOrDefault(s => s.Id == state.Active) ?? library.Local;
-        library.View = library.Shelves.FirstOrDefault(s => s.Id == state.View) ?? active;
+        library.View = library.VisibleShelves.FirstOrDefault(s => s.Id == state.View) ?? library.Local;
         library.Select(active, active.Current ?? active.Songs.FirstOrDefault(), resume: true);
         return library;
     }

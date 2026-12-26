@@ -124,6 +124,7 @@ internal sealed partial class MainWindow
     }
     private CancellationToken MountPanel(Grid shell, SheetKind kind, double width, double height)
     {
+        catalogChanged = null;
         panelLife?.Cancel(); panelLife?.Dispose();
         panelLife = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         recording = null; endRecording = null; panelKey = null;
@@ -183,6 +184,7 @@ internal sealed partial class MainWindow
     private void ClosePanel()
     {
         if (!PanelOpen) return;
+        catalogChanged = null;
         panelLife?.Cancel(); panelLife?.Dispose(); panelLife = null;
         cycleShelf = null; recording = null; endRecording = null; panelKey = null;
         panelPointer = null;
@@ -192,9 +194,10 @@ internal sealed partial class MainWindow
     }
     private void Cycle(int delta)
     {
-        var choices = lib.VisibleShelves.Where(s => s != lib.Cloud || s.Songs.Count > 0).ToList();
+        var choices = lib.VisibleShelves.Where(s => !s.IsCatalogError).ToList();
         int n = choices.IndexOf(cycleShelf ?? lib.View);
-        cycleShelf = choices[(Max(0, n) + choices.Count + delta) % choices.Count];
+        if (n < 0) n = delta > 0 ? -1 : 0;
+        cycleShelf = choices[(n + choices.Count + delta) % choices.Count];
         double size = Min(Layout.Width, Layout.Height) / 100;
         double item = Floor(Clamp(16 * size, 96, 144));
         double art = Round(Clamp(12 * size, 56, 96));
@@ -214,17 +217,17 @@ internal sealed partial class MainWindow
             string name = shelf == lib.Local ? Tr("本地", "Local") :
                 shelf == lib.Online ? Tr("在线播放记录", "Online History") : shelf.Label(Pref.English);
             string glyph = shelf == lib.Local ? Symbols.Drive : shelf == lib.Online ? Symbols.History :
-                shelf == lib.Cloud ? Symbols.Cloud : Symbols.Playlist;
+                shelf.IsCloud ? Symbols.Cloud : Symbols.Playlist;
             var icon = Symbols.Icon(glyph, art * .44);
             icon.Opacity = .65;
-            var image = new Grid { Height = art, Width = art, CornerRadius = new(16) };
+            var image = ArtworkTile(art);
             image.Children.Add(icon);
-            if (shelf.IsPlaylist && shelf.Songs.FirstOrDefault()?.Cover is { Length: > 0 } path)
-                image.Loaded += (_, _) => { if (panelLife != null) LoadThumbnail(image, path, null, panelLife.Token); };
+            if (shelf.IsCollection && shelf.Cover is { Length: > 0 } path)
+                image.Loaded += (_, _) => { if (panelLife != null) LoadThumbnail(image, path, shelf.CoverUrl, panelLife.Token); };
             var label = SingleLine(name, font, 600);
             label.TextAlignment = TextAlignment.Center;
             label.Margin = new(0, 12, 0, 6);
-            var count = SingleLine($"{shelf.Songs.Count} " + Tr("首", "songs"), 11, 400, .58);
+            var count = SingleLine(shelf.CountLabel(Pref.English), 11, 400, .58);
             count.TextAlignment = TextAlignment.Center;
             var stack = Stack(0);
             stack.VerticalAlignment = VerticalAlignment.Center;
@@ -267,7 +270,7 @@ internal sealed partial class MainWindow
         rows.Children.Add(Btn(Tr("全部歌曲", "All songs"), () => Choose("")));
         void Choose(string name)
         {
-            lib.View.Group = group; lib.View.Category = name; lib.View.Search = ""; lib.View.Scroll = 0;
+            lib.View.Group = name.Length == 0 ? "" : group; lib.View.Category = name; lib.View.Search = ""; lib.View.Scroll = 0;
             ClosePanel(); Refresh();
         }
         foreach (var g in lib.View.Songs.GroupBy(s => group == "artist" ? s.Artist : s.Album).Where(g => g.Key.Length > 0).OrderBy(g => g.Key))

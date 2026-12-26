@@ -57,10 +57,12 @@ internal sealed partial class Scene
     private float VolumeProgress => Reduced ? 1 : Ease((now - volumeStart) / .18, .2, .2, .8);
     public Rect VolumeRect => new(l.Bar.Right - 82, l.Bar.Top - 157 + 6 * (1 - VolumeProgress), 44, 149);
     public Rect VolumeTrack => Focus.Open ? l.Portrait
-        ? new(l.Footer.X + 45, l.Footer.Bottom - 44, l.Footer.Width - 132, 44)
+        ? new(l.Footer.X + 52, l.Footer.Bottom - 44, l.Footer.Width - 140, 44)
         : Box(l.Footer.X + 300 * l.Scale, l.Footer.Y + 64 * l.Scale, 68 * l.Scale, 20 * l.Scale)
         : new(VolumeRect.X + 10, VolumeRect.Y + 31, 24, 108);
-    public double VolumeAt(Point p) => Focus.Open ? FractionAt(p, VolumeTrack)
+    public double VolumeAt(Point p) => Focus.Open ? (l.Portrait
+        ? Round(FractionAt(p, VolumeTrack), 2, MidpointRounding.AwayFromZero)
+        : FractionAt(p, VolumeTrack))
         : Clamp((VolumeTrack.Bottom - p.Y) / VolumeTrack.Height, 0, 1);
     private void DrawVolume(CanvasDrawingSession ds, CanvasRenderTarget output)
     {
@@ -88,8 +90,8 @@ internal sealed partial class Scene
             return l.Width < 560 ? default : new(l.Bar.X + 338, l.Bar.MidY() - 12, Max(22, l.Bar.Width - (l.Width >= 680 ? 460 : 394)), 24);
         }
     }
-    public bool SeekHit(Point p) => Track != null && (!Focus.Open || controls > .12f) && SeekTrack.Width > 0 && SeekTrack.Contains(p);
-    public bool VolumeHit(Point p) => Track != null && (Focus.Open ? controls > .12f : VolumePopup) &&
+    public bool SeekHit(Point p) => Track != null && player.Duration > 0 && ControlOpacity > .12f && SeekTrack.Width > 0 && SeekTrack.Contains(p);
+    public bool VolumeHit(Point p) => Track != null && (Focus.Open ? ControlOpacity > .12f : VolumePopup) &&
         (Focus.Open && l.Portrait ? VolumeTrack : VolumeTrack.Inset(-5)).Contains(p);
     public static double FractionAt(Point p, Rect r) => Clamp((p.X - r.X) / Max(1, r.Width), 0, 1);
     public IEnumerable<(string Key, Rect Area)> Buttons()
@@ -110,12 +112,13 @@ internal sealed partial class Scene
         }
         else if (l.Portrait)
         {
-            double y = l.Footer.Y + 104;
-            yield return ("previous", Box(l.Footer.MidX() - l.Footer.Width * .29, y, 50, 54));
-            yield return ("play", Box(l.Footer.MidX(), y, 68, 66));
-            yield return ("next", Box(l.Footer.MidX() + l.Footer.Width * .29, y, 50, 54));
-            yield return ("mute", Box(l.Footer.X + 19, l.Footer.Bottom - 22, 38, 44));
-            yield return ("mode", Box(l.Footer.Right - 20, l.Footer.Bottom - 22, 40, 44));
+            double y = l.Footer.Y + 114;
+            double step = (l.Footer.Width + 58) / 4;
+            yield return ("previous", Box(l.Footer.MidX() - step, y, 44, 44));
+            yield return ("play", Box(l.Footer.MidX(), y, 58, 58));
+            yield return ("next", Box(l.Footer.MidX() + step, y, 44, 44));
+            yield return ("mute", Box(l.Footer.X + 22, l.Footer.Bottom - 22, 44, 44));
+            yield return ("mode", Box(l.Footer.Right - 22, l.Footer.Bottom - 22, 44, 44));
         }
         else
         {
@@ -205,12 +208,12 @@ internal sealed partial class Scene
         DrawButtons(ds);
         Slider(ds, VolumeTrack, P.Muted ? 0 : P.Volume, true, l.Portrait, true);
         if (l.Portrait)
-            symbols.Draw(ds, Symbols.VolumeUp, new(VolumeTrack.Right + 4, VolumeTrack.Top, 34, 44),
+            symbols.Draw(ds, Symbols.VolumeUp, new(VolumeTrack.Right + 8, VolumeTrack.Top, 28, 44),
                 PortraitSpeakerSize * IconScale("mute"), White(.93));
     }
     private void DrawButtons(CanvasDrawingSession ds)
     {
-        bool light = !Focus.Open && P.Light;
+        bool light = LightControls;
         foreach (var (key, r) in Buttons())
         {
             float x = r.MidX(), y = r.MidY();
@@ -259,7 +262,7 @@ internal sealed partial class Scene
         if (Focus.Open && !under)
         {
             float scale = l.Scale;
-            var ink = White(.7);
+            var ink = Ink(LightControls, .7);
             ds.Label(Clock(time), Box(r.Left - 24 * scale, r.MidY(), 40 * scale, 14 * scale),
                 10 * scale, ink, 500, CanvasHorizontalAlignment.Center);
             ds.Label(Clock(duration), Box(r.Right + 24 * scale, r.MidY(), 40 * scale, 14 * scale),
@@ -267,12 +270,12 @@ internal sealed partial class Scene
             return;
         }
         float font = under ? 12 : 10.5f;
-        var color = Ink(!Focus.Open && P.Light, under ? .9 : .64);
+        var color = Ink(LightControls, under ? .65 : .64);
         const double pad = 7;
         ds.Label(Clock(time), under ? new Rect(r.X, r.Bottom, 50, 18) : new Rect(r.Left - pad - 36, r.MidY() - 10, 36, 20),
-            font, color, 500, under ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Right);
+            font, color, under ? 600 : 500, under ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Right);
         ds.Label(under ? "−" + Clock(Max(0, duration - time)) : Clock(duration), under ? new Rect(r.Right - 50, r.Bottom, 50, 18) : new Rect(r.Right + pad, r.MidY() - 10, 36, 20),
-            font, color, 500, under ? CanvasHorizontalAlignment.Right : CanvasHorizontalAlignment.Left);
+            font, color, under ? 600 : 500, under ? CanvasHorizontalAlignment.Right : CanvasHorizontalAlignment.Left);
     }
     private void Slider(CanvasDrawingSession ds, Rect rect, double progress, bool focus, bool portrait, bool volume)
     {
@@ -285,7 +288,7 @@ internal sealed partial class Scene
         float h = portrait ? 5 + 5 * amount : focus && (active || hover) ? 6 : 4;
         float x = rect.X(), y = rect.MidY();
         float w = rect.W() * (float)Clamp(progress, 0, 1);
-        ds.FillRoundedRectangle(x, y - h / 2, rect.W(), h, h / 2, h / 2, Ink(!focus && P.Light, focus ? .24 : .15));
+        ds.FillRoundedRectangle(x, y - h / 2, rect.W(), h, h / 2, h / 2, Ink(LightControls, focus ? .24 : .18));
         var fill = portrait ? White(.86 + .14 * amount) : Blue;
         if (w > 0) ds.FillRoundedRectangle(x, y - h / 2, w, h, h / 2, h / 2, fill);
         if (!portrait && rect.W() > 0)

@@ -87,6 +87,11 @@ internal sealed class Wall
     private double unit;
     private int rows;
     public double Height => rows * unit;
+    public (bool Large, bool Details) Caption(int index)
+    {
+        var tile = tiles[index];
+        return (tile.W >= 4 && tile.H >= 3, tile.W > 2 || tile.H > 2);
+    }
     public Rect this[int i]
     {
         get

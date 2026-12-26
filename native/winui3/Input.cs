@@ -18,10 +18,11 @@ namespace LyricsAdapter.WinUI;
 internal sealed partial class MainWindow
 {
     private double volumeUntil;
-    private enum Drag { None, Seek, Volume, Item, Thumb, Scroll }
+    private enum Drag { None, Seek, Volume, Item, Thumb, Scroll, Locate }
     private Drag drag;
     private Point start, last;
     private int initial = -1;
+    private string? pressedTrack;
     private bool moved, importing;
     private bool onSpeaker;
     private void ShowVolume()
@@ -69,12 +70,18 @@ internal sealed partial class MainWindow
         canvas.PointerReleased += Released;
         canvas.PointerCanceled += (_, _) => CancelDrag();
         canvas.PointerCaptureLost += (_, _) => CancelDrag();
-        canvas.PointerExited += (_, _) => { if (scene != null) scene.Pointer = new(-100, -100); Invalidate(); };
+        canvas.PointerExited += (_, _) =>
+        {
+            if (scene != null) scene.Pointer = new(-100, -100);
+            Hold(false);
+            Invalidate();
+        };
         canvas.RightTapped += (_, e) =>
         {
             if (scene == null) return;
             if (Focusing) { Palette(false); return; }
             var pt = e.GetPosition(canvas);
+            if (scene.LocateHit(pt)) return;
             int i = scene.SongAt(pt);
             if (i >= 0) ContextMenu(scene.Visible[i], pt);
             else if (scene.ShelfAt(pt) is { } shelf) ShelfMenu(shelf, pt);
@@ -93,7 +100,11 @@ internal sealed partial class MainWindow
             if (!Focusing && Layout.Width >= 680) ShowVolume();
             else Wake();
         }
-        else if (Focusing) scene.ScrollLyrics(amount);
+        else if (Focusing)
+        {
+            if (scene.InLyricShield(pointer.Position)) Wake();
+            else scene.ScrollLyrics(pointer.Position, amount, Now);
+        }
         else scene.Scroll(amount, pointer.Position.X < Layout.Sidebar);
         Invalidate(); e.Handled = true;
     }
@@ -106,15 +117,19 @@ internal sealed partial class MainWindow
         FocusCanvas();
         moved = false;
         last = start = pointer.Position;
+        pressedTrack = lib.Current?.Id;
         initial = scene.SongAt(start);
         if (scene.VolumeHit(start)) drag = Drag.Volume;
         else if (scene.VolumePopup && scene.VolumeRect.Contains(start)) { e.Handled = true; return; }
         else if (scene.SeekHit(start)) drag = Drag.Seek;
-        else if (!Focusing && scene.Thumb.Width > 0 && scene.Thumb.Inset(-4).Contains(start)) drag = Drag.Thumb;
+        else if (scene.InLyricShield(start)) { Wake(); e.Handled = true; return; }
+        else if (!Focusing && scene.LocateHit(start)) drag = Drag.Locate;
+        else if (!Focusing && scene.Thumb.Width > 0 && scene.Thumb.Contains(start)) drag = Drag.Thumb;
         else if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch) drag = Drag.Scroll;
         else drag = Drag.Item;
         canvas.CapturePointer(e.Pointer);
-        scene.Dragging = true;
+        scene.DraggingThumb = drag == Drag.Thumb;
+        scene.Dragging = drag is Drag.Seek or Drag.Volume;
         if (drag is Drag.Seek or Drag.Volume)
         {
             scene.BeginSlider(drag == Drag.Volume, Now);
@@ -128,7 +143,11 @@ internal sealed partial class MainWindow
         if (scene == null || PanelOpen) return;
         var p = e.GetCurrentPoint(canvas).Position;
         scene.Pointer = p;
-        if (Focusing && (!Layout.Portrait || p.Y > Layout.Height - 234)) Wake();
+        if (Focusing && e.Pointer.PointerDeviceType != PointerDeviceType.Touch)
+        {
+            Hold(Layout.Footer.Contains(p));
+            if (!Layout.Portrait || scene.InLyricShield(p)) Wake();
+        }
         if (scene.VolumePopup && scene.VolumeRect.Inset(-6).Contains(p)) volumeUntil = Now + .5;
         if (drag != Drag.None) UpdateDrag(p);
         Invalidate();
@@ -143,7 +162,7 @@ internal sealed partial class MainWindow
             case Drag.Volume: player.SetVolume(scene.VolumeAt(p)); break;
             case Drag.Thumb: scene.ScrollThumb(p.Y - last.Y); break;
             case Drag.Scroll when moved:
-                if (Focusing) scene.ScrollLyrics(last.Y - p.Y); else scene.Scroll(last.Y - p.Y);
+                if (Focusing) scene.ScrollLyrics(start, last.Y - p.Y, Now); else scene.Scroll(last.Y - p.Y);
                 break;
             case Drag.Item when moved && !Focusing && initial >= 0 && lib.View == lib.Local:
                 scene.DropIndex = scene.SongAt(p); break;
@@ -159,13 +178,13 @@ internal sealed partial class MainWindow
         if (slider)
         {
             scene.EndSlider(Now);
-            if (Focusing && Layout.Portrait)
+            if (Focusing)
             {
-                timer.Interval = TimeSpan.FromMilliseconds(16);
+                if (Layout.Portrait) timer.Interval = TimeSpan.FromMilliseconds(16);
                 Wake();
             }
         }
-        scene.Dragging = false; scene.DropIndex = -1;
+        scene.Dragging = scene.DraggingThumb = false; scene.DropIndex = -1;
         Invalidate();
     }
     private void Released(object sender, PointerRoutedEventArgs e)
@@ -176,7 +195,12 @@ internal sealed partial class MainWindow
         double? seek = scene.Preview;
         CancelDrag();
         canvas.ReleasePointerCapture(e.Pointer);
-        if (action == Drag.Seek && seek != null) player.Seek(seek.Value);
+        if ((Focusing || action == Drag.Seek) && pressedTrack != lib.Current?.Id) return;
+        if (action == Drag.Locate)
+        {
+            if (pressedTrack == lib.Current?.Id && scene.CanLocate(e.GetCurrentPoint(canvas).Position)) Locate();
+        }
+        else if (action == Drag.Seek && seek != null) player.Seek(seek.Value);
         else if (action == Drag.Item && moved && drop >= 0 && initial >= 0 && lib.View.Songs.Count == scene.Visible.Count)
         {
             lib.Move(lib.View, initial, drop); Refresh();
@@ -192,7 +216,7 @@ internal sealed partial class MainWindow
             switch ((int)(Rendering.Scene.FractionAt(p, scene.SelectArea) * 4))
             {
                 case 1: scene.Selection.UnionWith(scene.Visible.Select(s => s.Id)); break;
-                case 2 when scene.Selection.Count > 0: Remove(scene.Selection); break;
+                case 2 when !lib.View.ReadOnly && scene.Selection.Count > 0: Remove(scene.Selection); break;
                 case 3: scene.FinishSelection(); break;
             }
             return;
@@ -201,7 +225,7 @@ internal sealed partial class MainWindow
         if (scene.IsBar(p)) return;
         if (Focusing)
         {
-            if (Layout.Lyrics.Contains(p) && scene.LyricAt(p) is { } ms)
+            if (scene.LyricAt(p) is { } ms)
             {
                 scene.ResetLyrics();
                 player.Seek((ms - (lib.Current?.AdvanceMs ?? 0)) / 1000d, true);
@@ -210,21 +234,22 @@ internal sealed partial class MainWindow
             return;
         }
         if (scene.ShelfAt(p) is { } shelf) { Browse(shelf); return; }
-        if (scene.LocateArea.Contains(p)) { Locate(); return; }
+        if (scene.LocateHit(p)) return;
         if (scene.ImportArea.Contains(p))
         {
             if (lib.View.Search != "") { lib.View.Search = ""; Refresh(); }
             else if (lib.View == lib.Local) Import(false);
-            else if (lib.View == lib.Cloud) Settings(Section.Cloud);
+            else if (lib.View.ReadOnly) RefreshShelf(lib.View);
             else if (lib.View == lib.Online) Online("");
             else Palette(false);
             return;
         }
-        if (Pref.List && p.Y < Layout.RowsTop && p.X > Layout.Sidebar) { Palette(false); return; }
+        if (Pref.List && scene.HeadingArea.Contains(p)) { ShelfPicker(p); return; }
+        if (Pref.List && p.Y < scene.ListClipTop && p.X > Layout.Sidebar) { Palette(false); return; }
         int i = scene.SongAt(p);
         if (i < 0) return;
         var s = scene.Visible[i];
-        if (scene.Selecting || Down(VirtualKey.Control))
+        if (!lib.View.ReadOnly && (scene.Selecting || Down(VirtualKey.Control)))
         {
             if (!scene.Selection.Add(s.Id)) scene.Selection.Remove(s.Id);
         }
@@ -299,6 +324,7 @@ internal sealed partial class MainWindow
     }
     private void Remove(HashSet<string> ids)
     {
+        if (lib.View.ReadOnly) return;
         if (lib.Remove(lib.View, ids)) player.Reconcile();
         Refresh(); Save();
     }

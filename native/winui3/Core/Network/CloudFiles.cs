@@ -12,6 +12,7 @@ public static class CloudFiles
     private static readonly string[] LyricsExtensions = ["ttml", "qrc", "yrc", "lrc"];
     private static readonly HashSet<string> Audio = new(StringComparer.OrdinalIgnoreCase)
         {".mp3",".flac",".m4a",".aac",".wav",".ogg",".opus",".aiff",".alac",".wma"};
+    internal static bool IsAudioPath(string path) => Audio.Contains(Path.GetExtension(path));
     public static readonly IComparer<string> Natural = Comparer<string>.Create((a, b) =>
         CultureInfo.CurrentCulture.CompareInfo.Compare(a, b, CompareOptions.NumericOrdering | CompareOptions.IgnoreCase));
     public static IEnumerable<Song> Songs(IEnumerable<CloudEntry> entries, Origin origin)
@@ -21,7 +22,7 @@ public static class CloudFiles
             .Where(x => LyricsExtensions.Contains(x.ext)).OrderBy(x => Array.IndexOf(LyricsExtensions, x.ext))
             .ToLookup(x => Path.GetFileNameWithoutExtension(x.f.Name), StringComparer.OrdinalIgnoreCase);
         string provider = origin == Origin.Drive ? "gdrive" : "webdav";
-        foreach (var f in files.Where(x => Audio.Contains(Path.GetExtension(x.Name))).OrderBy(x => x.Name, Natural))
+        foreach (var f in files.Where(x => IsAudioPath(x.Name)).OrderBy(x => x.Name, Natural))
         {
             var title = Path.GetFileNameWithoutExtension(f.Name);
             var (lyric, format) = sidecars[title].FirstOrDefault();

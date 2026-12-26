@@ -25,7 +25,17 @@ public sealed class Drive(DriveAccount account, Action<DriveAccount> save)
     private static string Enc(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     private static string Query(Dictionary<string, string> values) => string.Join('&', values.Select(x =>
         Uri.EscapeDataString(x.Key) + "=" + Uri.EscapeDataString(x.Value)));
-    public void Retire() { lock (gate) detached = true; }
+    // Serialize the final credential replacement/removal with token refresh and
+    // folder changes. If persistence fails, the previous client remains usable.
+    public void Retire(Action? commit = null)
+    {
+        lock (gate)
+        {
+            if (detached && commit != null) throw new OperationCanceledException();
+            commit?.Invoke();
+            detached = true;
+        }
+    }
     public void SetFolder(string id, string name)
     {
         if (!ValidId(id)) throw new InvalidDataException("Folder");

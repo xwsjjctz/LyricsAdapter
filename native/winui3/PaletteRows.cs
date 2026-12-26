@@ -22,7 +22,7 @@ internal sealed partial class MainWindow
             await thumbnailReads.WaitAsync(token);
             try
             {
-                if (!File.Exists(path) && remote is { Length: > 0 })
+                if (!preview && !File.Exists(path) && remote is { Length: > 0 })
                     await OnlineProvider.CacheArtwork(remote, path, token);
                 if (token.IsCancellationRequested || !File.Exists(path)) return;
                 using var stream = File.OpenRead(path);
@@ -42,17 +42,15 @@ internal sealed partial class MainWindow
     private PaletteRow ResultRow(PaletteItem item, double top, Action hover, Action run,
         Action<Song> add, CancellationToken token)
     {
-        var face = new Grid { Height = 40, Margin = new(0, 2, 0, 2), CornerRadius = new(10), Background = ClearBrush() };
+        var face = new Grid { Height = 40, Margin = new(0, 2, 0, 2), Background = ClearBrush() };
+        face.SizeChanged += (_, e) => ClipSurface(face, e.NewSize.Width, e.NewSize.Height, 10);
         var icon = Symbols.Icon(item.Glyph, 19);
         icon.Opacity = .78;
-        var art = new Grid
-        {
-            Width = 28, Height = 28, CornerRadius = new(6),
-            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left
-        };
+        var art = ArtworkTile(28);
+        art.HorizontalAlignment = HorizontalAlignment.Left;
         art.Children.Add(icon);
         if (item.Cover is { Length: > 0 } path)
-            art.Loaded += (_, _) => LoadThumbnail(art, path, item.Result?.Remote?.Art, token);
+            art.Loaded += (_, _) => LoadThumbnail(art, path, item.CoverUrl ?? item.Result?.Remote?.Art, token);
         var label = Stack(0);
         label.VerticalAlignment = VerticalAlignment.Center;
         label.Children.Add(SingleLine(item.Title));
@@ -106,7 +104,7 @@ internal sealed partial class MainWindow
             foreach (var quality in new[] { "128", "320", "flac" })
             {
                 string option = quality == "flac" ? "FLAC" : quality + "kbps";
-                Item(menu, Tr("下载 ", "Download ") + option, () => DownloadTrack(song, quality));
+                Item(menu, Tr("下载 ", "Download ") + option, () => DownloadTrack(song, quality), Symbols.Download);
             }
             target.ContextFlyout = menu;
         }
@@ -144,24 +142,29 @@ internal sealed partial class MainWindow
         bool hasMore = false;
         string last = library;
         int limit = 6 + pages * 20;
-        foreach (var shelf in filter ? new[] { lib.View } : new[] { lib.Local, lib.Cloud })
+        IEnumerable<Shelf> searchIn = filter ? [lib.View] : lib.Clouds.Prepend(lib.Local);
+        foreach (var shelf in searchIn)
         {
-            string section = shelf == lib.Local ? Tr("本地", "Local") :
-                shelf == lib.Cloud ? Tr("云端", "Cloud") : shelf.Label(Pref.English);
+            string section = shelf == lib.Local ? Tr("本地", "Local") : shelf.Label(Pref.English);
             int shown = 0;
             foreach (var track in shelf.Songs)
             {
                 if (!Matches(track.Title + " " + track.Subtitle, query)) continue;
                 if (++shown > limit) { hasMore = true; break; }
                 last = section;
-                yield return new(section, track.Title, Symbols.Music, () => { player.Play(shelf, track); Locate(); },
-                    Subtitle: track.Subtitle, Cover: track.Cover);
+                yield return new(section, track.Title, Symbols.Music, () =>
+                {
+                    if (!CurrentAccount(track)) return;
+                    player.Play(shelf, track);
+                    Locate();
+                },
+                    Subtitle: track.Subtitle, Cover: track.Cover, CoverUrl: track.Remote?.Art);
             }
         }
         if (!filter)
         {
             int count = 0;
-            foreach (var list in PlaylistItems().Where(x => Matches(x.Title, query)))
+            foreach (var list in PlaylistItems().Where(x => Matches($"{x.Title} {x.Keywords}", query)))
             {
                 if (++count > limit) { hasMore = true; break; }
                 last = list.Section;
@@ -178,6 +181,7 @@ internal sealed partial class MainWindow
                 var source = Manager.Installed.FirstOrDefault(p => p.Id == song.Remote?.Provider)?.Name;
                 yield return new(last, song.Title, Symbols.Download, () =>
                 {
+                    if (!CurrentAccount(song)) return;
                     AddToHistory(song);
                     player.Play(lib.Online, song);
                     Locate();
@@ -191,6 +195,7 @@ internal sealed partial class MainWindow
 
     private void AddToHistory(Song song)
     {
+        if (!CurrentAccount(song)) return;
         if (lib.Online.Songs.All(s => s.Id != song.Id)) lib.Online.Songs.Insert(0, song);
         if (lib.View == lib.Online) Refresh(false);
     }

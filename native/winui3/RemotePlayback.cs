@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using LyricsAdapter.Core;
+using LyricsAdapter.WinUI.Rendering;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Storage.Streams;
 
@@ -15,6 +16,7 @@ internal sealed partial class MainWindow
     }
     private Task<MediaRequest> Resolve(Song song, CancellationToken ct, string? quality = null)
     {
+        if (preview) throw new UnauthorizedAccessException();
         if (song.Source == Origin.Online) return Providers.Resolve(song, quality ?? Pref.Quality, ct);
         return Task.FromResult(Connection(song)(song.Remote!.Key, song.FilePath));
     }
@@ -31,24 +33,34 @@ internal sealed partial class MainWindow
     }
     private Task<Captions> RemoteLyrics(Song song, CancellationToken ct)
     {
+        if (preview) return Task.FromResult(Captions.Empty);
         if (song.Source == Origin.Online) return Providers.CaptionsFor(song, ct);
         if (!Pref.AutoMatchLyrics) return Task.FromResult(Captions.Empty);
         return CloudFiles.Sidecar(song, key => Connection(song)(key, song.FilePath), ct);
     }
     partial void DownloadMenu(MenuFlyout menu, Song song)
     {
-        Item(menu, Tr("保存音频副本…", "Save audio copy…"), () => DownloadTrack(song));
-        Item(menu, Tr("选择歌词文件…", "Choose lyrics…"), () => PickLyrics(song));
+        if (song.Source == Origin.Online)
+        {
+            foreach (var quality in new[] { "128", "320", "flac" })
+            {
+                string label = quality == "flac" ? "FLAC" : quality + " kbps";
+                Item(menu, Tr("下载 ", "Download ") + label, () => DownloadTrack(song, quality), Symbols.Download);
+            }
+        }
+        else Item(menu, Tr("保存音频副本…", "Save audio copy…"), () => DownloadTrack(song), Symbols.Download);
+        Item(menu, Tr("选择歌词文件…", "Choose lyrics…"), () => PickLyrics(song), Symbols.Lyrics);
     }
     private async void DownloadTrack(Song song, string? quality = null)
     {
+        if (preview || !CurrentAccount(song)) return;
         try
         {
             var folder = Pref.DownloadDirectory;
-            if (preview || !Path.IsPathFullyQualified(folder) || !Directory.Exists(folder))
+            if (!Path.IsPathFullyQualified(folder) || !Directory.Exists(folder))
             {
                 folder = await PickFolder();
-                if (folder == null || closed) return;
+                if (folder == null || closed || !CurrentAccount(song)) return;
             }
             var bar = new ProgressBar { IsIndeterminate = true };
             var body = Stack(14);
