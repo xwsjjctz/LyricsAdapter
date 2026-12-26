@@ -269,7 +269,7 @@ function navigationCommands(deps: AppCommandDeps, t: TFunction): PaletteCommand[
   ];
   if (deps.toggleWindowOrientation) {
     commands.push({
-      id: 'navigation.orientation', title: t('shortcut.toggleWindowOrientation'), icon: 'open_in_full',
+      id: 'navigation.orientation', title: t('shortcut.toggleWindowOrientation'), icon: 'screen_rotation',
       group: 'navigation', shortcut: 'toggleWindowOrientation',
       keywords: ['portrait', 'landscape', 'orientation', 'window', '横屏', '竖屏', '窗口'],
       run: deps.toggleWindowOrientation,
