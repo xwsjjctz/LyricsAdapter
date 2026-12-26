@@ -11,9 +11,9 @@ namespace LyricsAdapter.WinUI;
 
 internal sealed partial class MainWindow
 {
-    // The Fluent palette and settings sheet share the same 640-DIP frame.
+    // The palette and settings sheet share the same 640-DIP frame.
     // The Win2D scene paints the lens. XAML owns text, hit testing and keyboard focus.
-    private SolidColorBrush Accent => new(ThemeAccent(Pref.Light));
+    private SolidColorBrush Accent => new(Pref.Light ? Rgb(0, 103, 225) : Rgb(50, 121, 246));
     private SolidColorBrush Tone(double opacity) => new(Pref.Light ? Black(opacity) : White(opacity));
     private static SolidColorBrush ClearBrush() => new(Colors.Transparent);
 
@@ -38,7 +38,7 @@ internal sealed partial class MainWindow
     {
         var shell = new Grid
         {
-            Background = ClearBrush(), CornerRadius = new(8),
+            Background = ClearBrush(), CornerRadius = new(22),
             Padding = new(settings ? 1 : 0), IsTabStop = settings, UseSystemFocusVisuals = false,
             TabFocusNavigation = Microsoft.UI.Xaml.Input.KeyboardNavigationMode.Cycle,
             RequestedTheme = ElementTheme.Default
@@ -64,7 +64,7 @@ internal sealed partial class MainWindow
         button.BorderBrush = primary ? ClearBrush() : Tone(.09);
         if (primary && !access.HighContrast)
         {
-            var ink = new SolidColorBrush(Pref.Light ? Colors.White : Colors.Black);
+            var ink = new SolidColorBrush(Colors.White);
             button.Foreground = ink;
             foreach (var state in new[] { "PointerOver", "Pressed" })
             {
@@ -136,14 +136,18 @@ internal sealed partial class MainWindow
         return button;
     }
 
-    private sealed record SheetTab(Button Button, TextBlock Label, FontIcon? Icon, Border Mark, Border Dot)
+    private sealed record SheetTab(Button Button, StackPanel Row, TextBlock Label, FontIcon? Icon, Border? Mark, Border Dot)
     {
         public void Select(bool selected)
         {
-            Label.FontWeight = Weight(selected ? 700 : 400);
-            Label.Opacity = selected ? 1 : .784;
+            Label.Opacity = selected ? 1 : .89;
+            if (Mark != null)
+            {
+                Mark.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+                if (selected) Label.Foreground = new SolidColorBrush(Colors.White);
+                else Label.ClearValue(TextBlock.ForegroundProperty);
+            }
             if (Icon != null) Icon.Opacity = Label.Opacity;
-            Mark.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
             AutomationProperties.SetItemStatus(Button, selected ? Label.Text : "");
         }
     }
@@ -151,11 +155,14 @@ internal sealed partial class MainWindow
     private SheetTab Tab(string label, string? glyph)
     {
         var button = BareButton(label);
+        bool mode = glyph == null;
+        button.CornerRadius = new(mode ? 5 : 12);
         var row = Stack(5, Orientation.Horizontal);
-        row.Margin = new(12, 5, 12, 7);
+        row.VerticalAlignment = VerticalAlignment.Center;
+        row.Margin = new(mode ? 10 : 14, 0, mode ? 10 : 14, 0);
         var icon = glyph == null ? null : Symbols.Icon(glyph, 16);
         if (icon != null) row.Children.Add(icon);
-        var text = SingleLine(label);
+        var text = SingleLine(label, 13);
         row.Children.Add(text);
         var dot = new Border
         {
@@ -163,22 +170,18 @@ internal sealed partial class MainWindow
             Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center
         };
         row.Children.Add(dot);
-        var mark = new Border
-        {
-            Height = 3, Width = 16, Background = Accent, CornerRadius = new(2),
-            VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center
-        };
-        var face = new Grid { Height = 33 };
+        var mark = mode ? new Border { Background = Accent, CornerRadius = new(5) } : null;
+        var face = new Grid { Height = mode ? 20 : 24 };
+        if (mark != null) face.Children.Add(mark);
         face.Children.Add(row);
-        face.Children.Add(mark);
         button.Content = face;
-        return new(button, text, icon, mark, dot);
+        return new(button, row, text, icon, mark, dot);
     }
 
     private Border Card(UIElement content, Thickness padding) => new()
     {
-        BorderThickness = new(1), BorderBrush = Tone(.08), CornerRadius = new(4),
-        Background = Tone(.05), Padding = padding, Child = content
+        CornerRadius = new(content is TextBlock ? 5 : 12),
+        Background = Tone(.06), Padding = padding, Child = content
     };
 
     private Border Form(params FrameworkElement[] rows)
@@ -194,7 +197,7 @@ internal sealed partial class MainWindow
             }
             list.Children.Add(row);
         }
-        return Card(list, new(16, 4, 16, 4));
+        return Card(list, new(12, 0, 12, 0));
     }
 
     private static Grid FormRow(string label, FrameworkElement control, string? help = null)
@@ -204,8 +207,8 @@ internal sealed partial class MainWindow
         left.Children.Add(Text(label));
         if (help != null) left.Children.Add(Text(help, 12, 400, .62));
         var row = Pair(left, control);
-        row.MinHeight = 52;
-        row.Padding = new(0, 9, 0, 9);
+        row.MinHeight = 40;
+        row.Padding = new(0, 5, 0, 5);
         control.VerticalAlignment = VerticalAlignment.Center;
         if (string.IsNullOrEmpty(AutomationProperties.GetName(control))) AutomationProperties.SetName(control, label);
         return row;
@@ -218,7 +221,7 @@ internal sealed partial class MainWindow
         if (control is ToggleSwitch toggle)
         {
             toggle.MinHeight = 0;
-            toggle.Height = 32;
+            toggle.Height = 30;
             toggle.Width = 40;
         }
         if (control is Slider slider)
@@ -240,6 +243,10 @@ internal sealed partial class MainWindow
             {
                 control.Resources["ToggleSwitchFillOn" + state] = accent;
                 control.Resources["ToggleSwitchStrokeOn" + state] = accent;
+                control.Resources["ToggleSwitchKnobFillOn" + state] = new SolidColorBrush(Colors.White);
+                control.Resources["ToggleSwitchKnobFillOff" + state] = new SolidColorBrush(Colors.White);
+                control.Resources["ToggleSwitchFillOff" + state] = Tone(.16);
+                control.Resources["ToggleSwitchStrokeOff" + state] = ClearBrush();
             }
         }
         if (control is ComboBox)

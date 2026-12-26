@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using LyricsAdapter.Core;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using System.Numerics;
 using Windows.Foundation;
@@ -12,21 +13,48 @@ namespace LyricsAdapter.WinUI.Rendering;
 
 internal sealed partial class Scene
 {
-    public bool VolumePopup;
+    public bool VolumePopup { get; private set; }
+    private double volumeStart;
+    public void RevealVolume(double time)
+    {
+        if (!VolumePopup) volumeStart = time;
+        VolumePopup = true;
+    }
+    public void HideVolume() => VolumePopup = false;
     public double? Preview;
     public bool EditingVolume;
-    public Rect VolumeRect => new(l.Bar.Right - 184, l.Bar.Top - 60, 174, 48);
+    private float VolumeProgress => Reduced ? 1 : Ease((now - volumeStart) / .18, .2, .2, .8);
+    public Rect VolumeRect => new(l.Bar.Right - 82, l.Bar.Top - 157 + 6 * (1 - VolumeProgress), 44, 149);
     public Rect VolumeTrack => Focus.Open ? l.Portrait
         ? new(l.Footer.X + 45, l.Footer.Bottom - 44, l.Footer.Width - 132, 44)
-        : Box(l.Footer.X + 300 * l.Scale, l.Footer.Y + 64 * l.Scale, 68 * l.Scale, 24 * l.Scale)
-        : VolumeRect.Inset(16);
+        : Box(l.Footer.X + 300 * l.Scale, l.Footer.Y + 64 * l.Scale, 68 * l.Scale, 20 * l.Scale)
+        : new(VolumeRect.X + 10, VolumeRect.Y + 31, 24, 108);
+    public double VolumeAt(Point p) => Focus.Open ? FractionAt(p, VolumeTrack)
+        : Clamp((VolumeTrack.Bottom - p.Y) / VolumeTrack.Height, 0, 1);
+    private void DrawVolume(CanvasDrawingSession ds, CanvasRenderTarget output)
+    {
+        float progress = VolumeProgress;
+        NeedsFrame |= progress < 1;
+        using var fade = ds.CreateLayer(progress);
+        var panel = VolumeRect;
+        var track = VolumeTrack;
+        fx.Glass(ds, output, panel, 22, Material.Volume, P.Light);
+        double fraction = P.Muted ? 0 : Clamp(P.Volume, 0, 1);
+        ds.Label($"{Round(fraction * 100)}%", new(panel.X, panel.Y + 10, panel.Width, 16),
+            11, Ink(P.Light, .60), 600, CanvasHorizontalAlignment.Center);
+        using var pill = CanvasGeometry.CreateRoundedRectangle(ds, track, 12, 12);
+        using var clip = ds.CreateLayer(1, pill);
+        ds.FillRectangle(track, Ink(P.Light, .13));
+        double height = track.Height * fraction;
+        if (height > 0) ds.FillRectangle(new Rect(track.X, track.Bottom - height, track.Width, height), Ink(P.Light, .89));
+    }
     public Rect SeekTrack
     {
         get
         {
             if (Focus.Open) return l.Portrait ? new(l.Footer.X, l.Footer.Y, l.Footer.Width, 32)
                 : Box(l.Footer.MidX(), l.Footer.Y + 22 * l.Scale, 238 * l.Scale, 18 * l.Scale);
-            return l.Width < 560 ? default : new(l.Bar.X + 335, l.Bar.MidY() - 14, Max(22, l.Bar.Width - (l.Width >= 680 ? 451 : 388)), 28);
+            return l.Width < 560 ? default : new(l.Bar.X + 338, l.Bar.MidY() - 12, Max(22, l.Bar.Width - (l.Width >= 680 ? 460 : 394)), 24);
         }
     }
     public bool SeekHit(Point p) => Track != null && (!Focus.Open || controls > .12f) && SeekTrack.Width > 0 && SeekTrack.Contains(p);
@@ -59,18 +87,18 @@ internal sealed partial class Scene
         }
         else
         {
-            Rect At(int x, int side) => Box(l.Footer.X + x * l.Scale, l.Footer.Y + 64 * l.Scale, side * l.Scale, 42 * l.Scale);
-            yield return ("mode", At(32, 36));
+            Rect At(int x, int side) => Box(l.Footer.X + x * l.Scale, l.Footer.Y + 64 * l.Scale, side * l.Scale, (side == 44 ? 44 : 36) * l.Scale);
+            yield return ("mode", At(32, 32));
             yield return ("previous", At(90, 36));
             yield return ("play", At(138, 44));
             yield return ("next", At(186, 36));
-            yield return ("mute", At(240, 36));
+            yield return ("mute", At(240, 32));
         }
     }
     private void DrawBar(CanvasDrawingSession ds)
     {
         ds.Cover(art.Get(Track), l.Source, 12);
-        float w = l.Width < 560 ? Max(22, l.Bar.W() - 204) : 112;
+        float w = l.Width < 560 ? Max(22, l.Bar.W() - 200) : 116;
         float x = l.Bar.X() + 70, y = l.Bar.MidY();
         Marquee(ds, Track!.Title, new(x, y - 20, w, 18), 12.5f, 600, 1);
         Marquee(ds, Track.Artist, new(x, y + 2, w, 16), 10.5f, 400, .68);
@@ -104,7 +132,7 @@ internal sealed partial class Scene
         DrawButtons(ds);
         Slider(ds, VolumeTrack, P.Muted ? 0 : P.Volume, true, l.Portrait, true);
         if (l.Portrait)
-            symbols.Draw(ds, Symbols.VolumeUp, new(VolumeTrack.Right + 4, VolumeTrack.Top, 34, 44), 23, White(.78));
+            symbols.Draw(ds, Symbols.VolumeUp, new(VolumeTrack.Right + 4, VolumeTrack.Top, 34, 44), 28, White(.78));
     }
     private void DrawButtons(CanvasDrawingSession ds)
     {
@@ -115,8 +143,8 @@ internal sealed partial class Scene
             bool big = Focus.Open && l.Portrait;
             bool lens = Focus.Open && !big;
             if (!lens && r.Contains(Pointer)) ds.FillCircle(x, y, Min(r.W(), r.H()) * .49f, Ink(light, .13));
-            var color = lens && key == "mode" ? P.Mode == PlaybackMode.Order ?
-                White(.70) : ThemeAccent(P.Light) : Ink(light, .93);
+            var color = !big && key == "mode" ? P.Mode == PlaybackMode.Order ?
+                Ink(light, .64) : Blue : Ink(light, .93);
             string glyph = key switch
             {
                 "mode" => P.Mode switch
@@ -132,9 +160,9 @@ internal sealed partial class Scene
             };
             float size = key switch
             {
-                "mode" => big ? 24 : lens ? 22 * l.Scale : 20,
-                "mute" => big ? 24 : lens ? 24 * l.Scale : 22,
-                "play" => big ? 52 : lens ? 34 * l.Scale : 30,
+                "mode" => big ? 26 : lens ? 22 * l.Scale : 20,
+                "mute" => big ? 26 : lens ? 24 * l.Scale : 22,
+                "play" => big ? 58 : lens ? 34 * l.Scale : 30,
                 _ => big ? 42 : lens ? 26 * l.Scale : 24
             };
             var transform = ds.Transform;
@@ -168,7 +196,7 @@ internal sealed partial class Scene
         const double pad = 7;
         ds.Label(Clock(time), under ? new Rect(r.X, r.MidY() + 6, 50, 18) : new Rect(r.Left - pad - 36, r.MidY() - 10, 36, 20),
             font, color, 500, under ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Right);
-        ds.Label(Clock(duration), under ? new Rect(r.Right - 50, r.MidY() + 6, 50, 18) : new Rect(r.Right + pad, r.MidY() - 10, 36, 20),
+        ds.Label(under ? "−" + Clock(Max(0, duration - time)) : Clock(duration), under ? new Rect(r.Right - 50, r.MidY() + 6, 50, 18) : new Rect(r.Right + pad, r.MidY() - 10, 36, 20),
             font, color, 500, under ? CanvasHorizontalAlignment.Right : CanvasHorizontalAlignment.Left);
     }
     private void Slider(CanvasDrawingSession ds, Rect rect, double progress, bool focus, bool portrait, bool volume)
@@ -179,19 +207,16 @@ internal sealed partial class Scene
         float x = rect.X(), y = rect.MidY();
         float w = rect.W() * (float)Clamp(progress, 0, 1);
         ds.FillRoundedRectangle(x, y - h / 2, rect.W(), h, h / 2, h / 2, Ink(!focus && P.Light, focus ? .24 : .15));
-        var fill = portrait ? White(.86) : ThemeAccent(P.Light);
+        var fill = portrait ? White(.86) : Blue;
         if (w > 0) ds.FillRoundedRectangle(x, y - h / 2, w, h, h / 2, h / 2, fill);
-        if (!portrait && rect.W() > 0 && (focus || hover || active))
+        if (!portrait && rect.W() > 0)
         {
-            float half = Min(focus ? 10f * l.Scale : 5f, rect.W() / 2);
+            float half = Min(focus ? 9f * l.Scale : 9f, rect.W() / 2);
             float center = x + Clamp(w, half, rect.W() - half);
-            if (focus)
-            {
-                float radius = 6 * l.Scale;
-                ds.FillRoundedRectangle(Box(center, y + 1, half * 2, radius * 2 + 1), radius, radius, Black(.2));
-                ds.FillRoundedRectangle(Box(center, y, half * 2, radius * 2), radius, radius, White());
-            }
-            else ds.FillCircle(center, y, half, fill);
+            float radius = (active ? 7.5f : 6.5f) * (focus ? l.Scale : 1);
+            var thumb = Box(center, y, half * 2, radius * 2);
+            ds.Shadow(thumb, radius, 3, 1, .16f);
+            ds.FillRoundedRectangle(thumb, radius, radius, White());
         }
     }
 }

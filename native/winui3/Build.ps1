@@ -11,6 +11,7 @@ param(
     [switch]$Focus,
     [switch]$Flow,
     [switch]$Portrait,
+    [switch]$Switcher,
     [switch]$NoPlugins,
     [switch]$NoTaskbar
 )
@@ -108,6 +109,7 @@ try {
         if ($Focus) { $flags += '--focus' }
         if ($Flow) { $flags += '--flow' }
         if ($Portrait) { $flags += '--portrait' }
+        if ($Preview -and $Switcher) { $flags += '--switcher' }
         if ($flags.Count) { $options.ArgumentList = $flags }
         Start-Process @options
     }

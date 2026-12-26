@@ -14,6 +14,8 @@ cbuffer Parameters : register(b0)
     float4 Surface;   // scene size, dpi scale, edge highlight
     float4 Finish;    // light appearance, tint, diffuse veil, expansion
     float4 Light;     // highlight position.xy, local intensity, optical rim width
+    float2 Profile;   // additional player outline, luminous secondary surface
+    float4 Segment;   // selected tab centre + half size, in scene pixels
 };
 
 D2D_PS_ENTRY(main)
@@ -40,14 +42,25 @@ D2D_PS_ENTRY(main)
     float bend=.894427*slope*(cosR-cosI/1.5)/max(.001,cosI*cosR+slope*slope/1.5);
     bend=lerp(bend,edge*edge*edge*edge,Optics.w);
     float2 ray=coord-normal*bend*Optics.y;
+    // Refract the selected capsule independently of its enclosing glass.
+    float tabMask=0, tabEdge=0;
+    if(Segment.w>0)
+    {
+        float2 v=coord-Segment.xy;
+        v.x-=clamp(v.x,Segment.w-Segment.z,Segment.z-Segment.w);
+        float inside=Segment.w-length(v);
+        tabMask=saturate(inside+.5);
+        tabEdge=tabMask*saturate(1-inside/(4*dpi));
+        ray-=v*.28*tabEdge*tabEdge;
+    }
     float2 limit=Surface.xy-1;
     float3 body=D2DSampleInputAtPosition(0,clamp(ray,1,limit)).rgb;
-    float clarity=smoothstep(.12,1,edge);
+    float clarity=smoothstep(.12,1,edge)*lerp(.60,.88,Optics.w);
     float3 color=body;
     if (clarity>0)
     {
         // Slight chromatic dispersion only in the transparent lip.
-        float2 shift=normal*(.62*dpi*bend);
+        float2 shift=normal*(.32*dpi*bend);
         float3 rim=D2DSampleInputAtPosition(1,clamp(ray,1,limit)).rgb;
         rim.r=D2DSampleInputAtPosition(1,clamp(ray+shift,1,limit)).r;
         rim.b=D2DSampleInputAtPosition(1,clamp(ray-shift,1,limit)).b;
@@ -58,28 +71,33 @@ D2D_PS_ENTRY(main)
     // Preserve contrast of the controls across both bright and dark covers.
     float light=Finish.x;
     float contrast=lerp(smoothstep(.48,.92,luma),1-smoothstep(.12,.56,luma),light);
-    float tint=Finish.y+contrast*lerp(.16,.24,Optics.w);
-    color=lerp(color,light.xxx,tint*(1-.66*clarity));
-    float3 veil=lerp(float3(.14,.14,.175),float3(.98,.98,1),light);
-    color=lerp(color,veil,Finish.z*(1-.85*clarity));
+    // Apply the tint after refraction, including the perimeter. Untinted
+    // samples here create a bright duplicated strip of the underlying art.
+    float tint=Finish.y+contrast*lerp(.25,.18,Optics.w);
+    color=lerp(color,light.xxx,tint);
+    float3 veil=lerp(float3(.255,.255,.29),float3(.985,.985,1),max(light,Profile.y));
+    color=lerp(color,veil,Finish.z);
     color*=1-.24*Finish.w;
 
     // Directional reflections: two opposing lights with differently shaped
     // lobes, a travelling glint and the darker inner side of the bevel.
     float2 delta=(coord-Light.xy)/dpi;
     float local=Light.z*exp2(-dot(delta,delta)/12500);
-    float2 key=normalize(float2(-.48,-.92)-float2(uv.x*.32,0));
-    float incidence=dot(normal,key);
-    float spec=pow(saturate(incidence),5)+.64*pow(saturate(-incidence),8);
-    float hair=1-smoothstep(.18,1.18,inset/dpi);
-    float bevel=edge*edge;
-    // Thin grazing reflection along the sides, fading into the lower edge.
-    float grazing=abs(normal.x)*saturate(.36-.72*uv.y);
-    float gleam=hair*(.12+.45*spec+.23*local+.22*grazing)
-               +bevel*(.018+.14*spec+.09*local+.06*grazing);
-    float shade=.12*saturate(-normal.y+.36)*bevel*(1-hair);
-    float sheen=saturate(.44-.32*uv.x-.62*uv.y);
-    color*=1-shade*Surface.w;
-    color=lerp(color,1,Surface.w*saturate(gleam+sheen*lerp(.056,.22,light)));
+    float vertical=uv.y*.5+.5;
+    float spec=pow(saturate(abs(normal.y)),6)*saturate(.92-.55*uv.x*uv.x);
+    float hair=saturate(.88*dpi+.5-inset);
+    float luminous=Profile.y*Optics.w;
+    float gloss=lerp(.105,.23,Optics.w)*spec+.075*local+.055+.41*luminous*spec;
+    float gleam=hair*gloss+edge*edge*(.013+.027*spec+.02*local+.045*luminous*spec);
+    color=lerp(color,1,Surface.w*gleam);
+    color=lerp(color,1-light,tabMask*lerp(.15,.105,light));
+    color=lerp(color,1,.12*tabEdge*tabEdge);
+
+    // Extra player outline: integrate the .5–1.1 pt band over this pixel.
+    // Signed opacity fades from white on top to black on the bottom.
+    float band=saturate(inset+.5-.5*dpi)-saturate(inset+.5-1.1*dpi);
+    float alpha=vertical<.34 ? lerp(.24,.08,vertical/.34) :
+        vertical<.63 ? lerp(.08,.015,(vertical-.34)/.29) : lerp(.015,-.06,(vertical-.63)/.37);
+    color=lerp(color,step(0,alpha),abs(alpha)*band*Profile.x*Surface.w);
     return float4(saturate(color),1);
 }

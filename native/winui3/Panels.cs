@@ -87,8 +87,10 @@ internal sealed partial class MainWindow
         var shell = (Grid)shade.Children[0];
         shell.Width = Max(240, Min(panelW, Layout.Width - 32));
         bool floating = sheet != SheetKind.Default;
-        shell.Height = Max(120, Min(panelH, floating ? Layout.Height * .72 : Layout.Height - 84));
-        double top = floating ? Layout.Height * .14 : (Layout.Height - shell.Height) / 2;
+        bool switching = cycleShelf != null;
+        double available = Layout.Height - (switching ? 132 : 84);
+        shell.Height = Max(120, Min(panelH, floating ? Layout.Height * .72 : available));
+        double top = floating ? Layout.Height * .14 : (Layout.Height - shell.Height) / 2 - (switching ? 46 : 0);
         shell.Margin = new(0, top, 0, 0);
         panelFrame = new((Layout.Width - shell.Width) / 2, top, shell.Width, shell.Height);
         scene.Switching = cycleShelf != null;
@@ -103,6 +105,7 @@ internal sealed partial class MainWindow
             Ease((now - sheetStart) / (sheet == SheetKind.Settings ? .18 : .16), .2, .2, .8);
         shell.Opacity = scene.PanelOpacity = t;
         double scale = .985 + .015 * t, y = (sheet == SheetKind.Settings ? 10 : -6) * (1 - t);
+        scene.PanelScale = (float)scale;
         if (shell.RenderTransform is CompositeTransform transform)
         {
             transform.ScaleX = transform.ScaleY = scale;
@@ -116,8 +119,10 @@ internal sealed partial class MainWindow
         panelLife = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         recording = null; endRecording = null; panelKey = null;
         panelW = width; panelH = height;
+        scene?.SetNavigation(default, default, Now);
         if (!PanelOpen && scene != null)
         {
+            scene.HideVolume();
             scene.PanelPointer = scene.Pointer;
             scene.Pointer = new(-100, -100);
         }
@@ -179,17 +184,68 @@ internal sealed partial class MainWindow
     }
     private void Cycle(int delta)
     {
-        var choices = lib.VisibleShelves.Where(s => s.Songs.Count > 0 || s == lib.Local).ToList();
+        var choices = lib.VisibleShelves.Where(s => s != lib.Cloud || s.Songs.Count > 0).ToList();
         int n = choices.IndexOf(cycleShelf ?? lib.View);
         cycleShelf = choices[(Max(0, n) + choices.Count + delta) % choices.Count];
-        var row = Stack(8, Orientation.Horizontal);
-        foreach (var s in choices)
+        double size = Min(Layout.Width, Layout.Height) / 100;
+        double item = Floor(Clamp(16 * size, 96, 144));
+        double art = Round(Clamp(12 * size, 56, 96));
+        double font = Round(Clamp(1.8 * size, 12, 14));
+        double height = art + 32 + Ceiling(font * 1.25) + 2 * Round(Clamp(1.5 * size, 8, 12));
+        double available = Layout.Width - 2 * Clamp(.03 * Layout.Width, 16, 20);
+        int columns = Clamp((int)Floor((available - 18) / (item + 8)), 1, Min(5, choices.Count));
+        int rows = (choices.Count + columns - 1) / columns;
+        var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+        for (int i = 0; i < columns; i++) grid.ColumnDefinitions.Add(new());
+        for (int i = 0; i < rows; i++) grid.RowDefinitions.Add(new() { Height = new(height) });
+        var scroll = SheetScroll(grid);
+        for (int i = 0; i < choices.Count; i++)
         {
-            var button = Btn(s.Label(Pref.English) + "\n" + s.Songs.Count, () => Browse(s), s == cycleShelf);
-            button.MinHeight = 82;
-            row.Children.Add(button);
+            var shelf = choices[i];
+            bool active = shelf == cycleShelf;
+            string name = shelf == lib.Local ? Tr("本地", "Local") :
+                shelf == lib.Online ? Tr("在线播放记录", "Online History") : shelf.Label(Pref.English);
+            string glyph = shelf == lib.Local ? Symbols.Drive : shelf == lib.Online ? Symbols.History :
+                shelf == lib.Cloud ? Symbols.Cloud : Symbols.Playlist;
+            var icon = Symbols.Icon(glyph, art * .44);
+            icon.Opacity = .65;
+            var image = new Grid { Height = art, Width = art, CornerRadius = new(16), Background = Tone(.09) };
+            image.Children.Add(icon);
+            if (shelf.IsPlaylist && shelf.Songs.FirstOrDefault()?.Cover is { Length: > 0 } path)
+                image.Loaded += (_, _) => { if (panelLife != null) LoadThumbnail(image, path, null, panelLife.Token); };
+            var label = SingleLine(name, font, 600);
+            label.TextAlignment = TextAlignment.Center;
+            label.Margin = new(0, 12, 0, 6);
+            var count = SingleLine($"{shelf.Songs.Count} " + Tr("首", "songs"), 11, 400, .58);
+            count.TextAlignment = TextAlignment.Center;
+            var stack = Stack(0);
+            stack.VerticalAlignment = VerticalAlignment.Center;
+            stack.Children.Add(image);
+            stack.Children.Add(label);
+            stack.Children.Add(count);
+            var button = BareButton(name + " " + count.Text, () => Browse(shelf));
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.VerticalAlignment = VerticalAlignment.Stretch;
+            button.Content = stack;
+            button.Padding = new(7, 0, 7, 0);
+            button.CornerRadius = new(20);
+            button.BorderThickness = new(1);
+            button.BorderBrush = active ? Tone(.22) : ClearBrush();
+            button.Background = active ? Tone(.14) : ClearBrush();
+            Grid.SetRow(button, i / columns);
+            Grid.SetColumn(button, i % columns);
+            grid.Children.Add(button);
+            if (active) button.Loaded += (_, _) => button.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         }
-        ShowPanel("", ScrollBox(row, true), 144, Min(900, choices.Count * 136 + 50));
+        var hint = SingleLine(Tr("松开 Ctrl 确认 · Shift 反向 · Esc 取消", "Release Ctrl to switch · Shift reverses · Esc cancels"), 11, 400, .58);
+        hint.TextAlignment = TextAlignment.Center;
+        var shell = new Grid { CornerRadius = new(28), Background = ClearBrush(), Padding = new(13, 16, 13, 10), RowSpacing = 10 };
+        shell.RowDefinitions.Add(new());
+        shell.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        shell.Children.Add(scroll);
+        shell.Children.Add(hint);
+        Grid.SetRow(hint, 1);
+        MountPanel(shell, SheetKind.Default, columns * (item + 8) + 18, rows * (height + 8) + 44);
     }
     private void PlayAll(bool shuffle)
     {

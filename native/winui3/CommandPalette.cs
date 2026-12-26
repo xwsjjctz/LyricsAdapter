@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
+using static LyricsAdapter.WinUI.Rendering.Paint;
 using static System.Math;
 
 namespace LyricsAdapter.WinUI;
@@ -41,18 +42,22 @@ internal sealed partial class MainWindow
         var parents = new Stack<PaletteItem>();
         var library = Tab(Tr("音乐库", "Library"), null);
         var commands = Tab(Tr("功能", "Features"), null);
-        var modes = Stack(4, Orientation.Horizontal);
+        var modes = Stack(0, Orientation.Horizontal);
+        modes.HorizontalAlignment = HorizontalAlignment.Left;
+        modes.Background = Tone(.12);
+        modes.CornerRadius = new(6);
+        modes.Padding = new(1);
         library.Button.IsTabStop = commands.Button.IsTabStop = false;
         modes.Children.Add(library.Button);
         modes.Children.Add(commands.Button);
         var head = Pair(modes, SingleLine(Tr("⇥ 切换模式", "⇥ switch mode"), 11, 400, .545));
-        head.Padding = new(12, 10, 12, 0);
-        var glyph = Symbols.Icon(Symbols.Search, 24);
+        head.Padding = new(12, 10, 16, 0);
+        var glyph = Symbols.Icon(Symbols.Search, 20);
         glyph.Opacity = .55;
         var trail = SingleLine("", 15, 600, .78);
         var line = new Grid
         {
-            Padding = new(16, 6, 16, 8), Height = 47,
+            Padding = new(18, 10, 18, 9), Height = 52,
             BorderBrush = Tone(.08), BorderThickness = new(0, 0, 0, 1)
         };
         var loading = new ProgressRing
@@ -72,7 +77,7 @@ internal sealed partial class MainWindow
         header.Children.Add(head);
         header.Children.Add(line);
         var list = Stack(0);
-        list.Padding = new(4);
+        list.Padding = new(6);
         var scroll = SheetScroll(list);
         var shell = Frame(Tr("命令面板", "Command palette"), header, scroll, false);
         var token = MountPanel(shell, SheetKind.Palette, 640, 212);
@@ -93,8 +98,7 @@ internal sealed partial class MainWindow
             if (next == index || (uint)next >= rows.Count) return;
             void Set(PaletteRow row, bool active)
             {
-                row.Face.Background = active ? Tone(.06) : ClearBrush();
-                row.Mark.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+                row.Face.Background = active ? new Microsoft.UI.Xaml.Media.SolidColorBrush(Rgb(43, 119, 255, .22)) : ClearBrush();
             }
             if (index >= 0) Set(rows[index], false);
             index = next;
@@ -135,7 +139,8 @@ internal sealed partial class MainWindow
         {
             if (token.IsCancellationRequested) return;
             // A theme command can update the current palette without remounting it.
-            library.Mark.Background = commands.Mark.Background = loading.Foreground = Accent;
+            library.Mark!.Background = commands.Mark!.Background = loading.Foreground = Accent;
+            modes.Background = Tone(.12);
             input.PlaceholderForeground = Tone(.55);
             line.BorderBrush = Tone(.08);
             library.Select(!features);
@@ -157,21 +162,21 @@ internal sealed partial class MainWindow
             items.AddRange(entries.Take(200));
             if (items.Count == 200 && items[^1].Glyph != Symbols.ExpandMore) items.RemoveAt(199);
             string? group = null;
-            double height = 8;
+            double height = 12;
             for (int i = 0; i < items.Count; ++i)
             {
                 var item = items[i];
                 if (group != item.Section)
                 {
                     group = item.Section;
-                    var section = SingleLine(group, 12, 700, .78);
+                    var section = SingleLine(group, 11, 600, .54);
                     section.Height = 18;
-                    section.Margin = new(12, 12, 12, 4);
+                    section.Margin = new(12, 7, 12, 3);
                     list.Children.Add(section);
-                    height += 34;
+                    height += 28;
                 }
                 int pos = i;
-                var row = ResultRow(item, height - 4, () => Select(pos, false), () => Run(pos),
+                var row = ResultRow(item, height - 6, () => Select(pos, false), () => Run(pos),
                     song => { AddToHistory(song); PaintList(pos); Refocus(); }, thumbnails.Token);
                 rows.Add(row);
                 list.Children.Add(row.Face);
@@ -187,7 +192,7 @@ internal sealed partial class MainWindow
                 list.Children.Add(empty);
                 height += 68;
             }
-            panelH = Min(560, height + 90);
+            panelH = Min(560, height + 84);
             ResizePanel();
             if (keep < 0) scroll.ChangeView(null, 0, null, true);
             Select(Clamp(keep, 0, Max(0, rows.Count - 1)), false);

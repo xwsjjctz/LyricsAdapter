@@ -305,19 +305,26 @@ internal sealed partial class Scene
             int pad = large ? 14 : 10;
             ds.Label(song.Title, new(r.X + pad, r.Bottom - pad - (details ? 16 : 0) - (large ? 26 : 19), r.Width - pad * 2, large ? 26 : 19), large ? 19 : 13, White(), 750);
             if (details) ds.Label(song.Artist, new(r.X + pad, r.Bottom - pad - 16, r.Width - pad * 2, 16), large ? 12 : 11, White(.78), 500);
-            if (Selection.Count > 0 && !selected) ds.FillRectangle(r, Black(.4));
+            if (Selecting && !selected) ds.FillRectangle(r, Rgb(29, 24, 38, .36));
             if (current || selected || DropIndex == i)
             {
                 float power = selected || !player.Playing || Reduced ? 1 : .77f + .23f * MathF.Sin((float)now * 3.5f);
                 for (int n = 1; n <= 12; n++) ds.DrawRectangle(r.Inset(n), Rgb(241, 155, 209, (n <= 3 ? .88 : .25 / n) * power), 2);
             }
+            if (Selecting)
+            {
+                var badge = Box(r.Right - 19, r.Top + 19, 18, 18);
+                ds.FillCircle(badge.Center(), 9, selected ? Blue : Black(.23));
+                ds.DrawCircle(badge.Center(), 8.4f, White(.75), 1.3f);
+                if (selected) symbols.Draw(ds, Symbols.Check, badge, 16, White());
+            }
         }
     }
     private void DrawSelection(CanvasDrawingSession ds, CanvasRenderTarget background)
     {
-        SelectArea = Box(l.Width / 2, l.Height - 141, Min(390, l.Width - 20), 46);
-        fx.Glass(ds, background, SelectArea, 20, Material.Bar, P.Light);
-        string[] labels = [$"{Selection.Count} " + Tr("首", "selected"), Tr("全选", "All"), Tr("移除", "Remove"), Tr("完成", "Done")];
+        SelectArea = Box(l.Width / 2, l.Height - 141, Min(P.English ? 360 : 304, l.Width - 20), 46);
+        fx.Glass(ds, background, SelectArea, 23, Material.Sheet, P.Light);
+        string[] labels = [$"{Selection.Count} " + Tr("首已选中", "selected"), Tr("全选", "All"), Tr("移除所选", "Remove"), Tr("完成", "Done")];
         var remove = Selection.Count > 0 ? ThemeAccent(P.Light) : Ink(P.Light, .35);
         for (int i = 0; i < labels.Length; i++)
         {

@@ -36,6 +36,26 @@ internal sealed partial class Scene : IDisposable
     public bool Reduced, Opaque, Dragging;
     public Point Pointer = new(-100, -100), PanelPointer = new(-100, -100);
     public Rect Panel;
+    private Rect navigation, previousTab, nextTab;
+    private double tabStart;
+    private Rect ActiveTab(double time)
+    {
+        if (Reduced || time >= tabStart + .22) return nextTab;
+        float t = Ease((time - tabStart) / .22, .2, .24, .72);
+        var box = Mix(previousTab, nextTab, t);
+        // Stretch in the direction of travel, settling back into the button.
+        double extra = Min(12, Abs(previousTab.X - nextTab.X) * .13) * 4 * t * (1 - t);
+        return new(box.X - extra / 2, box.Y, box.Width + extra, box.Height);
+    }
+    public void SetNavigation(Rect bar, Rect selected, double time, bool animate = false)
+    {
+        bool slide = animate && !Reduced && navigation == bar && nextTab.Width > 0;
+        previousTab = slide ? ActiveTab(time) : selected;
+        tabStart = slide ? time : time - 1;
+        nextTab = selected;
+        navigation = bar;
+    }
+    public float PanelScale = 1;
     public bool Switching;
     public float PanelOpacity = 1;
     public SheetKind Sheet;
@@ -110,19 +130,29 @@ internal sealed partial class Scene : IDisposable
             using var layer = ds.CreateLayer(a);
             DrawFocusControls(ds);
         }
-        else if (VolumePopup && Track != null && p <= 0)
-        {
-            fx.Glass(ds, output, VolumeRect, 22, Material.Bar, P.Light);
-            Slider(ds, VolumeTrack, P.Muted ? 0 : P.Volume, false, false, true);
-        }
+        else if (VolumePopup && Track != null && p <= 0 && l.Width >= 680) DrawVolume(ds, output);
+        else HideVolume();
         if (Panel.Width > 0)
         {
             NeedsFrame |= PanelOpacity < 1;
-            double dim = Sheet switch { SheetKind.Settings => .30, SheetKind.Palette => .18, _ => Switching ? .28 : .19 };
+            double dim = Sheet switch { SheetKind.Settings => .18, SheetKind.Palette => .08, _ => Switching ? .26 : .19 };
             ds.FillRectangle(l.Screen, Black(dim * PanelOpacity));
-            float radius = Sheet != SheetKind.Default || Switching ? 8 : 23;
+            float radius = Switching ? 28 : 22;
             if (!Reduced) fx.Pointer = PanelPointer;
             fx.Glass(ds, output, Panel, radius, Switching ? Material.Switcher : Material.Sheet, P.Light, PanelOpacity);
+            if (Sheet == SheetKind.Settings)
+            {
+                // Keep the two secondary lenses locked to the moving XAML header.
+                Rect Place(Rect local) => new(Panel.X + local.X * PanelScale, Panel.Y + local.Y * PanelScale,
+                    local.Width * PanelScale, local.Height * PanelScale);
+                fx.Glass(ds, output, Place(new(13, 12, 28, 28)), 14 * PanelScale, Material.Navigation, P.Light, PanelOpacity);
+                if (navigation.Width > 0)
+                {
+                    NeedsFrame |= !Reduced && now < tabStart + .22;
+                    fx.Glass(ds, output, Place(navigation), 14 * PanelScale, Material.Navigation, P.Light,
+                        PanelOpacity, segment: Place(ActiveTab(now)));
+                }
+            }
         }
         if (now < StatusUntil && Status.Length > 0)
         {

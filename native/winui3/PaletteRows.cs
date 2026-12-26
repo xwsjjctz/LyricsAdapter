@@ -12,7 +12,7 @@ namespace LyricsAdapter.WinUI;
 
 internal sealed partial class MainWindow
 {
-    private sealed record PaletteRow(Grid Face, Border Mark, double Top, double Height);
+    private sealed record PaletteRow(Grid Face, double Top, double Height);
     private readonly SemaphoreSlim thumbnailReads = new(4);
 
     private async void LoadThumbnail(Grid holder, string path, string? remote, CancellationToken token)
@@ -42,20 +42,12 @@ internal sealed partial class MainWindow
     private PaletteRow ResultRow(PaletteItem item, double top, Action hover, Action run,
         Action<Song> add, CancellationToken token)
     {
-        double height = item.Subtitle.Length == 0 ? 40 : 49;
-        var face = new Grid { Height = height, CornerRadius = new(4), Background = ClearBrush() };
-        var mark = new Border
-        {
-            Height = 16, Width = 3, HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center, CornerRadius = new(2), Background = Accent,
-            Visibility = Visibility.Collapsed
-        };
-        face.Children.Add(mark);
+        var face = new Grid { Height = 40, Margin = new(0, 2, 0, 2), CornerRadius = new(10), Background = ClearBrush() };
         var icon = Symbols.Icon(item.Glyph, 18);
         icon.Opacity = .78;
         var art = new Grid
         {
-            Width = 30, Height = 30, CornerRadius = new(4), Background = Tone(.06),
+            Width = 28, Height = 28, CornerRadius = new(6), Background = Tone(.06),
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left
         };
         art.Children.Add(icon);
@@ -80,7 +72,7 @@ internal sealed partial class MainWindow
             arrow.Opacity = .55;
             tail.Children.Add(arrow);
         }
-        var content = new Grid { ColumnSpacing = 10, Margin = new(12, 0, 12, 0) };
+        var content = new Grid { ColumnSpacing = 10, Margin = new(10, 0, 10, 0) };
         content.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         content.ColumnDefinitions.Add(new());
         content.Children.Add(art);
@@ -126,7 +118,7 @@ internal sealed partial class MainWindow
             var point = e.GetCurrentPoint(shade).Position;
             if (point.X != previous.X || point.Y != previous.Y) hover();
         };
-        return new(face, mark, top, height);
+        return new(face, top, 44);
     }
 
     private IEnumerable<PaletteItem> MusicItems(string query, bool filter, int pages,

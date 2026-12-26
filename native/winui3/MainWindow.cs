@@ -25,6 +25,7 @@ internal sealed partial class MainWindow : Window
     private static bool Flag(string value) => Environment.GetCommandLineArgs().Skip(1).Contains(value, StringComparer.OrdinalIgnoreCase);
     private readonly bool preview = Flag("--preview");
     private bool startInFocus = Flag("--focus");
+    private bool previewSwitcher = Flag("--preview") && Flag("--switcher");
     private readonly CanvasControl canvas = new();
     private readonly Canvas transport = new();
     private readonly Dictionary<string, Button> targets = [];
@@ -119,7 +120,12 @@ internal sealed partial class MainWindow : Window
             StyleWindow();
         };
         canvas.Draw += Render;
-        canvas.SizeChanged += (_, _) => { ResizePanel(); Invalidate(); };
+        canvas.SizeChanged += (_, _) =>
+        {
+            if (cycleShelf != null) Cycle(0);
+            else ResizePanel();
+            Invalidate();
+        };
         InstallInput();
         Closed += Shutdown;
         timer = DispatcherQueue.CreateTimer();
@@ -168,7 +174,13 @@ internal sealed partial class MainWindow : Window
         var interval = TimeSpan.FromMilliseconds(animate ? 16 : player.Playing ? 65 : 90);
         if (timer.Interval != interval) timer.Interval = interval;
         if (scene == null || hidden) return;
-        if (scene.VolumePopup && !scene.EditingVolume && now > volumeUntil) { scene.VolumePopup = false; Invalidate(); }
+        if (previewSwitcher && scene.Ready && scene.StartupOpacity == 0)
+        {
+            previewSwitcher = false;
+            if (!PanelOpen && !Focusing) Cycle(1);
+        }
+        if (scene.VolumePopup && !scene.EditingVolume && !onSpeaker &&
+            !scene.VolumeRect.Contains(scene.Pointer) && now > volumeUntil) { scene.HideVolume(); Invalidate(); }
         if (scene.NeedsFrame || scene.Due(now) || player.Pending || player.Playing && (Focusing || now - lastFrame >= .032))
             Invalidate();
     }
@@ -243,8 +255,16 @@ internal sealed partial class MainWindow : Window
                 };
                 button.Resources["ButtonBackgroundPointerOver"] = new SolidColorBrush(White(.08));
                 button.Resources["ButtonBackgroundPressed"] = new SolidColorBrush(White(.19));
-                button.PointerEntered += (_, _) => { if (id == "mute" && !Focusing) ShowVolume(); Hold(true); };
-                button.PointerExited += (_, _) => Hold(false);
+                button.PointerEntered += (_, _) =>
+                {
+                    if (id == "mute" && !Focusing) { onSpeaker = true; ShowVolume(); }
+                    Hold(true);
+                };
+                button.PointerExited += (_, _) =>
+                {
+                    if (id == "mute") { onSpeaker = false; volumeUntil = Now + .5; }
+                    Hold(false);
+                };
                 button.GotFocus += (_, _) => { if (button.FocusState == FocusState.Keyboard) Hold(true); };
                 button.LostFocus += (_, _) => Hold(false);
                 button.Click += (_, _) =>
@@ -283,7 +303,7 @@ internal sealed partial class MainWindow : Window
     {
         if (scene == null || lib.Current == null) return;
         ClosePanel();
-        scene.VolumePopup = false;
+        scene.HideVolume();
         scene.Focus.Set(!Focusing, Now, Pref.Glass, scene.Reduced);
         scene.ControlsUntil = Focusing && !Layout.Portrait ? Now + 1 : 0;
         scene.ResetLyrics();

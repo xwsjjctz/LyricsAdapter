@@ -30,29 +30,61 @@ internal sealed partial class MainWindow
         var descriptors = Sections();
         var links = new Dictionary<Section, SheetTab>();
         var blocks = new Dictionary<Section, StackPanel>();
-        var tabs = Stack(4, Orientation.Horizontal);
+        var tabs = Stack(0, Orientation.Horizontal);
         var nav = ScrollBox(tabs, true);
         nav.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
-        nav.Margin = new(-8, 0, 0, 0);
-        nav.Height = 33;
+        nav.Height = 24;
         nav.IsTabStop = false;
         var close = BareButton(Tr("关闭", "Close"), ClosePanel);
-        close.Height = 32;
-        close.Width = 48;
-        close.Content = Symbols.Icon(Symbols.Close, 24);
-        var header = Stack(10);
-        header.Padding = new(20, 14, 12, 12);
-        header.BorderThickness = new(0, 0, 0, 1);
-        header.BorderBrush = Tone(.08);
-        header.Children.Add(Pair(SingleLine(name, 20, 700), close));
-        header.Children.Add(nav);
+        close.Height = close.Width = 28;
+        close.CornerRadius = new(14);
+        close.Content = Symbols.Icon(Symbols.Close, 17);
+        close.HorizontalAlignment = HorizontalAlignment.Left;
+        close.Margin = new(12, 0, 0, 0);
+        var header = new Grid { Height = 50 };
+        var capsule = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new(14), Padding = new(2), Child = nav
+        };
+        header.Children.Add(close);
+        header.Children.Add(capsule);
+        header.SizeChanged += (_, e) =>
+        {
+            double w = e.NewSize.Width;
+            bool compact = w < (Pref.English ? 600 : 520);
+            capsule.Margin = new(50, 0, compact ? 12 : 50, 0);
+            foreach (var link in links.Values)
+            {
+                if (link.Icon != null) link.Icon.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+                double side = compact ? Clamp((w - (Pref.English ? 345 : 222)) / 10, 3, 14) : 14;
+                link.Row.Margin = new(side, 0, side, 0);
+                link.Label.FontSize = compact && w < 350 ? 12 : 13;
+            }
+        };
+        Section? active = null, pinned = initial;
+        void PlaceNavigation(bool animate = false)
+        {
+            if (scene == null || sheet != SheetKind.Settings || !header.IsLoaded || capsule.ActualWidth <= 0 || active == null) return;
+            Rect FrameOf(FrameworkElement element)
+            {
+                var pos = element.TransformToVisual(header).TransformPoint(new Point());
+                return new(pos.X + 1, pos.Y + 1, element.ActualWidth, element.ActualHeight);
+            }
+            scene.SetNavigation(FrameOf(capsule), FrameOf(links[active.Value].Button), Now, animate);
+            if (animate && !scene.Reduced) timer.Interval = TimeSpan.FromMilliseconds(16);
+            Invalidate();
+        }
+        header.Loaded += (_, _) => PlaceNavigation();
+        header.SizeChanged += (_, _) => PlaceNavigation();
+        capsule.SizeChanged += (_, _) => PlaceNavigation();
+        nav.ViewChanged += (_, _) => PlaceNavigation();
 
-        var list = Stack(28);
-        list.Padding = new(20, 16, 20, 20);
+        var list = Stack(26);
+        list.Padding = new(18, 8, 18, 22);
         var view = SheetScroll(list);
         var shell = Frame(name, header, view, true);
         var token = MountPanel(shell, SheetKind.Settings, 640, 560);
-        Section? active = null, pinned = initial;
         foreach (var section in descriptors)
         {
             var link = Tab(section.Name, section.Glyph);
@@ -88,6 +120,7 @@ internal sealed partial class MainWindow
             if (active == id) return;
             active = id;
             foreach (var (key, link) in links) link.Select(key == id);
+            PlaceNavigation(true);
             if (nav.ScrollableWidth > 0)
             {
                 var tab = links[id].Button;
@@ -106,20 +139,6 @@ internal sealed partial class MainWindow
             view.ChangeView(null, Clamp(Top(id) - 12, 0, view.ScrollableHeight), null,
                 immediate || scene?.Reduced == true);
         }
-        nav.SizeChanged += (_, e) =>
-        {
-            bool compact = e.NewSize.Width <= 468;
-            foreach (var link in links.Values)
-            {
-                if (link.Icon != null) link.Icon.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-                if (link.Button.Content is Grid face && face.Children[0] is StackPanel row)
-                {
-                    double side = compact ? (Pref.English ? 7 : Clamp((e.NewSize.Width - 184) / 10, 4, 12)) : 12;
-                    row.Margin = new(side, 5, side, 7);
-                    link.Label.FontSize = compact && e.NewSize.Width < 320 ? 12.5 : 14;
-                }
-            }
-        };
         view.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => pinned = null), true);
         view.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => pinned = null), true);
         view.PreviewKeyDown += (_, _) => pinned = null;
@@ -151,8 +170,10 @@ internal sealed partial class MainWindow
     {
         string language = Tr("语言", "Language");
         var languages = Choice(language, ["中文", "English"], Pref.English ? 1 : 0);
-        languages.Width = 144;
-        languages.Height = 33;
+        languages.Width = 112;
+        languages.MinHeight = 0;
+        languages.Height = 28;
+        languages.Padding = new(8, 2, 6, 2);
         languages.FontSize = 13;
         languages.CornerRadius = new(4);
         languages.SelectionChanged += (_, _) =>
@@ -164,9 +185,10 @@ internal sealed partial class MainWindow
         var path = Field(Tr("保存路径", "Save Path"), Pref.DownloadDirectory, Tr("下载文件夹路径...", "Download folder path..."));
         AccentControl(path);
         path.Header = null;
-        path.Height = 38;
+        path.MinHeight = 0;
+        path.Height = 30;
         path.CornerRadius = new(4);
-        path.Padding = new(10, 6, 10, 6);
+        path.Padding = new(8, 3, 8, 3);
         path.TextChanged += (_, _) => { if (!token.IsCancellationRequested) Pref.DownloadDirectory = path.Text.Trim(); };
         var choose = SheetButton(Tr("选择下载文件夹", "Choose download folder"), async () =>
         {
@@ -176,13 +198,13 @@ internal sealed partial class MainWindow
             }
             catch (Exception ex) { Paths.Log("choose download directory", ex); Notify(Explain(ex)); }
         });
-        choose.Width = 50;
-        choose.Height = 32;
+        choose.Width = 38;
+        choose.Height = 28;
         choose.Padding = new(0);
-        choose.Content = Symbols.Icon(Symbols.Folder, 24);
+        choose.Content = Symbols.Icon(Symbols.Folder, 18);
         choose.VerticalAlignment = VerticalAlignment.Top;
-        var pathRow = new Grid { Padding = new(0, 14, 0, 14) };
-        var pathStack = Stack(8);
+        var pathRow = new Grid { Padding = new(0, 6, 0, 8) };
+        var pathStack = Stack(4);
         var heading = Text(Tr("保存路径", "Save Path"));
         heading.Height = 21;
         pathStack.Children.Add(heading);

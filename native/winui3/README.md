@@ -32,6 +32,7 @@ npm ci
 
 ```powershell
 .\native\winui3\Build.ps1 -Run -Preview -Focus -Flow
+.\native\winui3\Build.ps1 -Run -Preview -Switcher
 ```
 
 ## 操作
@@ -40,6 +41,8 @@ npm ci
 | --- | --- |
 | 右上角箭头、封面或 Ctrl+Enter | 进入或退出专注模式 |
 | Ctrl+K 或右击空白处 | 打开命令面板。音乐库可切换来源，搜索歌曲、歌手、专辑或歌单 |
+| 按住 Ctrl 并按反引号 | 打开歌单切换器，继续按反引号切换，Shift 反向，松开 Ctrl 确认，Esc 取消 |
+| 悬停在播放栏扬声器上 | 展开音量胶囊。上下拖动调节音量，点击扬声器切换静音 |
 | Tab 或 Shift+Tab（面板内） | 在音乐库和功能之间切换。上下键选择，回车执行或打开子菜单，空搜索框按退格键返回 |
 | Ctrl+, | 打开设置。点击通用、插件、云端、实验性或快捷键跳转，也可连续滚动浏览 |
 | Esc | 取消快捷键录入、返回上级、清空搜索或关闭面板 |
@@ -70,7 +73,7 @@ npm ci
 
 - [FocusBackdrop](Rendering/FocusBackdrop.cs) 的经典背景等比裁切封面、延伸边缘并按窗口缩放模糊半径。动态背景从 32 × 32 调色色图生成 [曲面](Rendering/ArtworkMesh.cs)，由 [Direct2D 像素着色器](Shaders/Fluid.hlsl) 驱动。背景换歌淡入 1 秒，快速切换会保留正在显示的混合画面。
 - [歌词解析器](Core/Lyrics.cs) 支持 LRC、增强 LRC、TTML、QRC、YRC。[LyricStage](Rendering/LyricStage.cs) 使用 DirectWrite 布局、逐字扫光、长音强调、非当前行模糊和弹簧跟随。
-- [Materials](Rendering/Materials.cs) 从应用的离屏画面生成中心与边缘两层模糊。[玻璃着色器](Shaders/Glass.hlsl) 按实时圆角和 DPI 计算边缘折射、色散与随指针移动的高光。标题、输入框和按钮绘制在玻璃上方。系统关闭透明效果或启用高对比度时使用实色。
+- [Materials](Rendering/Materials.cs) 从应用的离屏画面生成中心与边缘两层模糊。播放栏、音量胶囊、搜索与设置使用常规玻璃，专注控制条和切换器使用清透玻璃。[玻璃着色器](Shaders/Glass.hlsl) 按实时圆角和 DPI 计算边缘折射、色散和高光。设置导航的选中区单独折射，滑动时跟随当前分区。系统关闭透明效果或启用高对比度时使用实色。
 - [插件适配层](Plugins/guest.mjs) 复用 Electron 的协议、运行时与官方目录校验。[任务栏歌词](Playback/TaskbarLyrics.cs) 复用仓库既有的 Win32 宿主。
 
 ## 初期选型记录

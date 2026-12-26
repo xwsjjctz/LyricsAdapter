@@ -23,10 +23,14 @@ internal sealed partial class MainWindow
     private Point start, last;
     private int initial = -1;
     private bool moved, importing;
+    private bool onSpeaker;
     private void ShowVolume()
     {
-        if (scene == null) return;
-        scene.VolumePopup = true; volumeUntil = Now + 1.35; Invalidate();
+        if (scene == null || Focusing || PanelOpen || Layout.Width < 680) return;
+        scene.RevealVolume(Now);
+        timer.Interval = TimeSpan.FromMilliseconds(16);
+        volumeUntil = Now + .5;
+        Invalidate();
     }
     private static bool Down(VirtualKey key) => (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;
     private void InstallInput()
@@ -98,11 +102,13 @@ internal sealed partial class MainWindow
         if (scene == null || !scene.Ready || PanelOpen) return;
         var pointer = e.GetCurrentPoint(canvas);
         if (!pointer.Properties.IsLeftButtonPressed) return;
+        if (scene.VolumePopup && !scene.VolumeRect.Contains(pointer.Position)) { scene.HideVolume(); Invalidate(); }
         FocusCanvas();
         moved = false;
         last = start = pointer.Position;
         initial = scene.SongAt(start);
         if (scene.VolumeHit(start)) { drag = Drag.Volume; scene.EditingVolume = true; }
+        else if (scene.VolumePopup && scene.VolumeRect.Contains(start)) { e.Handled = true; return; }
         else if (scene.SeekHit(start)) drag = Drag.Seek;
         else if (!Focusing && scene.Thumb.Width > 0 && scene.Thumb.Inset(-4).Contains(start)) drag = Drag.Thumb;
         else if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch) drag = Drag.Scroll;
@@ -118,7 +124,7 @@ internal sealed partial class MainWindow
         var p = e.GetCurrentPoint(canvas).Position;
         scene.Pointer = p;
         if (Focusing && (!Layout.Portrait || p.Y > Layout.Height - 234)) Wake();
-        if (scene.VolumePopup && scene.VolumeRect.Inset(-18).Contains(p)) volumeUntil = Now + 1;
+        if (scene.VolumePopup && scene.VolumeRect.Inset(-6).Contains(p)) volumeUntil = Now + .5;
         if (drag != Drag.None) UpdateDrag(p);
         Invalidate();
     }
@@ -129,7 +135,7 @@ internal sealed partial class MainWindow
         switch (drag)
         {
             case Drag.Seek: scene.Preview = Rendering.Scene.FractionAt(p, scene.SeekTrack) * player.Duration; break;
-            case Drag.Volume: player.SetVolume(Rendering.Scene.FractionAt(p, scene.VolumeTrack)); break;
+            case Drag.Volume: player.SetVolume(scene.VolumeAt(p)); break;
             case Drag.Thumb: scene.ScrollThumb(p.Y - last.Y); break;
             case Drag.Scroll when moved:
                 if (Focusing) scene.ScrollLyrics(last.Y - p.Y); else scene.Scroll(last.Y - p.Y);
@@ -143,6 +149,7 @@ internal sealed partial class MainWindow
     {
         drag = Drag.None;
         if (scene == null) return;
+        if (scene.EditingVolume) volumeUntil = Now + .5;
         scene.Dragging = false; scene.Preview = null; scene.EditingVolume = false; scene.DropIndex = -1;
         Invalidate();
     }
