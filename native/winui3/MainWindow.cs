@@ -52,7 +52,7 @@ internal sealed partial class MainWindow : Window
 
     public MainWindow()
     {
-        Title = "LyricsAdapter · WinUI 3";
+        Title = "LyricsAdapter";
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         try
         {

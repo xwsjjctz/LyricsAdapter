@@ -65,7 +65,8 @@ try {
         }
     }
     $project = 'LyricsAdapter.WinUI.csproj'
-    $properties = @('-p:Platform=x64', "-p:BuildPlugins=$(!$NoPlugins)", "-p:BuildTaskbar=$(!$NoTaskbar)",
+    $version = (Get-Content -LiteralPath '../../package.json' -Raw -Encoding UTF8 | ConvertFrom-Json).version
+    $properties = @('-p:Platform=x64', "-p:Version=$version", "-p:BuildPlugins=$(!$NoPlugins)", "-p:BuildTaskbar=$(!$NoTaskbar)",
         "-p:SelfContained=$($Publish.IsPresent)", "-p:Configuration=$Configuration",
         "-p:WindowsAppSDKSelfContained=$(!$SystemWinUI)")
     dotnet restore $project --locked-mode @properties
@@ -75,8 +76,9 @@ try {
         $target = if ($SystemWinUI) { "$root/win-x64-system" } else { "$root/win-x64" }
         # A running unpackaged app locks its assemblies but not its shaders.
         # Stop before publishing a mixture of old assemblies and new resources.
-        $existing = Join-Path $PSScriptRoot "$target/LyricsAdapter.WinUI.exe"
-        if (Test-Path -LiteralPath $existing) {
+        foreach ($name in 'LyricsAdapter.exe', 'LyricsAdapter.WinUI.exe') {
+            $existing = Join-Path $PSScriptRoot "$target/$name"
+            if (!(Test-Path -LiteralPath $existing)) { continue }
             try {
                 [IO.File]::Open($existing, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::Read).Dispose()
             } catch {
@@ -91,7 +93,7 @@ try {
         dotnet build $project --no-restore @properties
     }
     if ($LASTEXITCODE) { throw 'WinUI build failed.' }
-    $app = (Resolve-Path -LiteralPath (Join-Path $target 'LyricsAdapter.WinUI.exe')).Path
+    $app = (Resolve-Path -LiteralPath (Join-Path $target 'LyricsAdapter.exe')).Path
     if ($Publish) {
         $folder = Split-Path -Parent $app
         $files = Get-Content -LiteralPath $fileList -Encoding UTF8

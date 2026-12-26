@@ -176,20 +176,24 @@ internal sealed partial class MainWindow
         try
         {
             using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 4_194_304 };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("LyricsAdapter-WinUI/0.7");
-            using var doc = JsonDocument.Parse(await client.GetStringAsync("https://api.github.com/repos/xwsjjctz/LyricsAdapter/releases", lifetime.Token));
             var current = typeof(App).Assembly.GetName().Version!;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd($"LyricsAdapter/{current.ToString(3)}");
+            using var doc = JsonDocument.Parse(await client.GetStringAsync("https://api.github.com/repos/xwsjjctz/LyricsAdapter/releases", lifetime.Token));
             foreach (var release in doc.RootElement.EnumerateArray())
             {
                 if (release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean()) continue;
                 string tag = release.GetProperty("tag_name").GetString() ?? "";
                 string number = tag.TrimStart('v');
                 if (!Version.TryParse(number, out var ver) || ver <= current) continue;
-                if (!release.GetProperty("assets").EnumerateArray().Any(a => a.GetProperty("name").GetString() == $"LyricsAdapter-WinUI3-{number}-win-x64.zip")) continue;
+                // Build.ps1 uses a stable archive name. The release tag carries
+                // the version. An Electron installer alone is not an update.
+                if (!release.GetProperty("assets").EnumerateArray().Any(a => a.GetProperty("name").GetString() is
+                    "LyricsAdapter-win-x64.zip" or "LyricsAdapter-win-x64.7z" or
+                    "LyricsAdapter-win-x64-system.zip" or "LyricsAdapter-win-x64-system.7z")) continue;
                 await Launcher.LaunchUriAsync(new Uri("https://github.com/xwsjjctz/LyricsAdapter/releases/tag/" + Uri.EscapeDataString(tag)));
                 return;
             }
-            Notify(Tr("没有更新的 WinUI 3 版本", "No newer WinUI 3 release"));
+            Notify(Tr("未找到更新的 LyricsAdapter 正式版", "No newer stable release of LyricsAdapter found"));
         }
         catch (Exception ex) { Paths.Log("update", ex); Notify(Tr("无法检查更新", "Update check failed")); }
     }

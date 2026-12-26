@@ -21,7 +21,11 @@ npm ci
 .\native\winui3\Build.ps1 -Publish -SystemWinUI
 ```
 
-两个 Release 版本均包含裁剪后的 .NET 10、Win2D、任务栏歌词和插件适配脚本。输出位于 `native/winui3/.artifacts/publish/`。复制完整子目录或解压压缩包，运行 `LyricsAdapter.WinUI.exe`。
+两个 Release 版本均包含裁剪后的 .NET 10、Win2D、任务栏歌词和插件适配脚本。输出位于 `native/winui3/.artifacts/publish/`。复制完整子目录或解压压缩包，运行 `LyricsAdapter.exe`。
+
+当前原生客户端免安装。升级时退出旧版本，解压到新目录，再打开新版本。请勿覆盖 Electron 的安装目录。程序改名后仍使用原有的用户数据目录。
+
+`Ctrl+K` 的功能页提供「检查更新」。它检查 GitHub Releases 中带有原生 Windows 压缩包的较新正式版本，并打开对应发布页。它会跳过草稿和预发布，不会自动下载安装。[发布工作流](../../.github/workflows/release.yml) 目前只为 Windows 构建 Electron 安装器。
 
 | 构建选项 | 输出目录 | 使用条件 |
 | --- | --- | --- |
