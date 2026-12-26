@@ -209,7 +209,7 @@ internal sealed partial class MainWindow
                 shelf == lib.Cloud ? Symbols.Cloud : Symbols.Playlist;
             var icon = Symbols.Icon(glyph, art * .44);
             icon.Opacity = .65;
-            var image = new Grid { Height = art, Width = art, CornerRadius = new(16), Background = Tone(.09) };
+            var image = new Grid { Height = art, Width = art, CornerRadius = new(16) };
             image.Children.Add(icon);
             if (shelf.IsPlaylist && shelf.Songs.FirstOrDefault()?.Cover is { Length: > 0 } path)
                 image.Loaded += (_, _) => { if (panelLife != null) LoadThumbnail(image, path, null, panelLife.Token); };

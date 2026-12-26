@@ -132,7 +132,7 @@ internal sealed partial class Scene
         DrawButtons(ds);
         Slider(ds, VolumeTrack, P.Muted ? 0 : P.Volume, true, l.Portrait, true);
         if (l.Portrait)
-            symbols.Draw(ds, Symbols.VolumeUp, new(VolumeTrack.Right + 4, VolumeTrack.Top, 34, 44), 28, White(.78));
+            symbols.Draw(ds, Symbols.VolumeUp, new(VolumeTrack.Right + 4, VolumeTrack.Top, 34, 44), 23, White(.86));
     }
     private void DrawButtons(CanvasDrawingSession ds)
     {
@@ -142,7 +142,6 @@ internal sealed partial class Scene
             float x = r.MidX(), y = r.MidY();
             bool big = Focus.Open && l.Portrait;
             bool lens = Focus.Open && !big;
-            if (!lens && r.Contains(Pointer)) ds.FillCircle(x, y, Min(r.W(), r.H()) * .49f, Ink(light, .13));
             var color = !big && key == "mode" ? P.Mode == PlaybackMode.Order ?
                 Ink(light, .64) : Blue : Ink(light, .93);
             string glyph = key switch
@@ -154,17 +153,18 @@ internal sealed partial class Scene
                     _ => Symbols.Repeat
                 },
                 "mute" => P.Muted || P.Volume <= 0 ? Symbols.Muted : big ? Symbols.VolumeDown : Symbols.VolumeUp,
-                "previous" => Symbols.Previous,
-                "next" => Symbols.Next,
-                _ => player.Pending ? Symbols.Working : player.Playing ? Symbols.Pause : Symbols.Play
+                "previous" => big ? Symbols.Rewind : Symbols.Previous,
+                "next" => big ? Symbols.Forward : Symbols.Next,
+                _ => player.ShowLoading ? Symbols.Working : player.Playing || player.Pending ? Symbols.Pause : Symbols.Play
             };
             float size = key switch
             {
-                "mode" => big ? 26 : lens ? 22 * l.Scale : 20,
-                "mute" => big ? 26 : lens ? 24 * l.Scale : 22,
-                "play" => big ? 58 : lens ? 34 * l.Scale : 30,
-                _ => big ? 42 : lens ? 26 * l.Scale : 24
+                "mode" => big ? 21 : lens ? 18 * l.Scale : 15,
+                "mute" => big ? 20 : lens ? 19 * l.Scale : 17,
+                "play" => big ? 47 : lens ? 20 * l.Scale : 16,
+                _ => big ? 34 : lens ? 16 * l.Scale : 15
             };
+            if (glyph == Symbols.Working) size *= 1.15f;
             var transform = ds.Transform;
             if (glyph == Symbols.Working && !Reduced)
             {

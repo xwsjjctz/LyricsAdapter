@@ -140,18 +140,14 @@ internal sealed partial class Scene : IDisposable
             float radius = Switching ? 28 : 22;
             if (!Reduced) fx.Pointer = PanelPointer;
             fx.Glass(ds, output, Panel, radius, Switching ? Material.Switcher : Material.Sheet, P.Light, PanelOpacity);
-            if (Sheet == SheetKind.Settings)
+            if (Sheet == SheetKind.Settings && navigation.Width > 0)
             {
-                // Keep the two secondary lenses locked to the moving XAML header.
+                // Keep the segmented lens locked to the moving XAML header.
                 Rect Place(Rect local) => new(Panel.X + local.X * PanelScale, Panel.Y + local.Y * PanelScale,
                     local.Width * PanelScale, local.Height * PanelScale);
-                fx.Glass(ds, output, Place(new(13, 12, 28, 28)), 14 * PanelScale, Material.Navigation, P.Light, PanelOpacity);
-                if (navigation.Width > 0)
-                {
-                    NeedsFrame |= !Reduced && now < tabStart + .22;
-                    fx.Glass(ds, output, Place(navigation), 14 * PanelScale, Material.Navigation, P.Light,
-                        PanelOpacity, segment: Place(ActiveTab(now)));
-                }
+                NeedsFrame |= !Reduced && now < tabStart + .22;
+                fx.Glass(ds, output, Place(navigation), 14 * PanelScale, Material.Navigation, P.Light,
+                    PanelOpacity, segment: Place(ActiveTab(now)));
             }
         }
         if (now < StatusUntil && Status.Length > 0)

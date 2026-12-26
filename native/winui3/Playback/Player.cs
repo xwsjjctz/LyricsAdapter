@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using LyricsAdapter.Core;
 using Microsoft.UI.Dispatching;
+using System.Diagnostics;
 using Windows.Media;
 using Windows.Media.Core;
 using Windows.Media.Playback;
@@ -12,16 +13,21 @@ namespace LyricsAdapter.WinUI.Playback;
 internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
 {
     private MediaPlayer? media;
+    private Action? disconnect;
     private MediaSource? source;
     private IRandomAccessStream? stream;
     private CancellationTokenSource? loading, captionLoad;
     private bool ready, intent;
+    private long pendingSince;
     private double length;
     private int epoch;
     private readonly AudioLevel meter = new();
     public float Level(float dt) => meter.Read(Playing, dt);
     public bool Playing => intent && ready;
     public bool Pending => intent && !ready;
+    // A tap during opening still means pause. Reserve the spinner for a
+    // noticeable wait, without delaying media preparation or playback.
+    public bool ShowLoading => Pending && Stopwatch.GetElapsedTime(pendingSince).TotalMilliseconds >= 400;
     public event Action? Changed;
     public event Action<string>? Error;
     public Func<Song, CancellationToken, Task<(IRandomAccessStream Stream, string Mime)>>? OpenRemote { get; set; }
@@ -88,6 +94,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
     public void Resume()
     {
         if (library.Current == null) return;
+        if (!intent && !ready) pendingSince = Stopwatch.GetTimestamp();
         intent = true;
         if (ready) media!.Play();
         else if (loading == null) Prepare();
@@ -96,7 +103,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
     public void Play(Shelf shelf, Song song, IEnumerable<Song>? queue = null, bool autoplay = true)
     {
         Tick();
-        Release();
+        Release(autoplay && ready && library.Current?.Source == Origin.Local && song.Source == Origin.Local);
         library.Select(shelf, song, queue);
         RefreshLyrics();
         if (autoplay) Resume();
@@ -135,7 +142,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
         library.Options.Mode = (PlaybackMode)(((int)library.Options.Mode + 1) % 3);
         Changed?.Invoke();
     }
-    private void Release()
+    private void Release(bool reuse = false)
     {
         epoch++;
         loading?.Cancel();
@@ -145,10 +152,15 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
         length = 0;
         if (media != null)
         {
+            disconnect?.Invoke();
+            disconnect = null;
             media.Pause();
             media.Source = null;
-            media.Dispose();
-            media = null;
+            if (!reuse)
+            {
+                media.Dispose();
+                media = null;
+            }
         }
         source?.Dispose();
         source = null;
@@ -163,21 +175,46 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
         Changed?.Invoke();
     }
 
-    // A new player per source makes late MediaOpened / Ended events harmless.
-    private async void Prepare()
+    // Reuse only a fully opened local session. In-flight and network sources
+    // keep their own player. Invalidate queued callbacks before detaching.
+    private async void Prepare(bool useStorageFile = false)
     {
         if (library.Current is not { } track) return;
         var gen = ++epoch;
+        bool direct = false;
         loading = new();
         var ct = loading.Token;
         void Post(Action action) => ui.TryEnqueue(() => { if (gen == epoch) action(); });
+        void OpenFailed(Exception? error)
+        {
+            if (!direct || ready) { Fail(error); return; }
+            // Some decoders require an actual StorageFile. Retry once without
+            // changing the selection, pending seek or a pause during loading.
+            bool play = intent;
+            Release();
+            intent = play;
+            Prepare(useStorageFile: true);
+        }
         try
         {
             if (track.Source == Origin.Local)
             {
-                var file = await StorageFile.GetFileFromPathAsync(track.FilePath);
-                if (ct.IsCancellationRequested) return;
-                source = MediaSource.CreateFromStorageFile(file);
+                // Bypass shell file activation only for a lossless drive path.
+                // Leave UNC, device paths and unusual names on the old route.
+                string path = track.FilePath;
+                if (!useStorageFile && path is [_, ':', ..] && Path.IsPathFullyQualified(path) &&
+                    Uri.TryCreate(path, UriKind.Absolute, out var fileUri) && fileUri.IsFile &&
+                    string.Equals(fileUri.LocalPath, path, StringComparison.Ordinal))
+                {
+                    direct = true;
+                    source = MediaSource.CreateFromUri(fileUri);
+                }
+                else
+                {
+                    var file = await StorageFile.GetFileFromPathAsync(path);
+                    if (ct.IsCancellationRequested) return;
+                    source = MediaSource.CreateFromStorageFile(file);
+                }
             }
             else
             {
@@ -187,9 +224,11 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
                 stream = result.Stream;
                 source = MediaSource.CreateFromStream(stream, result.Mime);
             }
-            var m = media = new MediaPlayer { AutoPlay = false, Volume = library.Options.Gain, AudioCategory = MediaPlayerAudioCategory.Media };
-            m.MediaOpened += (_, _) => Post(() =>
+            var m = media ??= new MediaPlayer { AutoPlay = false, AudioCategory = MediaPlayerAudioCategory.Media };
+            m.Volume = library.Options.Gain;
+            void Opened(MediaPlayer sender, object args) => Post(() =>
             {
+                if (ready) return;
                 ready = true;
                 length = m.PlaybackSession.NaturalDuration.TotalSeconds;
                 if (track.Source != Origin.Local && length > 0 && library.Current is { } current)
@@ -199,15 +238,36 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
                 if (intent) m.Play();
                 Changed?.Invoke();
             });
-            m.MediaFailed += (_, e) => { var error = e.ExtendedErrorCode; Post(() => Fail(error)); };
-            m.MediaEnded += (_, _) => Post(() => Step(1, true));
+            void Failed(MediaPlayer sender, MediaPlayerFailedEventArgs e)
+            {
+                var error = e.ExtendedErrorCode;
+                Post(() => OpenFailed(error));
+            }
+            void Ended(MediaPlayer sender, object args) => Post(() => { if (ready) Step(1, true); });
+            m.MediaOpened += Opened;
+            m.MediaFailed += Failed;
+            m.MediaEnded += Ended;
             var commands = m.CommandManager;
             commands.NextBehavior.EnablingRule = MediaCommandEnablingRule.Always;
             commands.PreviousBehavior.EnablingRule = MediaCommandEnablingRule.Always;
-            commands.NextReceived += (_, e) => { e.Handled = true; Post(() => Step(1)); };
-            commands.PreviousReceived += (_, e) => { e.Handled = true; Post(() => Step(-1)); };
-            commands.PlayReceived += (_, e) => { e.Handled = true; Post(Resume); };
-            commands.PauseReceived += (_, e) => { e.Handled = true; Post(Pause); };
+            void Next(MediaPlaybackCommandManager sender, MediaPlaybackCommandManagerNextReceivedEventArgs e) { e.Handled = true; Post(() => Step(1)); }
+            void Previous(MediaPlaybackCommandManager sender, MediaPlaybackCommandManagerPreviousReceivedEventArgs e) { e.Handled = true; Post(() => Step(-1)); }
+            void Start(MediaPlaybackCommandManager sender, MediaPlaybackCommandManagerPlayReceivedEventArgs e) { e.Handled = true; Post(Resume); }
+            void Stop(MediaPlaybackCommandManager sender, MediaPlaybackCommandManagerPauseReceivedEventArgs e) { e.Handled = true; Post(Pause); }
+            commands.NextReceived += Next;
+            commands.PreviousReceived += Previous;
+            commands.PlayReceived += Start;
+            commands.PauseReceived += Stop;
+            disconnect = () =>
+            {
+                m.MediaOpened -= Opened;
+                m.MediaFailed -= Failed;
+                m.MediaEnded -= Ended;
+                commands.NextReceived -= Next;
+                commands.PreviousReceived -= Previous;
+                commands.PlayReceived -= Start;
+                commands.PauseReceived -= Stop;
+            };
             var item = new MediaPlaybackItem(source);
             var props = item.GetDisplayProperties();
             props.Type = MediaPlaybackType.Music;
@@ -218,7 +278,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
             item.ApplyDisplayProperties(props);
             m.Source = item;
         }
-        catch (Exception ex) { if (gen == epoch) Fail(ex); }
+        catch (Exception ex) { if (gen == epoch) OpenFailed(ex); }
     }
 
     public void Dispose()

@@ -132,8 +132,8 @@ internal sealed partial class Scene
             && !Selecting)
         {
             LocateArea = Box(l.Width - 38, l.Height - 119, 40, 40);
-            ds.FillCircle(LocateArea.Center(), 20, Rgb(36, 36, 41, .86));
-            symbols.Draw(ds, Symbols.Locate, LocateArea, 21, White());
+            if (!P.List) symbols.Draw(ds, Symbols.Locate, LocateArea.Shift(0, 1), 26, Black(.65));
+            symbols.Draw(ds, Symbols.Locate, LocateArea, 26, Ink(P.List && P.Light));
         }
     }
 
@@ -165,7 +165,6 @@ internal sealed partial class Scene
                 if (s.Songs.Count > 0) ds.Cover(art.Get(s.Songs[0]), new(18, y + 7, 38, 38), 6);
                 else
                 {
-                    ds.FillRoundedRectangle(18, (float)y + 7, 38, 38, 6, 6, Ink(P.Light, .065));
                     symbols.Draw(ds, s == library.Cloud ? Symbols.Cloud : s == library.Online ? Symbols.Online : Symbols.Music,
                         new(18, y + 7, 38, 38), 22, Ink(P.Light, .56));
                 }

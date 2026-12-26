@@ -190,7 +190,7 @@ internal sealed partial class MainWindow
         path.CornerRadius = new(4);
         path.Padding = new(8, 3, 8, 3);
         path.TextChanged += (_, _) => { if (!token.IsCancellationRequested) Pref.DownloadDirectory = path.Text.Trim(); };
-        var choose = SheetButton(Tr("选择下载文件夹", "Choose download folder"), async () =>
+        var choose = BareButton(Tr("选择下载文件夹", "Choose download folder"), async () =>
         {
             try
             {

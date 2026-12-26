@@ -43,11 +43,11 @@ internal sealed partial class MainWindow
         Action<Song> add, CancellationToken token)
     {
         var face = new Grid { Height = 40, Margin = new(0, 2, 0, 2), CornerRadius = new(10), Background = ClearBrush() };
-        var icon = Symbols.Icon(item.Glyph, 18);
+        var icon = Symbols.Icon(item.Glyph, 19);
         icon.Opacity = .78;
         var art = new Grid
         {
-            Width = 28, Height = 28, CornerRadius = new(6), Background = Tone(.06),
+            Width = 28, Height = 28, CornerRadius = new(6),
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left
         };
         art.Children.Add(icon);

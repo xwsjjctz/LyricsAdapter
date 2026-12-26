@@ -17,6 +17,7 @@ internal static class Symbols
     public const string Family = "ms-appx:///Assets/MaterialSymbolsRounded.ttf#Material Symbols Rounded";
     public const string ExpandMore = "\uE5CF", Close = "\uE5CD", Search = "\uEF7A", Settings = "\uE8B8";
     public const string Play = "\uE037", Pause = "\uE034", Previous = "\uE045", Next = "\uE044";
+    public const string Rewind = "\uE020", Forward = "\uE01F";
     public const string VolumeUp = "\uE050", VolumeDown = "\uE04D", Muted = "\uE04F";
     public const string Shuffle = "\uE043", Repeat = "\uE040", RepeatOne = "\uE041";
     public const string Music = "\uE405", Album = "\uE019", Artist = "\uE01A", Cloud = "\uF15C";

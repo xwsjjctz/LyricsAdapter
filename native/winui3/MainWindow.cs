@@ -181,7 +181,7 @@ internal sealed partial class MainWindow : Window
         }
         if (scene.VolumePopup && !scene.EditingVolume && !onSpeaker &&
             !scene.VolumeRect.Contains(scene.Pointer) && now > volumeUntil) { scene.HideVolume(); Invalidate(); }
-        if (scene.NeedsFrame || scene.Due(now) || player.Pending || player.Playing && (Focusing || now - lastFrame >= .032))
+        if (scene.NeedsFrame || scene.Due(now) || player.ShowLoading || player.Playing && (Focusing || now - lastFrame >= .032))
             Invalidate();
     }
     private void Invalidate()
@@ -253,8 +253,8 @@ internal sealed partial class MainWindow : Window
                     MinWidth = 0,
                     MinHeight = 0
                 };
-                button.Resources["ButtonBackgroundPointerOver"] = new SolidColorBrush(White(.08));
-                button.Resources["ButtonBackgroundPressed"] = new SolidColorBrush(White(.19));
+                button.Resources["ButtonBackgroundPointerOver"] = ClearBrush();
+                button.Resources["ButtonBackgroundPressed"] = ClearBrush();
                 button.PointerEntered += (_, _) =>
                 {
                     if (id == "mute" && !Focusing) { onSpeaker = true; ShowVolume(); }
