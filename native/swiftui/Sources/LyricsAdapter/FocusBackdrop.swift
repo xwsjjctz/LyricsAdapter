@@ -16,10 +16,10 @@ struct FocusBackdrop: View {
         Group {
             if player.preferences.flowingBackdrop ?? true {
                 if MelismaFocus.enabled {
-                    // Detach MTKView entirely when occluded. Its own idle policy
-                    // covers pause/crossfade, but not a fully covered window.
-                    if visible && userOpacity > 0 {
-                        MelismaBackdrop(track: track)
+                    // Keep the last Metal frame available for the window's restore
+                    // animation. Removing the view here discards its textures.
+                    if userOpacity > 0 {
+                        MelismaBackdrop(track: track, visible: visible)
                     } else {
                         Color.black
                     }

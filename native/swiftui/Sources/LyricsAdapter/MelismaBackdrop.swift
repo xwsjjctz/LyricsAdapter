@@ -6,10 +6,11 @@ struct MelismaBackdrop: View {
     @Environment(Player.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let track: Track
+    let visible: Bool
     @State private var artwork: CGImage?
 
     var body: some View {
-        let moving = player.focus && player.playing && !reduceMotion
+        let moving = visible && player.focus && player.playing && !reduceMotion
         let config = BackdropConfiguration(flowSpeed: reduceMotion ? 0 : 1,
                                            crossfadeDuration: reduceMotion ? 0 : 1,
                                            preferredFramesPerSecond: 60, pauseWhenIdle: true)
