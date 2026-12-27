@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using Microsoft.Graphics.Canvas;
-using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.UI.Composition;
 using System.Numerics;
 using Windows.Foundation;
@@ -21,16 +20,20 @@ internal sealed partial class LyricStage
         private SurfaceLayer text;
         private SurfaceLayer? subtitle, fadingText, fadingSubtitle;
         public double FadeEnd { get; private set; }
-        private Segment? note;
-        private CanvasCommandList? glyph;
-        private GaussianBlurEffect? glow;
         private readonly Row row;
         private readonly Rect wordBounds;
         private readonly float width, side;
         private readonly float left;
-        private double start;
-        private float target, from, speed;
-        private LyricMotion movement;
+        private readonly record struct Trajectory(LyricMotion Motion, double Start, float From, float Target, float Speed)
+        {
+            public (float Y, float Velocity) At(double now)
+            {
+                var (dy, velocity) = Motion.At(now - Start, From - Target, Speed);
+                return (Target + dy, velocity);
+            }
+            public static Trajectory Rest(float at) => new(LyricMotion.Idle, 0, at, at, 0);
+        }
+        private Trajectory travel, approach;
         private float scale, opacity;
         private bool styling;
         private (float Blur, bool Hover, bool Sweep, bool Reduced, int Time)? painted;
@@ -45,51 +48,70 @@ internal sealed partial class LyricStage
             this.side = side;
             var bounds = row.Text.LayoutBounds;
             float margin = Max(18, row.Size * .6f);
-            wordBounds = new(bounds.X - margin, -margin, bounds.Width + margin * 2, row.TextHeight + margin * 2);
+            wordBounds = new(row.TextX + bounds.X - margin, -margin, bounds.Width + margin * 2, row.TextHeight + margin * 2);
             group = host.Group(parent);
             group.CenterPoint = new(row.Line.Right ? width : 0, row.Height / 2, 0);
             group.Offset = new(x, row.Offset, 0);
-            target = row.Offset;
+            travel = Trajectory.Rest(row.Offset);
             text = new(host, group);
         }
 
         public bool Contains(Point p, double time) => new Rect(left - side, Y(time) - row.Gap / 2,
             width + 2 * side, row.Height + row.Gap).Contains(p);
-        public double MovingUntil => start + movement.SettleTime;
-        public float Y(double now) => target + movement.At(now - start, from - target, speed).Offset;
+        public double MovingUntil => travel.Start + travel.Motion.SettleTime;
+        private Trajectory Current(double time) => time < travel.Start ? approach : travel;
+        public float Y(double now) => Current(now).At(now).Y;
 
         public void Move(double now, float top, bool jump, LyricMotion motion, double delay)
         {
-            var (offset, velocity) = movement.At(now - start, from - target, speed);
-            row.Offset = target + offset;
-            row.Velocity = velocity;
+            var current = Current(now);
+            (row.Offset, row.Velocity) = current.At(now);
             if (jump)
             {
-                if (movement.Omega > 0) LyricMotion.Snap(group, nameof(group.Offset), new(left, top, 0));
-                else if (target != top) group.Offset = new(left, top, 0);
-                target = row.Offset = top;
+                if (travel.Motion.Omega > 0) LyricMotion.Snap(group, nameof(group.Offset), new(left, top, 0));
+                else if (travel.Target != top) group.Offset = new(left, top, 0);
+                row.Offset = top;
                 row.Velocity = 0;
-                movement = LyricMotion.Idle;
-                start = 0;
+                travel = Trajectory.Rest(top);
                 return;
             }
-            if (target == top) return;
-            // A quick second cue or scroll wheel event inherits velocity.
-            // Delaying a moving row would freeze it in the middle of a word.
-            if (Abs(velocity) > 2 || Abs(offset) > .3f) delay = 0;
-            from = row.Offset;
-            speed = velocity;
-            target = top;
-            movement = motion;
-            start = now + delay;
+            if (travel.Target == top) return;
+            // Never push an already queued row further into the future when
+            // several cues are shorter than the delay to the viewport bottom.
+            if (travel.Start > now) delay = Min(delay, travel.Start - now);
+            approach = current;
+            var (from, speed) = approach.At(now + delay);
+            travel = new(motion, now + delay, from, top, speed);
+            if (delay > .001 && (Abs(row.Velocity) > 2 || Abs(from - row.Offset) > .25f))
+            {
+                ContinueMotion(now);
+                return;
+            }
             using var spring = motion.Spring(group.Compositor, delay);
             spring.InitialValue = new Vector3(left, from, 0);
             spring.InitialVelocity = new(0, speed, 0);
-            spring.FinalValue = new Vector3(left, target, 0);
+            spring.FinalValue = new Vector3(left, top, 0);
             group.StartAnimation(nameof(group.Offset), spring);
         }
 
-        public void Style(float size, float alpha, bool jump, LyricMotion motion, double delay)
+        // A delayed system spring holds its initial value. When a second cue
+        // interrupts a moving row, submit the outgoing and incoming paths as
+        // one animation instead. Composition interpolates on the display clock.
+        private void ContinueMotion(double now)
+        {
+            var c = group.Compositor;
+            using var path = c.CreateVector3KeyFrameAnimation();
+            using var linear = c.CreateLinearEasingFunction();
+            double duration = MovingUntil - now;
+            path.Duration = TimeSpan.FromSeconds(duration);
+            void Sample(double t) => path.InsertKeyFrame((float)((t - now) / duration), new(left, Y(t), 0), linear);
+            for (double t = now; t < travel.Start; t += .016) Sample(t);
+            for (double t = travel.Start; t < MovingUntil; t += t - travel.Start < .3 ? .016 : .04) Sample(t);
+            path.InsertKeyFrame(1, new(left, travel.Target, 0), linear);
+            group.StartAnimation(nameof(group.Offset), path);
+        }
+
+        public void Style(float size, float alpha, bool jump)
         {
             if (scale == size && opacity == alpha && (!jump || !styling)) return;
             var c = group.Compositor;
@@ -107,10 +129,10 @@ internal sealed partial class LyricStage
             else
             {
                 styling = true;
-                using var ease = c.CreateCubicBezierEasingFunction(new(.15f, .68f), new(.33f, 1));
+                using var ease = c.CreateCubicBezierEasingFunction(new(.25f, .1f), new(.25f, 1));
                 if (scale != size)
                 {
-                    using var animation = motion.Spring(c, delay);
+                    using var animation = LyricMotion.Scale.Spring(c, 0);
                     animation.FinalValue = new Vector3(size, size, 1);
                     group.StartAnimation(nameof(group.Scale), animation);
                 }
@@ -118,7 +140,7 @@ internal sealed partial class LyricStage
                 {
                     using var fade = c.CreateScalarKeyFrameAnimation();
                     fade.InsertKeyFrame(1, alpha, ease);
-                    fade.Duration = TimeSpan.FromSeconds(alpha > opacity ? .21 : .37);
+                    fade.Duration = TimeSpan.FromSeconds(.4);
                     group.StartAnimation(nameof(Visual.Opacity), fade);
                 }
             }
@@ -131,8 +153,9 @@ internal sealed partial class LyricStage
             if (fadingText != null && (jump || hover || now >= FadeEnd)) EndFade();
             var key = (blur, hover, sweep, reduced, sweep ? ms : 0);
             if (painted == key) return;
-            bool blend = !jump && !hover && painted is { } previous &&
-                !previous.Hover && (previous.Blur == 0) != (blur == 0);
+            bool leaving = painted is { Sweep: true } && !sweep;
+            bool blend = !jump && !hover && painted is { } previous && !previous.Hover &&
+                ((previous.Blur == 0) != (blur == 0) || previous.Sweep != sweep);
             if (blend)
             {
                 EndFade();
@@ -142,15 +165,15 @@ internal sealed partial class LyricStage
                 subtitle = null;
             }
             painted = key;
-            if (!sweep) ReleaseGlow();
+            if (!sweep) row.DropWords();
             RenderStats.Current?.Row(sweep);
             Paint(blur, hover, sweep, reduced, ms);
             if (!blend) return;
 
             // Crossfade the two cached textures on the compositor. The old
             // line remains legible briefly, with no per-frame Gaussian pass.
-            double hold = blur > 0 ? .16 : 0;
-            double duration = blur > 0 ? .38 : .18;
+            double hold = blur > 0 ? .06 : 0;
+            double duration = blur > 0 ? .34 : .28;
             FadeEnd = now + hold + duration;
             using var easing = host.Compositor.CreateCubicBezierEasingFunction(new(.17f, .52f), new(.32f, 1));
             using var fade = host.Compositor.CreateScalarKeyFrameAnimation();
@@ -162,6 +185,16 @@ internal sealed partial class LyricStage
                 if (hold > 0) fade.InsertKeyFrame((float)(hold / (hold + duration)), from);
                 fade.InsertKeyFrame(1, to, easing);
                 layer.Visual.StartAnimation(nameof(Visual.Opacity), fade);
+            }
+            if (leaving && !reduced)
+            {
+                // The outgoing texture is frozen. Settle lifted letters back
+                // to their baseline while the incoming blurred text appears.
+                using var settle = host.Compositor.CreateVector3KeyFrameAnimation();
+                var previousText = fadingText!.Visual;
+                settle.InsertKeyFrame(1, previousText.Offset + new Vector3(0, row.Size * .05f, 0), easing);
+                settle.Duration = fade.Duration;
+                previousText.StartAnimation(nameof(Visual.Offset), settle);
             }
             Animate(fadingText, 1, 0);
             Animate(fadingSubtitle, 1, 0);
@@ -196,10 +229,10 @@ internal sealed partial class LyricStage
                     subtitle = new(host, group);
                     using var translation = subtitle.Begin(new(-padX, row.TextHeight - padY,
                         width + padX * 2, row.Height - row.TextHeight + padY * 2));
-                    translation.DrawTextLayout(row.Translation, 0, row.TextHeight, White(.75));
+                    DrawTranslation(translation, row, .96f);
                 }
                 using var words = text.Begin(wordBounds);
-                DrawLine(words, row, width, 1, ms, true, reduced, includeTranslation: false);
+                DrawLine(words, row, 1, ms, true, reduced, includeTranslation: false);
                 return;
             }
             subtitle?.Dispose(); subtitle = null;
@@ -210,33 +243,8 @@ internal sealed partial class LyricStage
             PaintLine(ds, row, width, 1, ms, sweep, reduced, blur);
         }
 
-        public void DrawGlow(CanvasDrawingSession ds, Segment token, float lift, float emphasis)
-        {
-            float radius = row.Size * .16f;
-            if (note != token)
-            {
-                ReleaseGlow();
-                note = token;
-                glyph = new(ds);
-                using (var draw = glyph.CreateDrawingSession())
-                using (var mask = draw.CreateLayer(1, token.Box))
-                    draw.DrawTextLayout(row.Text, 0, 0, White(.87));
-                glow = new() { Source = glyph, BlurAmount = radius, CacheOutput = true };
-            }
-            var source = token.Box.Inset(-Ceiling(radius * 3 + 1));
-            ds.DrawImage(glow, source.X(), source.Y() + lift, source, emphasis);
-        }
-
-        private void ReleaseGlow()
-        {
-            note = null;
-            glow?.Dispose(); glow = null;
-            glyph?.Dispose(); glyph = null;
-        }
-
         public void Dispose()
         {
-            ReleaseGlow();
             EndFade();
             subtitle?.Dispose();
             text.Dispose();

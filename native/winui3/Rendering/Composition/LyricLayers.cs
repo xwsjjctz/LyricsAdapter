@@ -11,6 +11,7 @@ internal sealed partial class LyricStage
 {
     private LyricViewport? viewport;
     private Frame lastFrame;
+    private LyricInterlude? interlude;
     public double NextWake { get; private set; }
     private double motionUntil;
     public bool Moving(double time) => time < motionUntil;
@@ -21,7 +22,7 @@ internal sealed partial class LyricStage
     {
         NextWake = double.PositiveInfinity;
         motionUntil = 0;
-        if (!Prepare(metrics, layout, doc, prefs, position, seek, clockReady, reduced, now, dt, true, out var frame))
+        if (!Prepare(metrics, layout, doc, prefs, position, seek, playing, clockReady, reduced, now, dt, true, out var frame))
         {
             ReleaseLayers();
             return;
@@ -32,9 +33,18 @@ internal sealed partial class LyricStage
         viewport ??= new(host, view);
         viewport.Fade(layout, reveal, controls);
         if (Browsing) NextWake = followAt;
-        int next = firstRow + active + 1;
-        int due = next < doc.Lines.Length ? doc.Lines[next].Start : int.MaxValue;
-        due = Min(due, checkLeadAt);
+        int due = timeline.Next(firstRow + active);
+        if (focusEnd > position) due = Min(due, focusEnd);
+        if (interlude != null && (rest is not { } cue || !interlude.Matches(cue, rate, seek, position)))
+        {
+            interlude.Dispose();
+            interlude = null;
+        }
+        if (rest is { } gap)
+        {
+            due = Min(due, gap.End);
+            interlude ??= new(host, viewport.Rows, gap, position, rate, seek);
+        }
         var motion = Browsing ? LyricMotion.Browse : followMotion;
         float x = view.X() + padding;
         float side = prefs.FontSize * .32f;
@@ -44,9 +54,8 @@ internal sealed partial class LyricStage
         {
             var row = rows[i];
             float target = top + row.Top;
-            bool hot = i == active || i < active && position < row.Line.End;
-            if (hot && i < active) due = Min(due, row.Line.End);
-            float scale = hot || Browsing ? 1 : row.Line.Backing && playing ? .75f : .97f;
+            bool hot = row.Hot;
+            float scale = ScaleAt(row, playing);
             bool outside = target > view.Bottom + 160 || target + row.Height < view.Y - 160;
             if (outside && (jump || row.Visual == null || row.Visual.Y(now) > view.Bottom + 24 ||
                 row.Visual.Y(now) + row.Height < view.Y - 24))
@@ -57,38 +66,28 @@ internal sealed partial class LyricStage
                 continue;
             }
 
-            double delay = Max(0, changedAt + motion.Delay(i - lead) - now);
+            double delay = Browsing ? 0 : Max(0, changedAt + row.Delay - now);
             bool snap = jump || Abs(row.Offset - target) > 2 * view.Height;
             if (snap) row.Offset = target;
             var visual = row.Visual ??= new(host, viewport.Rows, row, width, side, x);
             visual.Move(now, target, snap, motion, delay);
             motionUntil = Max(motionUntil, visual.MovingUntil);
             var area = new Rect(x - side, row.Offset - row.Gap / 2, width + 2 * side, row.Height + row.Gap);
-            hits.Add((area, row.Line.Start));
-            bool hover = !highlighted && view.Contains(cursor) && area.Contains(cursor);
+            if (!row.Collapsed) hits.Add((area, row.Line.Start));
+            bool hover = !row.Collapsed && !highlighted && view.Contains(cursor) && area.Contains(cursor);
             highlighted |= hover;
-            float blur = prefs.BlurLines && !Browsing && !hover && !hot ? BlurAt(i) : 0;
+            float blur = prefs.BlurLines && !Browsing && !hover && !hot && !row.Collapsed ? BlurAt(row, layout) : 0;
             row.Light = hot ? 1 : 0;
-            float alpha = hot ? .96f : .96f * (hover ? .92f : Browsing ? .72f : .37f);
             bool sweep = prefs.WordSync && hot && row.Line.Words.Length > 0;
             int sample = 0;
-            if (sweep)
+            if (sweep && row.Words(metrics) is { } words)
             {
-                bool moving = false;
-                foreach (var word in row.Line.Words)
-                {
-                    if (word.End <= word.Start) continue;
-                    if (word.Start > position) due = Min(due, word.Start);
-                    else if (position < word.End) moving = true;
-                    else sample = Max(sample, word.End);
-                }
-                if (moving)
-                {
-                    sample = position;
-                    Animating |= rate > 0;
-                }
+                sample = words.Sample(position, reduced, ref due, out bool moving);
+                Animating |= moving && rate > 0;
             }
-            visual.Style(scale, sweep ? 1 : alpha, snap, motion, delay);
+            else sweep = false;
+            float alpha = Opacity(row, hover, playing);
+            visual.Style(scale, sweep ? alpha / .96f : alpha, snap);
             visual.Draw(blur, hover, sweep, reduced, sample, now, snap);
             releaseAt = Max(releaseAt, visual.FadeEnd);
         }
@@ -110,6 +109,8 @@ internal sealed partial class LyricStage
     {
         if (viewport == null) return;
         foreach (var row in rows) row.ReleaseVisual();
+        interlude?.Dispose();
+        interlude = null;
         viewport.Dispose();
         viewport = null;
         motionUntil = 0;

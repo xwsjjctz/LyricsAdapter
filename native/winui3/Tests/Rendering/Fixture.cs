@@ -3,6 +3,8 @@
 using LyricsAdapter.Core;
 using LyricsAdapter.WinUI.Playback;
 using LyricsAdapter.WinUI.Rendering;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Text;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Hosting;
@@ -23,8 +25,27 @@ internal sealed partial class MainWindow
         string file = Path.Combine(AppContext.BaseDirectory, "render-fixture.m4a");
         int[] starts = [0, 400, 800, 1400, 2500, 5700, 6150, 6600, 7500, 8900, 10000];
         bool cadence = Flag("--cadence");
+        bool accents = Flag("--accents");
         var captions = Enumerable.Range(0, cadence ? 120 : 40).Select(i =>
         {
+            if (accents)
+            {
+                int t = i / 4 * 20000;
+                return (i % 4) switch
+                {
+                    0 => new Line(t, t + 4000, "逐字预览 Light", [
+                        new(t, t + 400, "逐字"), new(t + 400, t + 800, "预览 "),
+                        new(t + 800, t + 1600, "Li"), new(t + 1600, t + 4000, "ght")], Translation: "Short syllables and sustain"),
+                    1 => new Line(t + 4000, t + 8000, "字形测试  长音", [
+                        new(t + 4000, t + 4800, "字形测试  "), new(t + 4800, t + 5400, "长"),
+                        new(t + 5400, t + 8000, "音")], Translation: "Last note"),
+                    2 => new Line(t + 8000, t + 12000, "换行预览 office cafe\u0301 descenders gyp", [
+                        new(t + 8000, t + 8800, "换行预览 "), new(t + 8800, t + 10200, "office "),
+                        new(t + 10200, t + 10800, "cafe\u0301 "), new(t + 10800, t + 12000, "descenders gyp")]),
+                    _ => new Line(t + 18000, t + 20000, "时钟   间隔", [
+                        new(t + 18000, t + 18400, "时钟   "), new(t + 19500, t + 20000, "间隔")])
+                };
+            }
             if (cadence)
             {
                 int j = i % 10, at = i / 10 * 10000 + starts[j];
@@ -56,11 +77,18 @@ internal sealed partial class MainWindow
                 Artwork.Asset(i % 2 == 0 ? "default.webp" : "wall-background.jpg")) { CachedLyrics = captions });
         }
         fixture.Select(fixture.Local, fixture.Local.Songs[4]);
+        // A fixed caption clock makes screenshots reproducible, including in
+        // the middle of overlapping lifts. This switch is preview-only.
+        var sample = Environment.GetCommandLineArgs().FirstOrDefault(x => x.StartsWith("--at-ms=", StringComparison.Ordinal));
+        if (Flag("--paused") && sample != null && int.TryParse(sample.AsSpan(8), out int ms))
+            fixture.Active.Position = Math.Clamp(ms, 0, 119999) / 1000d;
         return fixture;
     }
 
     private async void RunFixture()
     {
+        string? playbackError = null;
+        player.Error += message => playbackError = message;
         if (!Flag("--paused")) player.Resume();
         if (Flag("--interactive")) return;
         if (Flag("--exercise"))
@@ -85,7 +113,15 @@ internal sealed partial class MainWindow
             (Flag("--paused") || player.Rate > 0);
         while (!closed && !Ready() && Now < until) await Task.Delay(40);
         if (closed) return;
-        if (!Ready()) { Environment.ExitCode = 4; Close(); return; }
+        if (!Ready())
+        {
+            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, $"startup-{Environment.ProcessId}.log"),
+                $"startup={scene?.StartupOpacity} lines={player.Captions.Lines.Length} pending={player.Pending} " +
+                $"playing={player.Playing} rate={player.Rate} position={player.Position} error={playbackError}");
+            Environment.ExitCode = 4;
+            Close();
+            return;
+        }
         using var process = Process.GetCurrentProcess();
         string marker = $"ready-{process.Id}-{process.StartTime.ToFileTimeUtc()}.txt";
         File.WriteAllText(Path.Combine(AppContext.BaseDirectory, marker), Now.ToString("F3", CultureInfo.InvariantCulture));
@@ -131,6 +167,43 @@ internal sealed partial class MainWindow
         }
     }
 
+    private static void CheckWordRendering()
+    {
+        var device = CanvasDevice.GetSharedDevice();
+        using var surface = new CanvasRenderTarget(device, 280, 230, 144);
+        using var format = new CanvasTextFormat { FontFamily = "Calibri", FontSize = 38 };
+        var line = new Line(0, 6500, "office 音 مرحبا", [
+            new(0, 250, " of"), new(250, 500, "f"), new(500, 750, "ice "),
+            new(3000, 5000, "音 "), new(5500, 6500, "مرحبا")]);
+        using var layout = new CanvasTextLayout(surface, line.Text, format, 164, 0);
+        using var sweep = WordSweep.Create(surface, line, layout, 38) ?? throw new InvalidOperationException("No glyphs");
+        if (layout.LineCount < 2 || sweep.Front(225) >= sweep.Front(375) ||
+            sweep.Front(375) >= sweep.Front(525) || sweep.Front(800) != sweep.Front(2800))
+            throw new InvalidOperationException("Wrapped and joined syllable sweep");
+
+        int due = int.MaxValue;
+        if (sweep.Sample(2100, false, ref due, out var moving) != 1500 || moving || due != 2600)
+            throw new InvalidOperationException("Idle interval before long-note lift");
+        due = int.MaxValue;
+        if (sweep.Sample(2700, true, ref due, out moving) != 750 || moving || due != 3000)
+            throw new InvalidOperationException("Reduced motion anticipated a word");
+        byte[] Paint(int time, bool reduced)
+        {
+            using (var draw = surface.CreateDrawingSession())
+            {
+                draw.Clear(Microsoft.UI.Colors.Transparent);
+                sweep.Draw(draw, time, reduced);
+            }
+            return surface.GetPixelBytes();
+        }
+        var mid = Paint(4020, false);
+        var flat = Paint(4020, true);
+        var rtl = Paint(6070, false);
+        if (!mid.Any(b => b != 0) || mid.SequenceEqual(flat) || mid.SequenceEqual(rtl) ||
+            !mid.SequenceEqual(Paint(4020, false)))
+            throw new InvalidOperationException("Repeatable long-note and RTL rendering after seek");
+    }
+
     private async Task Exercise()
     {
         static void Check(bool pass, string step)
@@ -144,6 +217,7 @@ internal sealed partial class MainWindow
             Check(!closed && ready(), step);
         }
         var sync = new PlaybackClock();
+        CheckWordRendering();
         Check(sync.Calibrate(0, 1, 1, 0) && !sync.Calibrate(.6, 1.62, 1, 0) &&
             sync.Calibrate(1.2, 2, 1, 0), "Clock drift");
         Check(sync.Calibrate(1.3, 2, 0, 0) && !sync.Calibrate(2.3, 2, 0, 0) &&
@@ -157,13 +231,37 @@ internal sealed partial class MainWindow
             new(4000, 4600, "D", []), new(4000, 6600, "E", []),
             new(5300, 7300, "Harmony", [], Backing: true), new(8000, 9000, "F", [])
         ];
-        Check(LyricMotion.Lead(cues, 0, -1, -100) == 0 &&
-            LyricMotion.Lead(cues, 0, 4, 4500) == 3 && LyricMotion.Lead(cues, 0, 4, 4600) == 4 &&
-            LyricMotion.Lead(cues, 2, 3, 7000) == 2 && LyricMotion.Lead(cues, 2, 4, 8000) == 4, "Lead and harmony");
-        var quick = LyricMotion.Follow(cues, 1);
-        var rest = LyricMotion.Follow(cues, 3);
-        Check(quick.Omega > rest.Omega && quick.Delay(1) < rest.Delay(1) &&
-            rest.Delay(-1) == 0 && rest.Delay(1) > rest.Delay(0) && rest.Delay(12) <= .24, "Line cadence");
+        var cuesByTime = new LyricTimeline(cues);
+        Check(cuesByTime.Index(-100) == -1 && cuesByTime.Index(3399) == 2 && cuesByTime.Index(3400) == 3 &&
+            cuesByTime.Index(4500) == 5 && cuesByTime[5].First == 4, "Silence and paired vocals");
+        Check(cuesByTime.Focus(0, 5, 4500, true) == (3, 7300) &&
+            cuesByTime.Focus(0, 5, 4600, true) == (4, 7300) &&
+            cuesByTime.Focus(2, 5, 7000, false) == (3, 7300) &&
+            cuesByTime.Focus(2, 6, 8000, false) == (6, 9000), "Overlapping groups and seek");
+        var breaks = new LyricTimeline([new(0, 1000, "Short", []), new(8000, 10000, "Long", [])]);
+        Check(breaks.Interlude(0, 1000, 999) == default && breaks.Interlude(0, 1000, 4000) == (1000, 7150) &&
+            breaks.Interlude(0, 1000, 7150) == default && breaks.Interlude(1, 10000, 10500) == default, "Interludes");
+        var dots = new LyricInterlude.Dots(36, 590, 810);
+        Check(Math.Abs(dots.Height - 58.3f) < .01f && dots.Point(1).Y == 9 &&
+            dots.Point(2).X - dots.Point(1).X == 31 && dots.HalfWidth == 69, "Interlude padding and pitch");
+        var quick = cuesByTime.Follow(1);
+        var rest = cuesByTime.Follow(3);
+        Check(quick.Omega > rest.Omega && rest.Delay(2, -2) == 0 &&
+            rest.Delay(2, 0) == .1 && rest.Delay(2, 1) > rest.Delay(2, 0) &&
+            rest.Delay(2, 2) < .2 && LyricMotion.Browse.Delay(5, 5) == 0, "Line cadence");
+        var shortWord = new WordMotion(0, 200);
+        Check(shortWord.Last == 1000 && shortWord.At(600, false, false).Y < shortWord.At(200, false, false).Y &&
+            shortWord.At(1000, false, false).Y == -.05f, "Lift outlasts short sweep");
+        var accent = shortWord.Emphasize(1000, 3000, true, 0, 4);
+        var tail = accent with { Index = 3 };
+        Check(accent.First == 0 && accent.At(800, false, false).Y < -.05f &&
+            accent.At(2200, false, false).Scale > tail.At(2200, false, false).Scale &&
+            accent.At(2200, false, false).Glow > 0 && tail.Last > accent.Last &&
+            accent.At(2200, false, true) == new WordPose(0, 0, 1, 0), "Stagger and reduced motion");
+        string sample = "春风 e\u0301 𠀀";
+        var parts = Syllable.Split(new Line(0, 1200, sample, [new(0, 1200, sample)]));
+        Check(parts.Length == 4 && parts[0].End == 300 && parts[1].End == 600 && parts[2].To - parts[2].From == 2 &&
+            parts[3].To == sample.Length && parts[3].End == 1200, "Graphemes and spaces");
         Check(quick.At(0, 120, -10) == (120, -10) &&
             quick.At(.2, 120, 0).Offset < rest.At(.2, 120, 0).Offset &&
             Math.Abs(quick.At(.4, 120, 0).Offset) < 6 && rest.At(rest.SettleTime, 120, 0) == default, "Spring");

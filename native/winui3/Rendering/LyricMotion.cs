@@ -1,54 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-only
-using LyricsAdapter.Core;
 using Microsoft.UI.Composition;
 using System.Numerics;
 using static System.Math;
 
 namespace LyricsAdapter.WinUI.Rendering;
 
-// Playback decides what is sung. The viewport follows the lead voice, even
-// when a more recent backing or parallel line is also being highlighted.
 internal readonly record struct LyricMotion(float Omega, float Damping, double Stagger)
 {
     public static LyricMotion Browse => new(28, 1, 0);
-    public static LyricMotion Return => new(13, 1, 0);
+    public static LyricMotion Return => new(10, 15f / 18, .05);
+    public static LyricMotion Scale => new(MathF.Sqrt(50), 25 / MathF.Sqrt(800), 0);
     public static LyricMotion Idle => new(0, 1, 0);
 
-    public static int Lead(Line[] lines, int first, int latest, int position)
+    // The vertical spring has mass 0.9. Faster consecutive lines increase
+    // stiffness, with critical damping so a new target doesn't ring.
+    public static LyricMotion Follow(int interval)
     {
-        if (latest < 0) return 0;
-        int index = first + latest;
-        int lead = index;
-        // A backing part can outlast its parent. Keep the two together.
-        for (int i = index - 1; i >= first; i--)
-        {
-            var earlier = lines[i];
-            if (earlier.Backing) continue;
-            if (earlier.End > position || lines[lead].Backing && earlier.End >= lines[index].Start)
-                lead = i;
-        }
-        return lead - first;
+        float rapid = MathF.Pow(Clamp((800 - interval) / 700f, 0, 1), .2f);
+        return new(MathF.Sqrt((170 + 50 * rapid) / .9f), 1, .05);
     }
 
-    public static LyricMotion Follow(Line[] lines, int index)
+    // Count rows from the top edge of the viewport, not the start of the
+    // song. Below the anchor each subsequent delay is slightly shorter.
+    public double Delay(int above, int relative)
     {
-        // Tune to the spacing of adjacent lead cues. Short phrases should
-        // settle before the next one. After a rest allow a softer landing.
-        int before = index - 1, after = index + 1;
-        while (before >= 0 && (lines[before].Backing || lines[before].Start == lines[index].Start)) before--;
-        while (after < lines.Length && (lines[after].Backing || lines[after].Start == lines[index].Start)) after++;
-        int interval = Min(before >= 0 ? lines[index].Start - lines[before].Start : int.MaxValue,
-            after < lines.Length ? lines[after].Start - lines[index].Start : int.MaxValue);
-        int gap = before >= 0 ? Max(0, lines[index].Start - lines[before].End) : 0;
-        float fast = Clamp((1550 - interval) / 1100f, 0, 1);
-        float rest = (1 - fast) * Clamp((gap - 180) / 600f, 0, 1);
-        return new(11.6f + .8f * fast - 3.2f * rest, .91f + .04f * fast - .11f * rest,
-            .045 - .025 * fast);
+        if (Stagger == 0) return 0;
+        double steps = relative <= 0 ? Max(0, above + relative)
+            : above + 21 * (1 - Pow(1 / 1.05, relative));
+        return Stagger * steps;
     }
 
-    // Start above the anchor, then propagate down the viewport. Never let
-    // the last visible row fall more than a quarter second behind.
-    public double Delay(int relative) => relative < 0 ? 0 : Min(.24, Stagger * (1 + relative * .92));
     public double SettleTime => Omega <= 0 ? 0 : 11 / (Omega * Damping);
 
     public SpringVector3NaturalMotionAnimation Spring(Compositor compositor, double delay)

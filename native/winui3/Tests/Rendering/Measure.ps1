@@ -2,7 +2,7 @@
 # Windows, .NET 10 and ffmpeg.exe on PATH. Never launch the installed app.
 [CmdletBinding()]
 param(
-    [ValidateSet('Library', 'Wall', 'Marquee', 'Lines', 'Cadence', 'Words', 'Duet', 'Flow', 'Portrait', 'Paused', 'IdleFocus', 'Exercise')]
+    [ValidateSet('Library', 'Wall', 'Marquee', 'Lines', 'Cadence', 'Words', 'Accents', 'Duet', 'Flow', 'Portrait', 'Paused', 'IdleFocus', 'Exercise')]
     [string[]]$Scenes = @('Library', 'Lines', 'Words', 'Flow', 'Exercise'),
     [switch]$Compare,
     [switch]$Gpu
@@ -19,11 +19,12 @@ function Get-EngineTime($counters, [int]$processId) {
 function Measure-Renderer([string]$scene, [bool]$legacy) {
     $flags = @('--preview', '--render-stats')
     if ($legacy) { $flags += '--legacy-render' }
-    if ($scene -in 'Lines','Cadence','Words','Duet','Flow','Portrait','IdleFocus') { $flags += '--focus' }
+    if ($scene -in 'Lines','Cadence','Words','Accents','Duet','Flow','Portrait','IdleFocus') { $flags += '--focus' }
     if ($scene -in 'Flow','Portrait','IdleFocus') { $flags += '--flow' }
     switch ($scene) {
         'Lines' { $flags += '--lines' }
         'Cadence' { $flags += '--lines','--cadence' }
+        'Accents' { $flags += '--accents' }
         'Duet' { $flags += '--duet' }
         'Portrait' { $flags += '--portrait' }
         'Wall' { $flags += '--wall' }
@@ -43,7 +44,11 @@ function Measure-Renderer([string]$scene, [bool]$legacy) {
         while (!(Test-Path -LiteralPath $marker) -and !$app.HasExited -and $wait.Elapsed.TotalSeconds -lt 20) {
             Start-Sleep -Milliseconds 100
         }
-        if ($app.HasExited) { throw "$label exited early ($($app.ExitCode))." }
+        if ($app.HasExited) {
+            $diagnostics = "$folder/startup-$($app.Id).log"
+            if (Test-Path -LiteralPath $diagnostics) { Get-Content -LiteralPath $diagnostics | Write-Warning }
+            throw "$label exited early ($($app.ExitCode))."
+        }
         if (!(Test-Path -LiteralPath $marker)) { throw "$label did not open the test track." }
         Start-Sleep -Seconds 3
         $ready = [double](Get-Content -LiteralPath $marker -Raw)
@@ -99,9 +104,13 @@ function Measure-Renderer([string]$scene, [bool]$legacy) {
     if (!$legacy -and $scene -in 'Flow','Portrait' -and ($report.flow -le 0 -or $report.flow -gt 32)) {
         throw "$label unexpected background cadence."
     }
-    if ($scene -in 'Words','Flow','Portrait','Duet' -and $report.sweeps -le 0) { throw "$label missing word highlights." }
+    if ($scene -in 'Words','Flow','Portrait','Duet','Accents' -and $report.sweeps -le 0) { throw "$label missing word highlights." }
     if ($scene -in 'Words','Flow','Portrait' -and ($stable | Where-Object { [int]$_.sweeps -eq 0 })) {
         throw "$label stopped drawing a continuously sung line."
+    }
+    if (!$legacy -and $scene -eq 'Accents' -and $report.callbacks -gt 0 -and
+        !($stable | Where-Object { [int]$_.sweeps -eq 0 })) {
+        throw "$label kept painting words through the rest."
     }
     if (!$legacy -and $scene -eq 'Duet' -and $report.sweeps -le $report.callbacks) { throw "$label missing overlapping voices." }
     if (!$legacy -and $scene -in 'Paused','IdleFocus' -and $report.callbacks -gt 0) { throw "$label unexpected idle frames." }
