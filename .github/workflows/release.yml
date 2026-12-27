@@ -44,82 +44,15 @@ jobs:
 
   windows:
     needs: prepare
-    runs-on: windows-latest
-    # Release.ps1 calls GitHub's generate-notes endpoint.
     permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Setup Python for node-gyp
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.x'
-
-      - name: Install dependencies
-        run: npm ci
-
-      # Keep native setup/update assets out of electron-builder's latest.yml
-      # and out of the Electron verification and blockmap glob patterns.
-      - name: Setup .NET for LyricsAdapter
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '10.0.405'
-
-      - name: Install font build tool
-        run: python -m pip install uv==0.12.3
-
-      - name: Package Windows native installer and updates
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          WIN_SIGN_PFX: ${{ secrets.WIN_SIGN_PFX }}
-          WIN_SIGN_PASSWORD: ${{ secrets.WIN_SIGN_PASSWORD }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-        run: ./native/winui3/Release.ps1 -Tag $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY
-
-      - name: Build Windows NSIS transition installer
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-          LYRICSADAPTER_TRANSITION: '1'
-        run: npm run electron:build:win -- --publish never
-
-      - name: Report Windows package size
-        run: npm run size:win
-
-      - name: Verify Electron handoff against the native update package
-        shell: pwsh
-        run: ./native/winui3/VerifyTransition.ps1
-
-      - name: Verify release artifacts and update metadata
-        run: npm run release:verify -- win
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-win
-          if-no-files-found: error
-          path: |
-            release/*.exe
-            release/*.exe.blockmap
-            release/latest.yml
-
-      - name: Upload Windows native artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-desktop
-          if-no-files-found: error
-          include-hidden-files: true
-          path: |
-            native/winui3/.artifacts/publish-release/installer/LyricsAdapter-win-x64-Setup.exe
-            native/winui3/.artifacts/publish-release/installer/LyricsAdapter.Desktop-*.nupkg
-            native/winui3/.artifacts/publish-release/installer/releases.win.json
-            native/winui3/.artifacts/publish-release/LyricsAdapter-win-x64.7z
+      contents: read
+      actions: read
+    uses: ./.github/workflows/verify-windows.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    secrets:
+      WIN_SIGN_PFX: ${{ secrets.WIN_SIGN_PFX }}
+      WIN_SIGN_PASSWORD: ${{ secrets.WIN_SIGN_PASSWORD }}
 
   release:
     needs: [prepare, windows]

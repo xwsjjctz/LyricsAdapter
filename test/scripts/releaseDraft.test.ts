@@ -96,7 +96,15 @@ describe('local macOS and hosted Windows release', () => {
     expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
     expect(workflow.on.workflow_dispatch.inputs.draft_id.required).toBe(true);
     expect(source).not.toMatch(/macos-latest|secrets\.(?:SPARKLE_|APPLE_|CSC_)/);
-    expect(workflow.jobs.windows['runs-on']).toBe('windows-latest');
+    const windowsFile = './.github/workflows/verify-windows.yml';
+    expect(workflow.jobs.windows.uses).toBe(windowsFile);
+    expect(workflow.jobs.windows.with).toEqual({ tag: '${{ needs.prepare.outputs.tag }}' });
+    const windows = require('js-yaml').load(fs.readFileSync(windowsFile, 'utf8'));
+    expect(windows.permissions).toEqual({ contents: 'read', actions: 'read' });
+    expect(Object.keys(windows.on.workflow_call.inputs)).toEqual(['tag']);
+    expect(windows.jobs.build['runs-on']).toBe('windows-latest');
+    expect(windows.jobs.upgrade.needs).toContain('build');
+    expect(windows.jobs.upgrade.strategy.matrix.previous).toEqual(['0.7.3', '0.7.4']);
     expect(workflow.jobs.windows.needs).toBe('prepare');
     expect(workflow.jobs.release.needs).toEqual(['prepare', 'windows']);
     expect(workflow.jobs.feed.needs).toContain('release');

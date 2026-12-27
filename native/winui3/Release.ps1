@@ -30,13 +30,10 @@ if ($previous) {
         if ("sha256:$hash" -ne $asset.digest) { throw 'Previous release checksum mismatch.' }
     }
 }
-$notes = gh api "repos/$Repository/releases/generate-notes" -f "tag_name=$Tag" -f "target_commitish=$env:GITHUB_SHA" --jq .body
-if ($LASTEXITCODE) { throw 'Failed to generate native release notes.' }
 $env:GH_TOKEN = $null
-if ($notes) {
-    $options.ReleaseNotes = Join-Path $work 'notes.md'
-    Set-Content -LiteralPath $options.ReleaseNotes -Value $notes -Encoding utf8
-}
+# The build job is read-only. GitHub generates its changelog when staging the draft.
+$notes = "$PSScriptRoot/../../.github/release-notes/$Tag.md"
+if (Test-Path -LiteralPath $notes) { $options.ReleaseNotes = $notes }
 
 # Windows hosted runners are disposable. Select the certificate by thumbprint
 # so neither the password nor the private key appears in vpk command lines.

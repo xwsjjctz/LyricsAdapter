@@ -206,6 +206,7 @@ npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
 ### 构建与发布边界
 
 [Release 工作流](../.github/workflows/release.yml) 只接受手动触发。GitHub 不需要 Apple 证书、公证密码、Sparkle 私钥或个人电脑上的运行器。
+单独演练 Windows 升级时，手动运行 [Verify Windows](../.github/workflows/verify-windows.yml)。它只生成测试产物，不创建草稿、标签或发布版本。
 Windows 原生签名仍使用 `WIN_SIGN_PFX` 和 `WIN_SIGN_PASSWORD`。普通 PR 的 macOS 检查独立运行。
 
 1. 在 Apple Silicon Mac 上使用 `.nvmrc` 指定的 Node、Xcode 和已登录 github.com 的 GitHub CLI。同步更新
@@ -221,7 +222,7 @@ Windows 原生签名仍使用 `WIN_SIGN_PFX` 和 `WIN_SIGN_PASSWORD`。普通 PR
    执行上一步打印的命令，或在 Actions → Release 手动选择同一分支并填写数字草稿 ID。
    命令格式为 `gh workflow run release.yml --ref <分支> -f draft_id=<数字ID>`。
    首次切换前确认所选远端分支已有新版工作流，默认分支也已注册 Release 工作流。
-5. Ubuntu 校验草稿、签名、版本和提交，Windows 构建 WinUI、Velopack 和 Electron 过渡包。
+5. Ubuntu 校验草稿、签名、版本和提交，Windows 调用同一验证流程构建 WinUI、Velopack 和 Electron 过渡包，并分别从 0.7.3 和 0.7.4 实测升级。
    Ubuntu 重新下载并验签 macOS 产物，校验 Windows 安装器和更新文件，上传缺失的 Windows 文件。
    全部远端摘要一致后才公开原草稿，由 GitHub 创建版本标签。独立的 `feed` 作业从公开版本下载 `appcast.xml`，核对发布前记录的摘要，再合并到 `sparkle-feed`，保留正式和预发布两条通道。
 

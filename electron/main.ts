@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog } from 'electron';
 import { logger } from './logger';
 import { transitionToWindows } from './services/windowsTransition';
+import { TransitionProgress } from './services/transitionProgress';
 import {
   createWindow,
   setupAppLifecycle,
@@ -94,10 +95,16 @@ const systemLyricsCoordinator = new SystemLyricsCoordinator(action => {
 
 app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) return;
-  if (await transitionToWindows(settingsStore.getDirectoryPath(), () => userStateRepository.initialize())) {
+  const progress = new TransitionProgress();
+  if (await transitionToWindows(settingsStore.getDirectoryPath(), () => userStateRepository.initialize(),
+    phase => progress.show(phase))) {
+    progress.dispose();
     app.quit();
     return;
   }
+  // Keep a hidden window until the fallback player exists. Closing the last
+  // window earlier would trigger the normal window-all-closed quit handler.
+  progress.hide();
   if (process.platform === 'win32' && app.isPackaged) {
     try {
       const shellIdentityRepair = repairWindowsShellIdentity();
@@ -175,6 +182,7 @@ app.whenReady().then(async () => {
   registerContextMenuHandlers();
 
   await createWindow();
+  progress.dispose();
   registerApplicationMenu(getWindow);
 
   const win = getWindow();
