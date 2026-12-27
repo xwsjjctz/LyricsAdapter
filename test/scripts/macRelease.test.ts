@@ -38,15 +38,6 @@ describe('macOS release prerequisites', () => {
     }
   });
 
-  it('uses the login keychain on the self-hosted Mac', () => {
-    const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'self-hosted' };
-    expect(beforePack.checkMacReleaseCredentials(env)).toEqual({ useKeychainSigning: true, profile: 'LyricsAdapter' });
-    expect(beforePack.checkMacReleaseCredentials({ ...env, APPLE_KEYCHAIN_PROFILE: 'dedicated' }).profile)
-      .toBe('dedicated');
-    expect(() => beforePack.checkMacReleaseCredentials({ ...env, RUNNER_ENVIRONMENT: 'github-hosted' }))
-      .toThrow('CSC_LINK');
-  });
-
   it('never substitutes a keychain for incomplete hosted secrets or partial local credentials', () => {
     const github = { GITHUB_ACTIONS: 'true', APPLE_KEYCHAIN_PROFILE: 'local' };
     expect(() => beforePack.checkMacReleaseCredentials(github)).toThrow('CSC_LINK');

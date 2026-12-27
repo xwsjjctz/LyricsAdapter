@@ -16,7 +16,7 @@ xcrun swift run                  # 或直接从 SwiftPM 运行
 
 可以用 Xcode 打开 `Package.swift`。从 Git 检出时，SwiftPM 按 `Package.resolved` 获取 GRDB.swift、MelismaKit 和 Sparkle。应用内的 `CorrespondingSource.zip` 包含 GRDB.swift 和 MelismaKit 的源码及资源，用它离线构建时会跳过 Sparkle。
 
-本地打包默认使用临时签名，不安装、不公证、不发布。仓库的 [macOS 发布流程](../../.github/workflows/release.yml) 面向 Apple Silicon。启用签名的发布构建还会生成应用内更新所需的文件。
+本地打包默认使用临时签名，不安装、不公证、不发布。仓库的 [macOS 发布流程](../../scripts/buildMacRelease.sh) 面向 Apple Silicon。启用签名的发布构建还会生成应用内更新所需的文件。
 
 在 macOS 26 或以上、使用对应 SDK 和 Swift 6.2 或以上构建时，播放栏、音量浮层、搜索、设置和歌单切换器使用 AppKit 的 `NSGlassEffectView`。较早的系统使用常规材质。开启系统「降低透明度」后使用不透明底色。
 
@@ -54,7 +54,7 @@ QQ 音乐和网易云音乐可从「登录 / Cookie」入口扫码或验证 Cook
 
 正式发布在 Apple Silicon Mac 上使用钥匙串中的 Developer ID、公证配置和 Sparkle 私钥。流程先构建独立的迁移助手和 Electron 恢复版，再把两个 ZIP 的 SHA-256 和 Sparkle 公钥写入主应用。公证后，流程用空数据检查迁移通信，对主应用 ZIP 和本次发版清单分别签名并验签。
 
-专用签名机首次使用时按[Mac 首次配置](../../docs/DEBUGGING.md#mac-首次配置)运行 `npm run runner:mac`。配置后由 Windows 触发双端构建，Mac 自动检出指定提交并使用本机钥匙串完成签名和公证。
+专用签名机首次使用时按[Mac 首次配置](../../docs/DEBUGGING.md#mac-首次配置)运行 `npm run release:setup-mac -- "$HOME/Downloads/lyricsadapter_mac.pub"`。配置后由 Windows 触发双端构建，Mac 自动检出指定提交并使用本机钥匙串完成签名和公证。
 
 也可在干净的仓库根目录单独运行下列命令。它会向 Apple 提交公证并写入本地 `release/mac-<完整提交 SHA>/`，不会创建 GitHub Release。
 
@@ -62,7 +62,7 @@ QQ 音乐和网易云音乐可从「登录 / Cookie」入口扫码或验证 Cook
 npm run release:mac
 ```
 
-同一批次的七个文件和 `mac-release.json` 一起上传到草稿。GitHub Actions 构建 Windows 并统一发布后，才更新 `sparkle-feed` 分支上的 `appcast.xml`。清单同时保留两种通道，预发布不依赖 GitHub 的 Latest 标记。钥匙串配置、上传和失败处理见[发布流程](../../docs/DEBUGGING.md#构建与发布边界)。
+同一批次的七个文件和 `mac-release.json` 一起上传到草稿。Windows 本机校验两端文件并统一公开后，才更新 `sparkle-feed` 分支上的 `appcast.xml`。清单同时保留两种通道，预发布不依赖 GitHub 的 Latest 标记。钥匙串配置、上传和失败处理见[发布流程](../../docs/DEBUGGING.md#构建与发布边界)。
 
 ## 歌词和数据
 

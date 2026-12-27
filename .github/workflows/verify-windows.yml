@@ -1,7 +1,6 @@
 name: Verify Windows
 
-# Standalone checks cannot publish. Release builds both platforms in parallel
-# and always requests fresh Windows artifacts at the caller's commit.
+# Optional clean-machine checks only. Local releases never call this workflow.
 on:
   workflow_dispatch:
     inputs:
@@ -9,16 +8,6 @@ on:
         description: 'Optional earlier Verify Windows run ID on this branch to retest its installer'
         type: string
         default: ''
-  workflow_call:
-    inputs:
-      tag:
-        required: true
-        type: string
-    secrets:
-      WIN_SIGN_PFX:
-        required: false
-      WIN_SIGN_PASSWORD:
-        required: false
 
 permissions:
   contents: read
@@ -38,15 +27,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERIFY_RUN: ${{ inputs.verify_run }}
-          EXPECTED_TAG: ${{ inputs.tag }}
         run: |
           TAG="v$(node -p 'require("./package.json").version')"
-          if [[ -n "$EXPECTED_TAG" && "$EXPECTED_TAG" != "$TAG" ]]; then
-            echo "::error::Windows version does not match the requested release."
-            exit 1
-          fi
           if [[ -n "$VERIFY_RUN" ]]; then
-            [[ -z "$EXPECTED_TAG" && "$VERIFY_RUN" =~ ^[0-9]+$ ]]
+            [[ "$VERIFY_RUN" =~ ^[0-9]+$ ]]
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN" |
               jq -e '.event == "workflow_dispatch" and .path == ".github/workflows/verify-windows.yml"
                 and .head_repository.full_name == env.GITHUB_REPOSITORY and .head_branch == env.GITHUB_REF_NAME'

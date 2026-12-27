@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 'use strict';
 
-// Stage a signed Mac release locally or on a GitHub-hosted publisher.
+// Validate the local builds, resume the same draft and publish only after verification.
 // Never replace assets or delete a failed draft.
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const { version } = require('../package.json');
 const { repository, tag, prerelease, manifestName, names, digest, fileInfo,
   verifyManifest, verifyMacFiles } = require('./macReleaseManifest.cjs');
 
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const macNames = [...names, manifestName];
 const root = '/repos/' + repository;
 const releases = root + '/releases';
@@ -178,8 +176,7 @@ function windowsFiles(workspace = '.') {
   return files;
 }
 
-async function publish(api, sha, id, expectedDigest, workspace = '.', key) {
-  const dir = path.join(workspace, 'release-mac');
+async function publish(api, sha, id, expectedDigest, workspace = '.', key, dir = path.join(workspace, 'release-mac')) {
   const mac = verifyMacFiles(dir, key);
   const signed = path.join(dir, manifestName);
   verifyManifest(fs.readFileSync(signed), sha, mac, key);
@@ -212,41 +209,4 @@ async function inventory(api, sha, branch, draftId, workspace = '.', key) {
   return { id, hash };
 }
 
-async function main(command) {
-  const sha = git('rev-parse', '--verify', 'HEAD');
-  if (command === 'stage') {
-    if (git('status', '--porcelain')) throw new Error('Stage from a clean checkout');
-    const branch = git('symbolic-ref', '--short', 'HEAD');
-    const token = execFileSync('gh', ['auth', 'token', '--hostname', 'github.com'], { encoding: 'utf8' }).trim();
-    const id = await stage(github(token), sha, branch, 'release/mac-' + sha);
-    console.log('Draft ready. To build Windows and PUBLISH both platforms:');
-    console.log(`gh workflow run release.yml --repo ${repository} --ref '${branch.replaceAll("'", "'\\''")}' -f publish=true -f expected_sha=${sha} -f draft_id=${id}`);
-    return;
-  }
-  const env = process.env;
-  const automatic = command === 'inventory' && !env.DRAFT_ID;
-  const id = automatic ? undefined : Number(env.DRAFT_ID);
-  if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
-      env.GITHUB_REPOSITORY !== repository || env.GITHUB_SHA !== sha || !env.GH_TOKEN ||
-      env.RUNNER_ENVIRONMENT !== 'github-hosted' || env.GITHUB_JOB !== 'release' ||
-      !['refs/heads/dev', 'refs/heads/master'].includes(env.GITHUB_REF) ||
-      (!automatic && (!/^[1-9]\d*$/.test(env.DRAFT_ID) || !Number.isSafeInteger(id)))) {
-    throw new Error('Invalid release workflow context or draft ID');
-  }
-  const api = github(env.GH_TOKEN);
-  if (command === 'inventory') {
-    const result = await inventory(api, sha, env.GITHUB_REF_NAME, id);
-    fs.appendFileSync(env.GITHUB_OUTPUT, `id=${result.id}\nmanifest=${result.hash}\n`);
-    return;
-  }
-  if (!env.MAC_MANIFEST) throw new Error('Missing preflight digest');
-  if (command === 'download') return inspect(api, sha, id, 'release-mac', env.MAC_MANIFEST);
-  if (command === 'publish') return publish(api, sha, id, env.MAC_MANIFEST);
-  throw new Error('Unknown release step');
-}
-
-module.exports = { stage, inspect, inventory, publish };
-if (require.main === module) main(process.argv[2]).catch(error => {
-  console.error('[Release] ' + error.message);
-  process.exitCode = 1;
-});
+module.exports = { github, stage, inspect, inventory, publish, windowsFiles, readAsset };

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Builds assets in the Windows Actions job. Publication belongs to release.yml.
+# Build Windows assets only. Publication is a separate step on the local PC.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)][string]$Repository)
 $ErrorActionPreference = 'Stop'
 $version = (Get-Content "$PSScriptRoot/../../package.json" -Raw | ConvertFrom-Json).version
 if ($Tag -cne "v$version") { throw 'Release tag and package version differ.' }
 $preview = $version.StartsWith('0.') -or $version.Contains('-')
-$work = Join-Path $env:RUNNER_TEMP "native-$([guid]::NewGuid())"
+$work = Join-Path ([IO.Path]::GetTempPath()) "native-$([guid]::NewGuid())"
 [void][IO.Directory]::CreateDirectory($work)
 
 # Use only a previously published package, never the contents of a draft.
@@ -31,13 +31,14 @@ if ($previous) {
     }
 }
 $env:GH_TOKEN = $null
-# The build job is read-only. GitHub generates its changelog when staging the draft.
+# GitHub generates the full changelog when staging the draft.
 $notes = "$PSScriptRoot/../../.github/release-notes/$Tag.md"
 if (Test-Path -LiteralPath $notes) { $options.ReleaseNotes = $notes }
 
 # Windows hosted runners are disposable. Select the certificate by thumbprint
 # so neither the password nor the private key appears in vpk command lines.
 if ($env:WIN_SIGN_PFX -or $env:WIN_SIGN_PASSWORD) {
+    if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'PFX import is limited to disposable hosted runners.' }
     if (!$env:WIN_SIGN_PFX -or !$env:WIN_SIGN_PASSWORD) { throw 'Incomplete Windows signing configuration.' }
     $pfx = Join-Path $work 'sign.pfx'
     try {

@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-only
-# Local or dedicated signing Mac. Build the tracked commit with its locked dependencies.
+# Build the tracked commit with its locked dependencies in a local Mac session.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -s)/$(uname -m)" == Darwin/arm64 && "$(node -p process.arch)" == arm64 ]] ||
@@ -8,12 +8,7 @@ cd "$(dirname "$0")/.."
 [[ "$(node -p process.versions.node)" == "$(cat .nvmrc)" ]] ||
     { echo "Use Node $(cat .nvmrc)." >&2; exit 1; }
 sha="$(git rev-parse --verify HEAD)"
-if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    bash scripts/macRunnerGuard.sh
-    [[ "$sha" == "$GITHUB_SHA" ]] || { echo 'Unexpected release checkout.' >&2; exit 1; }
-    unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-    unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
-fi
+[[ -z "${GITHUB_ACTIONS:-}" ]] || { echo 'Local signing only.' >&2; exit 1; }
 changes="$(git status --porcelain --untracked-files=normal)"
 [[ -z "$changes" ]] || { echo "Commit or set aside local changes before signing." >&2; exit 1; }
 destination="$PWD/release/mac-$sha"
@@ -32,6 +27,7 @@ git archive "$sha" | tar -x -C "$work"
 cd "$work"
 npm ci
 npm run native:rebuild:macos-statusbar
+npm test -- updater.test.ts updaterAvailability.test.ts macRelease.test.ts
 npm run build
 node scripts/buildMacRecovery.cjs
 node scripts/buildMacMigration.cjs

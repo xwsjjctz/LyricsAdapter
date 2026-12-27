@@ -37,8 +37,10 @@ function manifest(sha, files) {
       || version !== lock.version || version !== lock.packages[''].version) {
     throw new Error('Invalid release commit or inconsistent package versions');
   }
+  // Git for Windows may check out a CRLF copy of the same committed LF file.
+  const source = fs.readFileSync(path.resolve(__dirname, '../package-lock.json'), 'utf8');
   return { format: 'LyricsAdapter-mac-arm64-v1', repository, tag, prerelease, sha,
-    lock: fileInfo(path.resolve(__dirname, '../package-lock.json')).digest, files };
+    lock: digest(source.replace(/\r\n/g, '\n')), files };
 }
 
 function verifyManifest(bytes, sha, files, key = publicKey) {

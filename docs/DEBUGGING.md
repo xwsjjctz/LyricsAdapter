@@ -205,38 +205,60 @@ npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
 
 ### 构建与发布边界
 
-[Release 工作流](../.github/workflows/release.yml) 只接受手动触发。仓库所有者 `xwsjjctz` 从 `dev` 或 `master` 选择已审查的提交。普通 push、PR 和拉取代码不会触发发布。PR 的 macOS 检查继续使用 GitHub 托管机器。
+双端打包从 Windows 的 [本地发布脚本](../scripts/localRelease.cjs) 启动。Windows 构建 WinUI、Velopack 和 Electron 过渡包，Mac 通过受限 SSH 请求并行构建 SwiftUI、迁移助手与恢复版。两台机器都使用同一份已推送的提交，不改动开发目录。发布不依赖 GitHub Actions。PR 检查和手动 [Verify Windows](../.github/workflows/verify-windows.yml) 独立保留。
+
+#### Windows 首次配置
+
+安装 Git、OpenSSH 客户端、PowerShell 7、[指定版本的 Node](../.nvmrc)、.NET 10 SDK、Visual Studio C++ 构建工具、7-Zip、uv 和 Python 3.9+。安装仓库依赖（`npm ci`），用 `gh auth login` 登录有发布权限的 GitHub 账号。确认 `uv python find --offline '>=3.9'` 可用，Git 可读写原仓库。GitHub 凭据只在 Windows 使用。
+
+1. 在 PowerShell 生成专用密钥。若路径已存在，先核实用途，不要覆盖。建议设置口令并用 Windows 的 ssh-agent 加载密钥，自动化连接不会提示口令。
+   ```powershell
+   ssh-keygen -t ed25519 -f "$HOME\.ssh\lyricsadapter_mac"
+   ssh-add "$HOME\.ssh\lyricsadapter_mac"
+   ```
+2. 只将 **`lyricsadapter_mac.pub`** 复制到 Mac 的「下载」目录。私钥留在 Windows。
+3. 在 Windows 的 `~/.ssh/config` 添加以下主机，替换地址与登录名。两端通过局域网或私有网络连接，不要将 SSH 直接映射到公网。
+   ```sshconfig
+   Host lyricsadapter-mac
+       HostName mac.local
+       User your_mac_username
+       IdentityFile ~/.ssh/lyricsadapter_mac
+       IdentitiesOnly yes
+       HostKeyAlgorithms ssh-ed25519
+       ForwardAgent no
+   ```
+   自定义别名时设置 `$env:LA_MAC_HOST`，值只填 Host 别名。
 
 #### Mac 首次配置
 
-这是公开仓库。[GitHub 建议自托管运行器只用于私有仓库](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)。请使用隔离的 Apple Silicon 签名机或专用虚拟机和独立的非管理员账户，限制受信分支的写入权限，避免放置个人资料、其他 SSH 密钥或长期 GitHub 令牌。标签和任务前置检查不能代替机器隔离。不要批准来自不受信任分支的工作流在签名机上运行。
+1. 如果已装过旧 Runner，先在 `~/.lyricsadapter-signing/runner` 运行 `./svc.sh stop` 和 `./svc.sh uninstall`，再按 [GitHub 的移除指引](https://github.com/xwsjjctz/LyricsAdapter/settings/actions/runners) 注销。仅拉取代码不会卸载系统服务。没有安装过可跳过。
+2. 在 Apple Silicon Mac 上准备专用的非管理员签名账户，安装完整 Xcode、Git 和与 `.nvmrc` 一致的 arm64 Node。按[本机钥匙串打包](#本机钥匙串打包)配置 Developer ID Application、公证凭据和已有的 Sparkle 私钥。无需 GitHub 写权限。
+3. 在「系统设置 → 通用 → 共享 → 远程登录」仅允许签名账户。在该账户的本机桌面终端进入仓库，不使用 sudo，运行
+   ```bash
+   git switch dev
+   git pull --ff-only
+   npm run release:setup-mac -- "$HOME/Downloads/lyricsadapter_mac.pub"
+   ```
+4. [配置脚本](../scripts/macSsh.cjs) 在 `~/.ssh/authorized_keys` 中为这把公钥指定受限命令，安装独立副本到 `~/.lyricsadapter-ssh`，并注册用户级 `~/Library/LaunchAgents/com.lyricsadapter.release.plist`。登录会话收到任务后使用本机钥匙串，SSH 不传递签名密码。保持账户登录、钥匙串可用、Mac 联网且不休眠。首次签名留意 Mac 上的授权提示。
+5. 回到 Windows，用 `ssh -o StrictHostKeyChecking=ask -T lyricsadapter-mac la-check` 首次连接。与 Mac 上 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` 显示的指纹核对后再确认。运行 `npm run release:doctor`，预期输出 `LyricsAdapter check ready`。这一步检查 SSH、签名身份和公证配置，Sparkle 实际签名在构建时验证。
 
-1. 安装完整 Xcode、Git 和 `.nvmrc` 指定的 arm64 Node。在签名账户里完成[钥匙串配置](#本机钥匙串打包)，确认已授权 Developer ID、公证配置及现有 Sparkle 密钥。第一次可运行 `npm run release:mac` 确认系统授权弹窗和签名流程。该命令会提交 Apple 公证，只写入本地 `release/mac-<完整提交 SHA>/`，不会创建 GitHub Release。
-2. 在仓库根目录运行 `npm run runner:mac`。脚本检查公证和签名身份，从 GitHub 官方下载并核验 ARM64 Runner，把独立的[任务前置检查](../scripts/macRunnerGuard.sh)安装在工作区外。无需在 Mac 上登录 GitHub CLI。
-3. 打开 [GitHub 注册页](https://github.com/xwsjjctz/LyricsAdapter/settings/actions/runners/new)，选择 macOS 和 ARM64。只复制页面配置命令中 `--token` 后的短期注册令牌，在 Mac 的官方配置程序提示时输入。保留默认标签和 `lyricsadapter-signing`。令牌不要提交到仓库或发到聊天中。
-4. 脚本以当前用户安装并启动 LaunchAgent。在 [Runners 列表](https://github.com/xwsjjctz/LyricsAdapter/settings/actions/runners)确认 `lyricsadapter-signing-mac` 显示 Idle。保持签名账户登录、钥匙串可用、机器联网且不休眠。Runner 有独立检出目录，后续每次会自动拉取触发时的提交。
-5. 安装目录为 `~/.lyricsadapter-signing/runner`。在该目录运行 `./svc.sh status`、`./svc.sh stop` 或 `./svc.sh start` 管理服务。安装脚本不会覆盖已有配置。安装中断时检查注册状态和 `.env` 中的 `ACTIONS_RUNNER_HOOK_JOB_STARTED`，确认指向 `~/.lyricsadapter-signing/guard.sh` 的绝对路径，再按需执行 `./svc.sh install` 和 `./svc.sh start`。修改前置检查时须先停服务，审查后用 `install -m 500 scripts/macRunnerGuard.sh "$HOME/.lyricsadapter-signing/guard.sh"` 更新独立副本，再启动服务。
+专用密钥仅允许预检、按 `dev` 或 `master` 当前完整提交号构建、读取该批次清单及列出的文件。限制可信分支的写入权限，签名前审查代码和依赖。更改 Node 路径、SSH 处理脚本或可选的 `APPLE_KEYCHAIN_PROFILE`、`APPLE_KEYCHAIN`、`SPARKLE_KEYCHAIN_ACCOUNT`、`CSC_NAME` 后，在 Mac 重新运行配置命令。撤销访问时从 authorized_keys 只移除对应的 `lyricsadapter-release` 公钥行，并在 Mac 运行 `launchctl bootout "gui/$(id -u)/com.lyricsadapter.release"`，移走该服务的 plist。
 
-#### Windows 一键触发
+#### 日常打包与发布
 
-Windows 使用仓库指定的 Node 和已登录仓库所有者账号的 GitHub CLI。同步 `package.json` 和 `package-lock.json` 的版本，准备 `.github/release-notes/v<版本>.md`，推送目标分支，保持工作区干净。首次使用请先确认分支已有新版工作流，默认分支已注册 `release.yml`。
+同步 `package.json` 与 `package-lock.json` 的版本，准备 `.github/release-notes/v<版本>.md`，推送已审查的分支，保持工作区干净。在 Windows 仓库根目录执行对应命令。
 
-| 命令 | 效果 |
-|---|---|
-| `npm run release:rehearse` | 实际构建、签名、公证和测试两端。保留 Windows 测试产物，不上传 Mac 包、不创建草稿、标签或公开版本。 |
-| `npm run release:publish` | **通过验证后自动公开双端版本并更新 Sparkle 清单。** 仅在获得发版授权并完成[发布前检查](../AGENTS.md#verification)后运行。 |
+| 命令 | 行为 |
+| --- | --- |
+| `npm run release:doctor` | 检查 Mac 连接和签名环境，不打包。 |
+| `npm run release:build` | 双端并行打包，向 Apple 提交公证，通过 SSH 取回文件并验签。仅保存本地产物，不上传 GitHub，不创建草稿或标签。 |
+| `npm run release:publish` | **直接公开发布**。有同一提交的已验证产物就复核并复用，否则先打包。创建或续传草稿，核对下载内容和全部摘要后公开，最后更新 Sparkle。仅在明确获准且完成[发布前检查](../AGENTS.md#verification)后执行。 |
+| `npm run release:feed` | 只重试已公开版本的 Sparkle 清单更新，要求保留原提交和本地产物。 |
 
-命令核对当前分支与远端提交，将 SHA 传给工作流。Actions 页面上选择新版 Release 时默认仅演练，勾选 `publish` 才会公开。正常流程留空 `draft_id`。只测 Windows 可手动触发 [Verify Windows](../.github/workflows/verify-windows.yml)。
+- Windows 保存到 `release/local-<完整提交号>/`，包括 `verified.json`、`desktop/`、`release/` 和 `signed-mac/`。Mac 保存到 `~/.lyricsadapter-ssh/<完整提交号>/`，日志在 `~/.lyricsadapter-ssh/build.log`。当前 Windows 构建未签名。安装包会解包检查，本地流程不会在日常使用的电脑安装历史版本。可按需单独运行 Verify Windows 验证真实升级。
+- SSH 中断可重试原命令。中途失败的临时目录不会作为已验证版本复用。草稿只续传缺失文件，若摘要冲突、上传未完成或缺少签名清单，先人工核对，不要覆盖产物或手动公开。
+- GitHub 在公开时创建版本标签，禁止自行推送 `v*`。公开后才把已核验的 `appcast.xml` 合并至 `sparkle-feed`，保留正式与预发布通道。若此步失败，保留本地文件，在同一提交上运行 `npm run release:feed`。
 
-- Mac 只获得仓库读取权限。它在本机从同一提交构建迁移助手、恢复版和 SwiftUI，签署发布清单。Apple 证书、公证凭据和 Sparkle 私钥留在钥匙串。正式发布时，七个产物和签名清单通过 Actions 暂存三天。公开仓库的 Actions 产物可被有读取权限的用户下载。
-- GitHub 托管 Windows 并行构建 WinUI、Velopack 和 Electron 过渡包，分别从 0.7.3 和 0.7.4 实测升级。可选 Windows 签名配置为 `WIN_SIGN_PFX` 和 `WIN_SIGN_PASSWORD`。
-- 两端通过后，托管 Ubuntu 发布任务复核版本、提交、锁文件、签名和摘要，创建或续传草稿并验签下载的文件，全部匹配后自动公开。GitHub 创建版本标签，随后 `feed` 作业将公开的 `appcast.xml` 合并到 `sparkle-feed`，保留正式和预发布通道。
-
-**中断处理**
-
-- 若 Mac 一直排队，先检查 Runner 是否在线及四个标签是否齐全。钥匙串报错时，在签名账户检查权限和公证配置。不要关闭钥匙串保护。
-- 构建、上传或发布中断时，优先在原运行中选择重跑失败作业，复用同一批产物。若已公开且只有更新源失败，只重跑 `feed`。已有文件摘要冲突、草稿缺少清单或产物过期时先人工核对，脚本不会覆盖或删除。
-- 保留手动恢复路径。可在干净的 Mac 工作区运行 `npm run release:mac`，获得授权后用已登录的 GitHub CLI 执行 `npm run release:stage` 上传草稿。确认同一提交的草稿 ID 后，执行脚本打印的命令。此路径跳过 Mac 构建，重新构建 Windows 并检查已签名的草稿。不要手动推送版本标签或直接公开草稿。
 
 ### 首次验收与用户迁移
 

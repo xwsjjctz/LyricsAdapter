@@ -11,7 +11,8 @@ const { generateMacUpdateMetadata } = require('../../scripts/generateMacUpdateMe
 const { names, manifest, manifestName, fileInfo, digest, tag, prerelease, verifyMacFiles } =
   require('../../scripts/macReleaseManifest.cjs');
 const { stage, inspect, inventory, publish } = require('../../scripts/releaseDraft.cjs');
-const { dispatch } = require('../../scripts/dispatchRelease.cjs');
+const { prepare, sshArgs, buildMac, publishLocal, updateFeed } = require('../../scripts/localRelease.cjs');
+const { parse } = require('../../scripts/macSsh.cjs');
 const { version } = require('../../package.json');
 const sha = 'f'.repeat(40);
 const roots: string[] = [];
@@ -56,6 +57,7 @@ async function fixture() {
   const bytes = new Map<number, Buffer>();
   let created = false;
   const api = async (url: string, opts: { file?: string; method?: string; body?: object } = {}) => {
+    if (url.endsWith('/releases/tags/' + encodeURIComponent(tag))) return draft;
     if (url.endsWith('/git/ref/heads/dev')) return { object: { sha } };
     if (url.includes('matching-refs')) return [];
     if (url.includes('/releases?')) return created ? [draft] : [];
@@ -88,65 +90,91 @@ async function fixture() {
   const fetchFiles = (hash: string) => inspect(api, sha, 42, download, hash, key);
   const finalize = (hash: string) => publish(api, sha, 42, hash, workspace, key);
   const prepare = (id?: number) => inventory(api, sha, 'dev', id, workspace, key);
-  return { upload, check, fetchFiles, finalize, prepare, draft, bytes, dir, installer, key, workspace };
+  return { upload, check, fetchFiles, finalize, prepare, draft, bytes, dir, installer, key, workspace, api };
 }
 
-describe('self-hosted macOS and hosted Windows release', () => {
-  it('keeps signing on the trusted Mac and gates the publisher on both builds', () => {
-    const source = fs.readFileSync('.github/workflows/release.yml', 'utf8');
-    const workflow = require('js-yaml').load(source);
-    expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-    expect(workflow.on.workflow_dispatch.inputs.publish.default).toBe(false);
-    expect(workflow.on.workflow_dispatch.inputs.draft_id.default).toBe('');
-    expect(source).not.toMatch(/macos-latest|secrets\.(?:SPARKLE_|APPLE_|CSC_)/);
-    expect(workflow.permissions).toEqual({ contents: 'read' });
-    expect(workflow.jobs.mac.permissions).toBeUndefined();
-    expect(workflow.jobs.mac['runs-on']).toEqual(['self-hosted', 'macOS', 'ARM64', 'lyricsadapter-signing']);
-    expect(workflow.jobs.mac.needs).toBe('prepare');
-    expect(workflow.jobs.mac.if).toBe("inputs.draft_id == ''");
-    expect(workflow.jobs.mac.steps.at(-1).if).toBe('inputs.publish');
-    const windowsFile = './.github/workflows/verify-windows.yml';
-    expect(workflow.jobs.windows.uses).toBe(windowsFile);
-    expect(workflow.jobs.windows.with).toEqual({ tag: '${{ needs.prepare.outputs.tag }}' });
-    const windows = require('js-yaml').load(fs.readFileSync(windowsFile, 'utf8'));
-    expect(windows.permissions).toEqual({ contents: 'read', actions: 'read' });
-    expect(Object.keys(windows.on.workflow_call.inputs)).toEqual(['tag']);
-    expect(windows.jobs.build['runs-on']).toBe('windows-latest');
-    expect(windows.jobs.upgrade.needs).toContain('build');
-    expect(windows.jobs.upgrade.strategy.matrix.previous).toEqual(['0.7.3', '0.7.4']);
-    expect(workflow.jobs.windows.needs).toBe('prepare');
-    expect(workflow.jobs.release.needs).toEqual(['prepare', 'windows', 'mac']);
-    expect(workflow.jobs.release.if).toContain('inputs.publish');
-    expect(workflow.jobs.release.if).toContain("needs.windows.result == 'success'");
-    expect(workflow.jobs.release.if).toContain("needs.mac.result == 'success'");
-    expect(workflow.jobs.feed.needs).toContain('release');
-    expect(workflow.jobs.feed.if).toContain("needs.release.result == 'success'");
-    expect(workflow.jobs.feed.steps).toContainEqual(expect.objectContaining({
-      env: expect.objectContaining({ APPCAST_SHA256: '${{ needs.release.outputs.appcast }}' }),
-    }));
+describe('local dual-platform release', () => {
+  it('matches the LF lockfile signed on Mac even with a CRLF checkout', () => {
+    const file = fs.readFileSync(require.resolve('../../package-lock.json'), 'utf8');
+    const lf = file.split(/\r?\n/).join('\n');
+    expect(manifest(sha, []).lock).toBe(digest(Buffer.from(lf)));
   });
 
-  it('dispatches the exact pushed revision and keeps rehearsal separate from publishing', () => {
-    const sent: string[][] = [];
-    const run = (tool: string, ...args: string[]) => {
-      if (tool === 'git') {
-        if (args[0] === 'symbolic-ref') return 'dev';
-        if (args[0] === 'status') return '';
-        if (args[0] === 'rev-parse') return sha;
-        throw new Error('Unexpected git command');
-      }
-      if (args.includes('POST')) { sent.push(args); return ''; }
-      return sha;
+  it('only updates Sparkle after the same signed appcast is public at this commit', async () => {
+    const f = await fixture();
+    let plans = 0;
+    const plan = () => { plans++; return { current: true }; };
+    await f.upload();
+    await expect(updateFeed(f.api, sha, f.workspace, plan)).rejects.toThrow('not public');
+    await publishLocal(f.api, { sha, branch: 'dev' }, f.workspace, f.key);
+    await expect(updateFeed(f.api, '0'.repeat(40), f.workspace, plan)).rejects.toThrow('not public');
+    expect(plans).toBe(0);
+    await updateFeed(f.api, sha, f.workspace, plan);
+    expect(plans).toBe(1);
+    fs.appendFileSync(path.join(f.dir, 'appcast.xml'), 'changed');
+    await expect(updateFeed(f.api, sha, f.workspace, plan)).rejects.toThrow('mismatch');
+    expect(plans).toBe(1);
+  });
+
+  it('restricts the SSH key to known requests and pinned branch heads', () => {
+    const args = sshArgs('lyricsadapter-mac', 'la-build dev ' + sha);
+    expect(args).toContain('StrictHostKeyChecking=yes');
+    expect(args).toContain('ForwardAgent=no');
+    expect(parse('la-build master ' + sha)).toEqual({ action: 'build', branch: 'master', sha });
+    expect(() => sshArgs('-Fconfig', 'la-check')).toThrow();
+    for (const command of ['', 'sh', 'la-check; echo', 'la-build other ' + sha, 'la-build dev HEAD',
+      'la-read ' + sha + ' ../private', 'la-read ' + sha + ' a;echo', 'la-build dev ' + sha + '\nls']) {
+      expect(() => parse(command)).toThrow();
+    }
+  });
+
+  it('transfers eight Mac files, caches a verified batch and only publishes on the separate step', async () => {
+    const f = await fixture();
+    const ref = { sha, branch: 'dev' };
+    const calls: string[] = [];
+    const transfer = async (request: string, file?: string) => {
+      calls.push(request);
+      const task = parse(request);
+      if (file) fs.copyFileSync(path.join(f.dir, task.file), file);
     };
-    dispatch('rehearse', run);
-    dispatch('publish', run);
-    expect(sent).toHaveLength(2);
-    expect(sent[0]).toContain('inputs[publish]=false');
-    expect(sent[1]).toEqual(expect.arrayContaining(['ref=dev', 'inputs[publish]=true', 'inputs[expected_sha]=' + sha]));
-    expect(() => dispatch('publish', (tool: string, ...args: string[]) =>
-      tool === 'git' ? run(tool, ...args) : 'a'.repeat(40))).toThrow('differ');
-    expect(() => dispatch('publish', () => 'feature/untrusted')).toThrow('reviewed');
-    expect(sent).toHaveLength(2);
+    const builders = {
+      key: f.key, check: transfer,
+      mac: (_: unknown, dir: string) => buildMac(ref, dir, transfer, f.key),
+      windows: async (_: unknown, dir: string) => {
+        for (const folder of ['release', 'desktop']) {
+          fs.cpSync(path.join(f.workspace, folder), path.join(dir, folder), { recursive: true });
+        }
+      },
+    };
+    const output = await prepare(ref, f.workspace, builders);
+    expect(calls).toEqual(['la-check', 'la-build dev ' + sha,
+      ...[manifestName, ...names].map(name => 'la-read ' + sha + ' ' + name)]);
+    expect(await prepare(ref, f.workspace, builders)).toBe(output);
+    expect(calls).toHaveLength(10);
+    expect(f.draft.assets).toHaveLength(0);
+    await publishLocal(f.api, ref, output, f.key);
+    expect(f.draft.draft).toBe(false);
+    expect(f.draft.assets).toHaveLength(16);
+    fs.appendFileSync(path.join(output, 'desktop/LyricsAdapter-win-x64.7z'), 'bad');
+    await expect(prepare(ref, f.workspace, builders)).rejects.toThrow('changed');
+  });
+
+  it('discards an interrupted transfer and refuses modified Mac downloads', async () => {
+    const f = await fixture();
+    const ref = { sha, branch: 'dev' };
+    await expect(prepare(ref, f.workspace, {
+      check: async () => {}, mac: async () => { throw new Error('SSH disconnected'); },
+      windows: async () => {}, key: f.key,
+    })).rejects.toThrow('SSH disconnected');
+    expect(fs.readdirSync(f.workspace).some(name => name.startsWith('local-') || name.startsWith('.building-'))).toBe(false);
+    const bad = fs.mkdtempSync(path.join(f.workspace, 'bad-'));
+    await expect(buildMac(ref, bad, async (request: string, file?: string) => {
+      if (!file) return;
+      const name = parse(request).file;
+      fs.copyFileSync(path.join(f.dir, name), file);
+      if (name === names[0]) fs.appendFileSync(file, 'damaged');
+    }, f.key)).rejects.toThrow();
+    expect(f.draft.assets).toHaveLength(0);
   });
 
   it('automatically stages signed Mac assets and retries only matching Windows bytes', async () => {

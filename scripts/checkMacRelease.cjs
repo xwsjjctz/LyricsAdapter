@@ -7,10 +7,9 @@ const appleId = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'];
 const apiKey = ['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'];
 const defaultProfile = 'LyricsAdapter';
 
-// A signing Mac uses its login keychain even under Actions. Hosted builds
-// must still provide explicit credentials and cannot fall back to local ones.
+// Only local builds can use the login keychain.
 function checkMacReleaseCredentials(env = process.env) {
-  const github = env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT !== 'self-hosted';
+  const github = env.GITHUB_ACTIONS === 'true';
   const useKeychainSigning = !github && !signing.some(name => env[name] != null);
   const required = useKeychainSigning ? [] : [...signing];
   let profile;
