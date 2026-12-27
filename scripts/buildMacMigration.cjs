@@ -39,6 +39,9 @@ async function main() {
         afterSign: require('./verifyMacRelease.cjs'),
         mac: {
           artifactName: 'LyricsAdapter-Migration-${version}-mac-arm64.zip',
+          // Keep only the player's languages. The headless helper doesn't need
+          // hundreds of Chromium locale packs individually signed and timestamped.
+          electronLanguages: ['en-US', 'zh-CN'],
           forceCodeSigning: !local, hardenedRuntime: !local, notarize: !local,
           ...(local ? { identity: '-' } : {}),
           extendInfo: { LSUIElement: true },
