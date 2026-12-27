@@ -35,6 +35,8 @@ function Wait-UpgradeStep([string]$Description, [scriptblock]$Ready) {
 function Open-TestPlayer([string]$Argument = '') {
     $start = [Diagnostics.ProcessStartInfo]::new($player)
     $start.WorkingDirectory = $legacy
+    # Hosted Windows sessions have no physical display adapter.
+    $start.ArgumentList.Add('--disable-gpu')
     if ($Argument) { $start.ArgumentList.Add($Argument) }
     return [Diagnostics.Process]::Start($start)
 }
@@ -59,12 +61,16 @@ try {
     $port = [int](Get-Content $portFile -Raw)
     @("provider: generic", "url: http://127.0.0.1:$port/", 'updaterCacheDirName: LyricsAdapter-Smoke') |
         Set-Content "$legacy/resources/app-update.yml" -Encoding ascii
+    node "$PSScriptRoot/fixture.cjs" seed
+    if ($LASTEXITCODE) { throw 'Unable to seed the legacy library.' }
     $old = Open-TestPlayer
     $file = "LyricsAdapter-Setup-$version.exe"
     Wait-UpgradeStep 'Electron automatic download' { Test-Path "$cache/pending/update-info.json" }
     if ((Get-FileHash "$cache/pending/$file").Hash -ne (Get-FileHash "release/$file").Hash) {
         throw 'Electron downloaded an unexpected installer.'
     }
+    node "$PSScriptRoot/fixture.cjs" legacy
+    if ($LASTEXITCODE) { throw 'The old player did not load the fixture.' }
     Close-TestPlayer $old
     Wait-UpgradeStep 'NSIS update on exit' {
         (Test-Path "$legacy/resources/transition/manifest.json") -and (Test-Path $player) -and
@@ -72,9 +78,8 @@ try {
     }
 } finally { if (!$server.HasExited) { $server.Kill() } }
 
-# The old client created this SQLite schema. Use deterministic, offline data.
-node "$PSScriptRoot/fixture.cjs" seed
-if ($LASTEXITCODE) { throw 'Unable to seed the Electron database.' }
+node "$PSScriptRoot/fixture.cjs" legacy
+if ($LASTEXITCODE) { throw 'The update lost the old library.' }
 $original = (Get-FileHash "$HOME/.la/state.sqlite3").Hash
 $marker = "$profile/electron-v1.json"
 function Open-ThroughElectron([string]$Step) {
@@ -130,6 +135,8 @@ if ($Previous -eq '0.7.4') {
 # Explicit rollback opens the legacy profile. It must not reopen or overwrite WinUI.
 $nativeHash = (Get-FileHash "$profile/library.sqlite").Hash
 $rollback = Open-TestPlayer '--electron'
+Wait-UpgradeStep 'restored Electron window' { $rollback.Refresh(); $rollback.MainWindowHandle -ne 0 }
+Start-Sleep -Seconds 5
 Close-TestPlayer $rollback
 if ((Get-FileHash "$profile/library.sqlite").Hash -ne $nativeHash) { throw 'Rollback changed WinUI data.' }
 Write-Host 'Explicit Electron rollback preserved the native database.'
