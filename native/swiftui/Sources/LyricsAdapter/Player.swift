@@ -84,7 +84,13 @@ struct Session: Codable {
     var captionTime: TimeInterval = 0
     var level = 0.0
     var line = -1
-    var seekGeneration = 0
+    private(set) var seekGeneration = 0
+    private(set) var lastSeekWasLyricTap = false
+
+    func markSeek(lyricTap: Bool = false) {
+        lastSeekWasLyricTap = lyricTap
+        seekGeneration &+= 1
+    }
     private(set) var continuing: Set<Int> = []
     @ObservationIgnored private var overlapEnds: [Int: Double] = [:]
     @ObservationIgnored private var nextEnd = Double.infinity
@@ -742,10 +748,10 @@ enum Panel {
         start(items[(index + offset + items.count) % items.count])
     }
 
-    func seek(_ seconds: Double, start: Bool = false) {
+    func seek(_ seconds: Double, start: Bool = false, lyricTap: Bool = false) {
         guard let current, seconds.isFinite else { return }
         let time = min(max(0, seconds), max(0, current.duration - 0.01))
-        clock.seekGeneration &+= 1
+        clock.markSeek(lyricTap: lyricTap)
         audio?.currentTime = time
         stream?.seek(time)
         updateTime(time, discontinuity: true)
@@ -854,7 +860,7 @@ enum Panel {
     }
 
     func seekLyric(_ line: LyricLine) {
-        seek(line.time - Double(captionChoice.advanceMS) / 1000, start: true)
+        seek(line.time - Double(captionChoice.advanceMS) / 1000, start: true, lyricTap: true)
     }
 
     private func refreshLyrics(_ fetch: (@Sendable () async throws -> [String: String])? = nil) {
@@ -975,7 +981,7 @@ enum Panel {
     @objc private func tick() {
         guard let currentTime = audio?.currentTime ?? stream?.elapsed else { return }
         let jumped = abs(currentTime - clock.time) >= 0.35
-        if jumped { clock.seekGeneration &+= 1 }
+        if jumped { clock.markSeek() }
         updateTime(currentTime, discontinuity: jumped)
         guard let audio else { return }
         audio.updateMeters()

@@ -132,16 +132,18 @@ private struct LegacyLyricViewport: View {
                     if new.seek != old.seek {
                         follow?.cancel()
                         browsing = false
-                        center(proxy, animated: false)
-                        return
+                        if !player.clock.lastSeekWasLyricTap {
+                            center(proxy, animated: false)
+                            return
+                        }
                     }
                     guard !browsing else { return }
-                    let next = player.playing && abs(new.line - old.line) == 1
-                    if next && !reduceMotion {
+                    let animate = new.seek != old.seek || (player.playing && abs(new.line - old.line) == 1)
+                    if animate && new.line != old.line && !reduceMotion {
                         direction = new.line > old.line ? 1 : -1
                         wave &+= 1
                     }
-                    center(proxy, animated: next)
+                    center(proxy, animated: animate)
                 }
                 .onChange(of: geo.size) { if !browsing { center(proxy, animated: false) } }
                 .onChange(of: gap) { if !browsing { center(proxy, animated: false) } }
