@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 'use strict';
 
-// Local: stage a signed Mac release. Actions: inspect, download, then publish
-// the same draft by numeric ID. Never replace assets or delete a failed draft.
+// Stage a signed Mac release locally or on a GitHub-hosted publisher.
+// Never replace assets or delete a failed draft.
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -67,7 +67,7 @@ async function upload(api, draft, files, expected) {
   }
 }
 
-async function stage(api, sha, branch, dir, key) {
+async function stage(api, sha, branch, dir, key, windows = []) {
   const files = macNames.map(name => path.join(dir, name));
   const info = verifyMacFiles(dir, key);
   verifyManifest(fs.readFileSync(files.at(-1)), sha, info, key);
@@ -99,12 +99,16 @@ async function stage(api, sha, branch, dir, key) {
   console.log('Draft ID: ' + draft.id);
   // Upload the signed inventory first so an interrupted stage can be resumed.
   const expected = [info.at(-1), ...info.slice(0, -1)];
-  await upload(api, draft, files, expected);
+  // A failed publish may have uploaded some Windows files. Only resume
+  // with the exact same bytes, without accepting them as Mac artifacts.
+  const macAssets = assets => assets.filter(asset => macNames.includes(asset.name));
+  checkAssets(draft.assets, [...expected, ...windows], true);
+  await upload(api, { ...draft, assets: macAssets(draft.assets) }, files, expected);
   const staged = await api(releases + '/' + draft.id);
   checkDraft(staged, sha, draft.id);
-  checkAssets(staged.assets, expected);
-  console.log('Draft ready. To build Windows and PUBLISH both platforms:');
-  console.log(`gh workflow run release.yml --repo ${repository} --ref '${branch.replaceAll("'", "'\\''")}' -f draft_id=${draft.id}`);
+  checkAssets(staged.assets, [...expected, ...windows], true);
+  checkAssets(macAssets(staged.assets), expected);
+  return draft.id;
 }
 
 async function readAsset(api, asset) {
@@ -114,7 +118,7 @@ async function readAsset(api, asset) {
   return bytes;
 }
 
-async function inspect(api, sha, id, downloadDir, expectedDigest, key) {
+async function inspect(api, sha, id, downloadDir, expectedDigest, key, windows) {
   await checkTag(api);
   const draft = await api(releases + '/' + id);
   checkDraft(draft, sha, id);
@@ -135,8 +139,8 @@ async function inspect(api, sha, id, downloadDir, expectedDigest, key) {
   const mac = [...files, signed];
   checkAssets(draft.assets.filter(asset => macNames.includes(asset.name)), mac);
   if (draft.assets.length !== mac.length) {
-    if (!downloadDir) throw new Error('Expected only macOS assets before the Windows build');
-    checkAssets(draft.assets, [...mac, ...windowsFiles(path.dirname(downloadDir)).map(fileInfo)], true);
+    if (!downloadDir && !windows) throw new Error('Expected only macOS assets before the Windows build');
+    checkAssets(draft.assets, [...mac, ...(windows ?? windowsFiles(path.dirname(downloadDir)).map(fileInfo))], true);
   }
   if (downloadDir) {
     fs.mkdirSync(downloadDir);
@@ -199,25 +203,40 @@ async function publish(api, sha, id, expectedDigest, workspace = '.', key) {
   console.log('Published ' + published.html_url);
 }
 
+async function inventory(api, sha, branch, draftId, workspace = '.', key) {
+  const windows = windowsFiles(workspace).map(fileInfo);
+  const dir = path.join(workspace, 'signed-mac');
+  const id = draftId || await stage(api, sha, branch, dir, key, windows);
+  const expected = draftId ? undefined : fileInfo(path.join(dir, manifestName)).digest;
+  const hash = await inspect(api, sha, id, undefined, expected, key, windows);
+  return { id, hash };
+}
+
 async function main(command) {
   const sha = git('rev-parse', '--verify', 'HEAD');
   if (command === 'stage') {
     if (git('status', '--porcelain')) throw new Error('Stage from a clean checkout');
     const branch = git('symbolic-ref', '--short', 'HEAD');
     const token = execFileSync('gh', ['auth', 'token', '--hostname', 'github.com'], { encoding: 'utf8' }).trim();
-    return stage(github(token), sha, branch, 'release/mac-' + sha);
+    const id = await stage(github(token), sha, branch, 'release/mac-' + sha);
+    console.log('Draft ready. To build Windows and PUBLISH both platforms:');
+    console.log(`gh workflow run release.yml --repo ${repository} --ref '${branch.replaceAll("'", "'\\''")}' -f publish=true -f expected_sha=${sha} -f draft_id=${id}`);
+    return;
   }
   const env = process.env;
+  const automatic = command === 'inventory' && !env.DRAFT_ID;
+  const id = automatic ? undefined : Number(env.DRAFT_ID);
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
       env.GITHUB_REPOSITORY !== repository || env.GITHUB_SHA !== sha || !env.GH_TOKEN ||
-      !/^[1-9]\d*$/.test(env.DRAFT_ID) || !Number.isSafeInteger(Number(env.DRAFT_ID))) {
+      env.RUNNER_ENVIRONMENT !== 'github-hosted' || env.GITHUB_JOB !== 'release' ||
+      !['refs/heads/dev', 'refs/heads/master'].includes(env.GITHUB_REF) ||
+      (!automatic && (!/^[1-9]\d*$/.test(env.DRAFT_ID) || !Number.isSafeInteger(id)))) {
     throw new Error('Invalid release workflow context or draft ID');
   }
-  const id = Number(env.DRAFT_ID);
   const api = github(env.GH_TOKEN);
-  if (command === 'inspect') {
-    const hash = await inspect(api, sha, id);
-    fs.appendFileSync(env.GITHUB_OUTPUT, `tag=${tag}\nmanifest=${hash}\n`);
+  if (command === 'inventory') {
+    const result = await inventory(api, sha, env.GITHUB_REF_NAME, id);
+    fs.appendFileSync(env.GITHUB_OUTPUT, `id=${result.id}\nmanifest=${result.hash}\n`);
     return;
   }
   if (!env.MAC_MANIFEST) throw new Error('Missing preflight digest');
@@ -226,7 +245,7 @@ async function main(command) {
   throw new Error('Unknown release step');
 }
 
-module.exports = { stage, inspect, publish };
+module.exports = { stage, inspect, inventory, publish };
 if (require.main === module) main(process.argv[2]).catch(error => {
   console.error('[Release] ' + error.message);
   process.exitCode = 1;

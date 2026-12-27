@@ -1,14 +1,21 @@
 name: Release
 
-# npm run release:mac → npm run release:stage → 手动指定草稿 ID。
-# 同一个草稿在 macOS 验签、两个平台的文件全部核对后才公开。
+# Manual dispatch only. The signing machine never receives a release write token.
 on:
   workflow_dispatch:
     inputs:
-      draft_id:
-        description: '已上传本机签名产物的草稿 ID。完成 Windows 构建后将公开发布。'
+      publish:
+        description: '两端验证通过后公开发布并推送更新。未勾选时仅演练。'
+        type: boolean
+        default: false
+      expected_sha:
+        description: '由本地启动命令填写，防止分支在触发时发生变化'
         type: string
-        required: true
+        default: ''
+      draft_id:
+        description: '可选，仅恢复同一提交已签名的 macOS 草稿。留空自动构建。'
+        type: string
+        default: ''
 
 concurrency:
   group: release
@@ -17,30 +24,69 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  DRAFT_ID: ${{ inputs.draft_id }}
-
 jobs:
   prepare:
     runs-on: ubuntu-latest
-    # GitHub only exposes drafts to callers with push access.
-    permissions:
-      contents: write
     outputs:
-      tag: ${{ steps.mac.outputs.tag }}
-      manifest: ${{ steps.mac.outputs.manifest }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
+      - name: Require a trusted branch and explicit publication
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          [[ "$GITHUB_REPOSITORY" == xwsjjctz/LyricsAdapter ]]
+          [[ "$GITHUB_ACTOR" == xwsjjctz && "$GITHUB_TRIGGERING_ACTOR" == xwsjjctz ]]
+          [[ "$GITHUB_REF" == refs/heads/dev || "$GITHUB_REF" == refs/heads/master ]]
+          [[ -z "$EXPECTED_SHA" || "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+          if [[ -n "$DRAFT_ID" ]]; then
+            [[ "$PUBLISH" == true && "$DRAFT_ID" =~ ^[1-9][0-9]*$ ]]
+          fi
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      - name: Verify signed macOS inventory against this commit and draft
-        id: mac
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/releaseDraft.cjs inspect
+      - name: Check version before starting either build
+        id: version
+        run: |
+          TAG=$(node -p 'require("./scripts/macReleaseManifest.cjs").manifest(process.env.GITHUB_SHA, []).tag')
+          git ls-remote --tags origin "refs/tags/$TAG" > "$RUNNER_TEMP/release-tag"
+          if [[ -s "$RUNNER_TEMP/release-tag" ]]; then
+            echo "::error::Tag $TAG already exists."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  mac:
+    needs: prepare
+    if: inputs.draft_id == ''
+    runs-on: [self-hosted, macOS, ARM64, lyricsadapter-signing]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Sign and notarize using the Mac keychain
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm run release:mac
+      - name: Transfer only signed release files
+        if: inputs.publish
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-mac-${{ github.sha }}
+          path: release/mac-${{ github.sha }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
   windows:
     needs: prepare
@@ -55,7 +101,12 @@ jobs:
       WIN_SIGN_PASSWORD: ${{ secrets.WIN_SIGN_PASSWORD }}
 
   release:
-    needs: [prepare, windows]
+    needs: [prepare, windows, mac]
+    if: >-
+      !cancelled() && inputs.publish && needs.prepare.result == 'success' &&
+      needs.windows.result == 'success' &&
+      ((inputs.draft_id == '' && needs.mac.result == 'success') ||
+       (inputs.draft_id != '' && needs.mac.result == 'skipped'))
     runs-on: ubuntu-latest
     outputs:
       appcast: ${{ steps.feed.outputs.sha256 }}
@@ -63,7 +114,7 @@ jobs:
       contents: write
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
-      MAC_MANIFEST: ${{ needs.prepare.outputs.manifest }}
+      DRAFT_ID: ${{ inputs.draft_id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -87,9 +138,24 @@ jobs:
           name: release-desktop
           path: desktop/
 
+      - name: Fetch signed Mac build from this run
+        if: inputs.draft_id == ''
+        uses: actions/download-artifact@v8
+        with:
+          name: signed-mac-${{ github.sha }}
+          path: signed-mac/
+
+      - name: Verify both builds and stage or resume the signed draft
+        id: inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/releaseDraft.cjs inventory
+
       - name: Recheck draft and verify macOS downloads and Sparkle signature
         env:
           GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ steps.inventory.outputs.id }}
+          MAC_MANIFEST: ${{ steps.inventory.outputs.manifest }}
         run: node scripts/releaseDraft.cjs download
 
       - name: Validate and pin the signed appcast before publishing
@@ -101,11 +167,14 @@ jobs:
       - name: Upload Windows assets, verify every digest and publish this draft
         env:
           GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ steps.inventory.outputs.id }}
+          MAC_MANIFEST: ${{ steps.inventory.outputs.manifest }}
         run: node scripts/releaseDraft.cjs publish
 
   # Retry feed publication independently, without rebuilding or republishing.
   feed:
     needs: [prepare, release]
+    if: "!cancelled() && inputs.publish && needs.release.result == 'success'"
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -10,7 +10,8 @@ const require = createRequire(import.meta.url);
 const { generateMacUpdateMetadata } = require('../../scripts/generateMacUpdateMetadata.cjs');
 const { names, manifest, manifestName, fileInfo, digest, tag, prerelease, verifyMacFiles } =
   require('../../scripts/macReleaseManifest.cjs');
-const { stage, inspect, publish } = require('../../scripts/releaseDraft.cjs');
+const { stage, inspect, inventory, publish } = require('../../scripts/releaseDraft.cjs');
+const { dispatch } = require('../../scripts/dispatchRelease.cjs');
 const { version } = require('../../package.json');
 const sha = 'f'.repeat(40);
 const roots: string[] = [];
@@ -19,7 +20,7 @@ afterEach(() => roots.splice(0).forEach(root => fs.rmSync(root, { recursive: tru
 async function fixture() {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'la-publish-'));
   roots.push(workspace);
-  const dir = path.join(workspace, 'mac');
+  const dir = path.join(workspace, 'signed-mac');
   const download = path.join(workspace, 'release-mac');
   fs.mkdirSync(dir);
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -86,16 +87,24 @@ async function fixture() {
   const check = (commit = sha) => inspect(api, commit, 42, undefined, undefined, key);
   const fetchFiles = (hash: string) => inspect(api, sha, 42, download, hash, key);
   const finalize = (hash: string) => publish(api, sha, 42, hash, workspace, key);
-  return { upload, check, fetchFiles, finalize, draft, bytes, dir, installer, key, workspace };
+  const prepare = (id?: number) => inventory(api, sha, 'dev', id, workspace, key);
+  return { upload, check, fetchFiles, finalize, prepare, draft, bytes, dir, installer, key, workspace };
 }
 
-describe('local macOS and hosted Windows release', () => {
-  it('requires a draft, keeps Mac signing off Actions and runs the feed only after publication', () => {
+describe('self-hosted macOS and hosted Windows release', () => {
+  it('keeps signing on the trusted Mac and gates the publisher on both builds', () => {
     const source = fs.readFileSync('.github/workflows/release.yml', 'utf8');
     const workflow = require('js-yaml').load(source);
     expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-    expect(workflow.on.workflow_dispatch.inputs.draft_id.required).toBe(true);
+    expect(workflow.on.workflow_dispatch.inputs.publish.default).toBe(false);
+    expect(workflow.on.workflow_dispatch.inputs.draft_id.default).toBe('');
     expect(source).not.toMatch(/macos-latest|secrets\.(?:SPARKLE_|APPLE_|CSC_)/);
+    expect(workflow.permissions).toEqual({ contents: 'read' });
+    expect(workflow.jobs.mac.permissions).toBeUndefined();
+    expect(workflow.jobs.mac['runs-on']).toEqual(['self-hosted', 'macOS', 'ARM64', 'lyricsadapter-signing']);
+    expect(workflow.jobs.mac.needs).toBe('prepare');
+    expect(workflow.jobs.mac.if).toBe("inputs.draft_id == ''");
+    expect(workflow.jobs.mac.steps.at(-1).if).toBe('inputs.publish');
     const windowsFile = './.github/workflows/verify-windows.yml';
     expect(workflow.jobs.windows.uses).toBe(windowsFile);
     expect(workflow.jobs.windows.with).toEqual({ tag: '${{ needs.prepare.outputs.tag }}' });
@@ -106,11 +115,66 @@ describe('local macOS and hosted Windows release', () => {
     expect(windows.jobs.upgrade.needs).toContain('build');
     expect(windows.jobs.upgrade.strategy.matrix.previous).toEqual(['0.7.3', '0.7.4']);
     expect(workflow.jobs.windows.needs).toBe('prepare');
-    expect(workflow.jobs.release.needs).toEqual(['prepare', 'windows']);
+    expect(workflow.jobs.release.needs).toEqual(['prepare', 'windows', 'mac']);
+    expect(workflow.jobs.release.if).toContain('inputs.publish');
+    expect(workflow.jobs.release.if).toContain("needs.windows.result == 'success'");
+    expect(workflow.jobs.release.if).toContain("needs.mac.result == 'success'");
     expect(workflow.jobs.feed.needs).toContain('release');
+    expect(workflow.jobs.feed.if).toContain("needs.release.result == 'success'");
     expect(workflow.jobs.feed.steps).toContainEqual(expect.objectContaining({
       env: expect.objectContaining({ APPCAST_SHA256: '${{ needs.release.outputs.appcast }}' }),
     }));
+  });
+
+  it('dispatches the exact pushed revision and keeps rehearsal separate from publishing', () => {
+    const sent: string[][] = [];
+    const run = (tool: string, ...args: string[]) => {
+      if (tool === 'git') {
+        if (args[0] === 'symbolic-ref') return 'dev';
+        if (args[0] === 'status') return '';
+        if (args[0] === 'rev-parse') return sha;
+        throw new Error('Unexpected git command');
+      }
+      if (args.includes('POST')) { sent.push(args); return ''; }
+      return sha;
+    };
+    dispatch('rehearse', run);
+    dispatch('publish', run);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toContain('inputs[publish]=false');
+    expect(sent[1]).toEqual(expect.arrayContaining(['ref=dev', 'inputs[publish]=true', 'inputs[expected_sha]=' + sha]));
+    expect(() => dispatch('publish', (tool: string, ...args: string[]) =>
+      tool === 'git' ? run(tool, ...args) : 'a'.repeat(40))).toThrow('differ');
+    expect(() => dispatch('publish', () => 'feature/untrusted')).toThrow('reviewed');
+    expect(sent).toHaveLength(2);
+  });
+
+  it('automatically stages signed Mac assets and retries only matching Windows bytes', async () => {
+    const f = await fixture();
+    const first = await f.prepare();
+    expect(first).toEqual({ id: 42, hash: f.draft.assets[0]!.digest });
+    expect(f.draft.draft).toBe(true);
+    expect(await f.prepare(42)).toEqual(first);
+    const file = path.join(f.workspace, 'release', 'latest.yml');
+    f.draft.assets.push({ ...fileInfo(file), id: 99, state: 'uploaded' });
+    expect(await f.prepare()).toEqual(first);
+    f.draft.assets.at(-1)!.digest = 'sha256:bad';
+    await expect(f.prepare()).rejects.toThrow('conflicting asset');
+    f.draft.assets.pop();
+    await f.fetchFiles(first.hash);
+    await f.finalize(first.hash);
+    expect(f.draft.draft).toBe(false);
+  });
+
+  it('refuses damaged inputs before creating a draft', async () => {
+    const f = await fixture();
+    fs.appendFileSync(path.join(f.dir, names[0]), 'corrupted');
+    await expect(f.prepare()).rejects.toThrow();
+    expect(f.draft.assets).toHaveLength(0);
+    const other = await fixture();
+    fs.writeFileSync(path.join(other.installer, 'releases.win.json'), '{"Assets":[]}');
+    await expect(other.prepare()).rejects.toThrow('Velopack');
+    expect(other.draft.assets).toHaveLength(0);
   });
 
   it('resumes the signed draft, verifies both platforms and publishes only after the last upload', async () => {

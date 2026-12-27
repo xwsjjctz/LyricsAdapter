@@ -1,7 +1,7 @@
 name: Verify Windows
 
-# Standalone checks cannot publish. Release calls this workflow after verifying
-# the signed Mac draft, always building fresh artifacts at the caller's commit.
+# Standalone checks cannot publish. Release builds both platforms in parallel
+# and always requests fresh Windows artifacts at the caller's commit.
 on:
   workflow_dispatch:
     inputs:
@@ -42,7 +42,7 @@ jobs:
         run: |
           TAG="v$(node -p 'require("./package.json").version')"
           if [[ -n "$EXPECTED_TAG" && "$EXPECTED_TAG" != "$TAG" ]]; then
-            echo "::error::Windows version does not match the signed draft."
+            echo "::error::Windows version does not match the requested release."
             exit 1
           fi
           if [[ -n "$VERIFY_RUN" ]]; then

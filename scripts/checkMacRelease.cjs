@@ -7,10 +7,10 @@ const appleId = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'];
 const apiKey = ['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'];
 const defaultProfile = 'LyricsAdapter';
 
-// Match electron-builder 26's notarization priority. GitHub Actions must always
-// supply all five release secrets, even if the runner has a local keychain.
+// A signing Mac uses its login keychain even under Actions. Hosted builds
+// must still provide explicit credentials and cannot fall back to local ones.
 function checkMacReleaseCredentials(env = process.env) {
-  const github = env.GITHUB_ACTIONS === 'true';
+  const github = env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT !== 'self-hosted';
   const useKeychainSigning = !github && !signing.some(name => env[name] != null);
   const required = useKeychainSigning ? [] : [...signing];
   let profile;

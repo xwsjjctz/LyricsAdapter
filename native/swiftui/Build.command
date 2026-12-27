@@ -61,7 +61,7 @@ build_version="${LA_BUILD_VERSION:-$app_version}"
 
 if [[ "$release_mode" == true && "$unsigned_mode" == false ]]; then
     : "${SPARKLE_PUBLIC_ED_KEY:?Signed releases require a Sparkle public key}"
-    if [[ -z "${SPARKLE_KEYCHAIN_ACCOUNT:-}" || "${GITHUB_ACTIONS:-}" == true ]]; then
+    if [[ -z "${SPARKLE_KEYCHAIN_ACCOUNT:-}" || ( "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" != self-hosted ) ]]; then
         : "${SPARKLE_ED_PRIVATE_KEY:?Signed releases require a Sparkle signing key}"
     fi
 fi

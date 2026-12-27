@@ -69,6 +69,9 @@ function verifyMacFiles(dir, key = publicKey) {
 }
 
 function signRelease(dir, sha) {
+  if (!isDeepStrictEqual(fs.readdirSync(dir).sort(), [...names].sort())) {
+    throw new Error('Unexpected files in the signed Mac output directory');
+  }
   const payload = manifest(sha, verifyMacFiles(dir));
   const input = path.join(dir, 'unsigned-manifest.json');
   fs.writeFileSync(input, JSON.stringify(payload), { flag: 'wx' });

@@ -56,7 +56,7 @@ npm ci
 
 0.7.4 测试机还会用 `Build.ps1 -RehearseNextUpdate -Installer -PreviousPackage <已安装的完整包>` 生成临时的下一补丁版本。测试用相同版本的 Velopack 从本地更新源下载差分包，模拟下载完成后意外退出，检查旧快捷入口能否唤起 WinUI、退出时安装新版本、重启后保留曲库。演练包只写入测试机的 `.artifacts/publish-rehearsal-next`，不进入发布附件。
 
-正式发布按[本机签名和草稿流程](../../docs/DEBUGGING.md#构建与发布边界)操作。手动运行 Release 并填写草稿 ID 后，工作流会重新构建 Windows 包，验证通过后公开双端版本。0.x Electron 用户会收到公开的预发布版本，不能用 Pre-release 做内部演练。启用智能应用控制的 Windows 可能拒绝执行未签名的程序，文件摘要校验不能代替代码签名。
+按[双端发布流程](../../docs/DEBUGGING.md#构建与发布边界)配置 Mac 签名机。在 Windows 执行 `npm run release:rehearse` 演练，或在已获发布授权时运行 `npm run release:publish`。后者会并行构建 Windows 和 macOS，验证通过后公开双端版本。0.x Electron 用户会收到公开的预发布版本，不能用 Pre-release 做内部演练。启用智能应用控制的 Windows 可能拒绝执行未签名的程序，文件摘要校验不能代替代码签名。
 
 ### Electron 自动切换
 
