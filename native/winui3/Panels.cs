@@ -22,6 +22,8 @@ internal sealed partial class MainWindow
     private readonly Grid shade = new() { Visibility = Visibility.Collapsed, Background = new SolidColorBrush(Colors.Transparent) };
     private bool PanelOpen => shade.Visibility == Visibility.Visible;
     private Shelf? cycleShelf;
+    private List<Shelf> cycleOrder = [];
+    private Action<Shelf>? highlightCycle;
     private double panelW, panelH, sheetStart;
     private SheetKind sheet;
     private Func<KeyRoutedEventArgs, bool?>? panelKey;
@@ -87,12 +89,13 @@ internal sealed partial class MainWindow
     {
         if (!PanelOpen || scene == null || shade.Children.Count == 0) return;
         var shell = (Grid)shade.Children[0];
-        shell.Width = Max(240, Min(panelW, Layout.Width - 32));
         bool floating = sheet != SheetKind.Default;
         bool switching = cycleShelf != null;
-        double available = Layout.Height - (switching ? 132 : 84);
+        shell.Width = switching ? panelW : Max(240, Min(panelW, Layout.Width - 32));
+        double available = Layout.Height - 84;
         shell.Height = Max(120, Min(panelH, floating ? Layout.Height * .72 : available));
-        double top = floating ? Layout.Height * .14 : (Layout.Height - shell.Height) / 2 - (switching ? 46 : 0);
+        double top = floating ? Layout.Height * .14 : (Layout.Height - shell.Height) / 2 -
+            (switching ? Clamp(Layout.Height * .045, 12, 36) : 0);
         shell.Margin = new(0, top, 0, 0);
         panelFrame = new((Layout.Width - shell.Width) / 2, top, shell.Width, shell.Height);
         scene.Switching = switching;
@@ -138,8 +141,6 @@ internal sealed partial class MainWindow
         }
         sheetStart = PanelOpen && sheet == kind ? -1 : Now;
         sheet = kind;
-        if (kind != SheetKind.Default && scene?.Reduced == false && sheetStart >= 0)
-            timer.Interval = TimeSpan.FromMilliseconds(16);
         shell.HorizontalAlignment = HorizontalAlignment.Center;
         shell.VerticalAlignment = VerticalAlignment.Top;
         shell.RenderTransformOrigin = new(.5, .5);
@@ -187,76 +188,132 @@ internal sealed partial class MainWindow
         catalogChanged = null;
         panelLife?.Cancel(); panelLife?.Dispose(); panelLife = null;
         cycleShelf = null; recording = null; endRecording = null; panelKey = null;
+        cycleOrder.Clear(); highlightCycle = null; cycleRelease = default;
         panelPointer = null;
         shade.Visibility = Visibility.Collapsed; shade.Children.Clear();
         if (scene != null) { scene.Panel = default; scene.Switching = false; }
         StyleWindow(); FocusCanvas(); Save(); Invalidate();
     }
+    private void CommitCycle(Shelf? selected = null)
+    {
+        var destination = selected ?? cycleShelf;
+        if (cycleShelf == null) return;
+        ClosePanel();
+        if (destination != null && lib.VisibleShelves.Contains(destination)) Browse(destination);
+    }
     private void Cycle(int delta)
     {
-        var choices = lib.VisibleShelves.Where(s => !s.IsCatalogError).ToList();
-        int n = choices.IndexOf(cycleShelf ?? lib.View);
-        if (n < 0) n = delta > 0 ? -1 : 0;
-        cycleShelf = choices[(n + choices.Count + delta) % choices.Count];
-        double size = Min(Layout.Width, Layout.Height) / 100;
-        double item = Floor(Clamp(16 * size, 96, 144));
-        double art = Round(Clamp(12 * size, 56, 96));
-        double font = Round(Clamp(1.8 * size, 12, 14));
-        double height = art + 32 + Ceiling(font * 1.25) + 2 * Round(Clamp(1.5 * size, 8, 12));
-        double available = Layout.Width - 2 * Clamp(.03 * Layout.Width, 16, 20);
-        int columns = Clamp((int)Floor((available - 18) / (item + 8)), 1, Min(5, choices.Count));
-        int rows = (choices.Count + columns - 1) / columns;
-        var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
-        for (int i = 0; i < columns; i++) grid.ColumnDefinitions.Add(new());
-        for (int i = 0; i < rows; i++) grid.RowDefinitions.Add(new() { Height = new(height) });
-        var scroll = SheetScroll(grid);
-        for (int i = 0; i < choices.Count; i++)
+        // Freeze the visit order until release. Refreshes may remove choices,
+        // but never move a tile under a held key or change the playing route.
+        if (cycleShelf == null) cycleOrder = lib.CycleOrder().ToList();
+        else
         {
-            var shelf = choices[i];
-            bool active = shelf == cycleShelf;
-            string name = shelf == lib.Local ? Tr("本地", "Local") :
-                shelf == lib.Online ? Tr("在线播放记录", "Online History") : shelf.Label(Pref.English);
-            string glyph = shelf == lib.Local ? Symbols.Drive : shelf == lib.Online ? Symbols.History :
-                shelf.IsCloud ? Symbols.Cloud : Symbols.Playlist;
-            var icon = Symbols.Icon(glyph, art * .44);
-            icon.Opacity = .65;
-            var image = ArtworkTile(art);
-            image.Children.Add(icon);
-            if (shelf.IsCollection && shelf.Cover is { Length: > 0 } path)
-                image.Loaded += (_, _) => { if (panelLife != null) LoadThumbnail(image, path, shelf.CoverUrl, panelLife.Token); };
-            var label = SingleLine(name, font, 600);
-            label.TextAlignment = TextAlignment.Center;
-            label.Margin = new(0, 12, 0, 6);
-            var count = SingleLine(shelf.CountLabel(Pref.English), 11, 400, .58);
-            count.TextAlignment = TextAlignment.Center;
-            var stack = Stack(0);
-            stack.VerticalAlignment = VerticalAlignment.Center;
-            stack.Children.Add(image);
-            stack.Children.Add(label);
-            stack.Children.Add(count);
-            var button = BareButton(name + " " + count.Text, () => Browse(shelf));
-            button.HorizontalAlignment = HorizontalAlignment.Stretch;
-            button.VerticalAlignment = VerticalAlignment.Stretch;
-            button.Content = stack;
-            button.Padding = new(7, 0, 7, 0);
-            button.CornerRadius = new(20);
-            button.BorderThickness = new(1);
-            button.BorderBrush = active ? Tone(.22) : ClearBrush();
-            button.Background = active ? Tone(.14) : ClearBrush();
-            Grid.SetRow(button, i / columns);
-            Grid.SetColumn(button, i % columns);
-            grid.Children.Add(button);
-            if (active) button.Loaded += (_, _) => button.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+            var visible = lib.VisibleShelves.ToHashSet();
+            if (!visible.Contains(cycleShelf)) { ClosePanel(); return; }
+            if (cycleOrder.RemoveAll(s => !visible.Contains(s)) != 0) highlightCycle = null;
         }
-        var hint = SingleLine(Tr("松开 Ctrl 确认 · Shift 反向 · Esc 取消", "Release Ctrl to switch · Shift reverses · Esc cancels"), 11, 400, .58);
-        hint.TextAlignment = TextAlignment.Center;
-        var shell = new Grid { Background = ClearBrush(), Padding = new(13, 16, 13, 10), RowSpacing = 10 };
-        shell.RowDefinitions.Add(new());
-        shell.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        if (cycleOrder.Count == 0) { ClosePanel(); return; }
+        int n = cycleOrder.IndexOf(cycleShelf ?? lib.View);
+        if (n < 0) n = delta > 0 ? -1 : 0;
+        cycleShelf = cycleOrder[(n + cycleOrder.Count + delta) % cycleOrder.Count];
+        if (delta != 0 && highlightCycle != null) { highlightCycle(cycleShelf); return; }
+
+        double art = Round(Clamp(Min(Layout.Width, Layout.Height) * .12, 56, 96));
+        double well = art + (art >= 84 ? 20 : 16);
+        double gap = art < 78 ? 6 : 8;
+        double margin = Clamp(Layout.Width * .035, 14, 28);
+        double width = Min(1120, Min(Layout.Width - 2 * margin,
+            cycleOrder.Count * (well + gap) - gap + 48));
+        var stack = Stack(gap, Orientation.Horizontal);
+        stack.Padding = new(6, 8, 6, 4);
+        var scroll = ScrollBox(stack, true);
+        scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        scroll.IsTabStop = false;
+        var shell = new Grid { Background = ClearBrush(), Padding = new(18, 16, 18, 16) };
         shell.Children.Add(scroll);
-        shell.Children.Add(hint);
-        Grid.SetRow(hint, 1);
-        MountPanel(shell, SheetKind.Default, columns * (item + 8) + 18, rows * (height + 8) + 44);
+        CancellationToken token = default;
+        var tiles = new Dictionary<Shelf, Action<bool>>();
+        foreach (var shelf in cycleOrder)
+        {
+            string name = shelf == lib.Local ? Tr("本地", "Local") :
+                shelf == lib.Online ? Tr("在线", "Online") : shelf.Label(Pref.English);
+            var plate = ArtworkTile(well, 20);
+            plate.Background = new SolidColorBrush(White(.18));
+            plate.Children.Add(CycleRim(20, .9, .42, .14));
+            var image = ArtworkTile(art, 16);
+            image.Children.Add(new Image
+            {
+                Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Artwork.Asset("default.webp"))),
+                Stretch = Stretch.UniformToFill
+            });
+            if (shelf.Cover is { Length: > 0 } path)
+                image.Loaded += (_, _) => LoadThumbnail(image, path, shelf.CoverUrl, token);
+            var holder = ArtworkTile(art, 16);
+            holder.Children.Add(image);
+            holder.Children.Add(CycleRim(16, .6, .28, .06));
+            var tile = new Grid { Width = well, Height = well };
+            tile.Children.Add(plate);
+            tile.Children.Add(holder);
+            var label = SingleLine(name, 11);
+            label.TextAlignment = TextAlignment.Center;
+            label.Width = well;
+            var face = Stack(6);
+            face.Children.Add(tile);
+            face.Children.Add(label);
+            var button = BareButton(name + " " + shelf.CountLabel(Pref.English), () => CommitCycle(shelf));
+            button.CornerRadius = new(20);
+            button.Content = face;
+            button.VerticalAlignment = VerticalAlignment.Top;
+            stack.Children.Add(button);
+            bool? active = null;
+            void Select(bool selected)
+            {
+                if (active == selected) return;
+                CycleHighlight(plate, selected, active != null && scene?.Reduced == false);
+                active = selected;
+                label.FontWeight = Weight(selected ? 600 : 400);
+                label.Opacity = selected ? 1 : .78;
+                AutomationProperties.SetItemStatus(button, selected ? Tr("已选中", "Selected") : "");
+            }
+            Select(cycleShelf == shelf);
+            tiles.Add(shelf, Select);
+        }
+        void Center(Shelf selected, bool immediate)
+        {
+            if (!scroll.IsLoaded || token.IsCancellationRequested) return;
+            double center = 6 + cycleOrder.IndexOf(selected) * (well + gap) + well / 2;
+            double offset = Clamp(center - scroll.ViewportWidth / 2, 0, scroll.ScrollableWidth);
+            scroll.ChangeView(offset, null, null, immediate || scene?.Reduced == true);
+        }
+        scroll.Loaded += (_, _) => { if (cycleShelf != null) Center(cycleShelf, true); };
+        highlightCycle = selected =>
+        {
+            foreach (var (shelf, select) in tiles) select(shelf == selected);
+            Center(selected, false);
+        };
+        token = MountPanel(shell, SheetKind.Default, width, well + 66);
+    }
+    private static Border CycleRim(double radius, double width, double top, double bottom)
+    {
+        var brush = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1) };
+        brush.GradientStops.Add(new GradientStop { Offset = 0, Color = White(top) });
+        brush.GradientStops.Add(new GradientStop { Offset = 1, Color = White(bottom) });
+        return new Border { BorderBrush = brush, BorderThickness = new(width), CornerRadius = new(radius) };
+    }
+    private static void CycleHighlight(Grid plate, bool selected, bool animate)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(plate);
+        float target = selected ? 1 : 0;
+        if (!animate) { visual.Opacity = target; return; }
+        visual.CenterPoint = new((float)plate.Width / 2, (float)plate.Height / 2, 0);
+        var opacity = visual.Compositor.CreateScalarKeyFrameAnimation();
+        opacity.InsertKeyFrame(1, target);
+        var scale = visual.Compositor.CreateVector3KeyFrameAnimation();
+        scale.InsertKeyFrame(0, new(selected ? .94f : 1));
+        scale.InsertKeyFrame(1, new(selected ? 1 : .94f));
+        opacity.Duration = scale.Duration = TimeSpan.FromMilliseconds(220);
+        visual.StartAnimation("Opacity", opacity);
+        visual.StartAnimation("Scale", scale);
     }
     private void PlayAll(bool shuffle)
     {

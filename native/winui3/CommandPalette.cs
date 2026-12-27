@@ -232,7 +232,7 @@ internal sealed partial class MainWindow
                 {
                     var found = await Providers.Search(source.Id, query, ct);
                     ct.ThrowIfCancellationRequested();
-                    results.AddRange(found);
+                    results.AddRange(found.Where(CurrentAccount).DistinctBy(song => song.Id));
                 }
                 if (results.Count == 0) message = Tr("未找到结果", "No results found");
             }

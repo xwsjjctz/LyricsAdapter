@@ -6,12 +6,52 @@ namespace LyricsAdapter.WinUI;
 
 internal static class Program
 {
+    private static DesktopActivation? desktop;
+    private static string? receipt;
+
+    private static void ConfirmHandoff()
+    {
+        if (receipt != null) File.WriteAllText(receipt, "ready");
+    }
+
+    public static void WindowReady(MainWindow window)
+    {
+        if (desktop == null) return;
+        var queue = window.DispatcherQueue;
+        desktop.Listen(confirm => queue.TryEnqueue(() =>
+        {
+            if (window.ShowExisting()) confirm();
+        }));
+        ConfirmHandoff();
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--migrate-electron"])
+        {
+            try
+            {
+                using var guard = ProfileMigration.Enter(Paths.Root, migrate: true);
+                using var input = Console.OpenStandardInput();
+                ProfileMigration.Apply(Paths.Root, input);
+            }
+            catch { Environment.ExitCode = 20; }
+            return;
+        }
         // Install/update hooks must exit before XAML, the player or SQLite start.
         if (!args.Contains("--preview", StringComparer.OrdinalIgnoreCase))
             Velopack.VelopackApp.Build().Run();
+        using var instance = Paths.Preview ? null : new DesktopActivation("LyricsAdapter.Desktop");
+        if (args is ["--handoff", var token] && Guid.TryParseExact(token, "N", out var id))
+            receipt = Path.Combine(Paths.Root, $"ready-{id:N}");
+        if (instance is { Primary: false })
+        {
+            if (instance.Redirect(TimeSpan.FromSeconds(20))) ConfirmHandoff();
+            return;
+        }
+        desktop = instance;
+        using var lease = Paths.Preview ? null : ProfileMigration.Enter(Paths.Root, migrate: false);
         XamlGeneratedProgram.XamlGeneratedMain();
     }
 }

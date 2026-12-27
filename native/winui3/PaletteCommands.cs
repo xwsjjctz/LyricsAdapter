@@ -17,7 +17,8 @@ internal sealed partial class MainWindow
             new(group, Tr("切换到", "Switch to ") + label, icon, () => Browse(shelf),
                 Detail: shelf.Songs.Count.ToString(), Keywords: words);
         yield return Source(lib.Local, Tr("本地", "Local"), Symbols.Drive, "local library 本地音乐");
-        yield return Source(lib.Online, Tr("在线播放记录", "Online History"), Symbols.History, "online recent 在线音乐");
+        if (lib.Online.Songs.Count > 0)
+            yield return Source(lib.Online, Tr("在线播放记录", "Online History"), Symbols.History, "online recent 在线音乐");
     }
 
     private IEnumerable<PaletteItem> PlaylistItems(bool manage = false)
@@ -53,6 +54,9 @@ internal sealed partial class MainWindow
         yield return new(Tr("页面", "Pages"),
             Pref.List ? Tr("切换到瀑布流", "Switch to poster wall view") : Tr("切换到旧版列表", "Switch to classic list view"),
             Pref.List ? Symbols.Wall : Symbols.ViewList, ToggleLayout, Keywords: "wall list poster cover grid layout 经典 海报墙 布局");
+        yield return new(Tr("页面", "Pages"), Tr("切换横竖屏", "Switch window orientation"),
+            Symbols.Rotate, ToggleWindowOrientation, Keys: DisplayBinding("toggleWindowOrientation"),
+            Keywords: "横屏 竖屏 窗口 portrait landscape orientation window");
         foreach (var entry in Sources(library)) yield return entry;
         yield return new(library, Tr("打开歌单", "Open playlist"), Symbols.Playlist,
             Detail: lib.VisibleShelves.Count(s => s.IsCollection && !s.IsCatalogError).ToString(),

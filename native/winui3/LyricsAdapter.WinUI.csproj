@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <Version>0.7.4</Version>
+    <Version>0.8.0</Version>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <RootNamespace>LyricsAdapter.WinUI</RootNamespace>
@@ -32,6 +32,12 @@
     <BuildTaskbar Condition="'$(BuildTaskbar)'=='' And Exists('$(VsWhere)')">true</BuildTaskbar>
     <BuildPlugins Condition="'$(BuildPlugins)'=='' And Exists('..\..\node_modules\esbuild\package.json')">true</BuildPlugins>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(RenderBenchmark)'=='true'">
+    <DefineConstants>$(DefineConstants);RENDER_BENCHMARK</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RenderBenchmark)'=='true'">
+    <Compile Include="Tests\Rendering\Fixture.cs" />
+  </ItemGroup>
   <!-- Resource indexes, generated manifests and activation paths differ. -->
   <PropertyGroup Condition="'$(WindowsAppSDKSelfContained)'=='false'">
     <OutputPath>bin\$(Platform)\$(Configuration)\system-winui\</OutputPath>

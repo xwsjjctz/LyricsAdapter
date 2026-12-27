@@ -12,36 +12,83 @@ using static System.Math;
 
 namespace LyricsAdapter.WinUI.Rendering;
 
-internal sealed class LyricStage : IDisposable
+internal sealed partial class LyricStage : IDisposable
 {
-    private sealed record Segment(Rect Box, int Begin, int End, bool Emphasis);
     private sealed class Row : IDisposable
     {
         public required Line Line;
         public required CanvasTextLayout Text;
         public required float Height;
-        public required float Top;
+        public required LyricCue Cue;
+        public float Top;
+        public double Delay;
+        public bool Hot, Collapsed;
         public required float TextHeight;
+        public float TextX, TranslationX;
         public required float Size;
-        public Segment[][]? Sweep;
+        public required float Gap;
+        private WordSweep? sweep;
+        private bool measured;
+        public WordSweep? Words(ICanvasResourceCreatorWithDpi device)
+        {
+            if (!measured)
+            {
+                sweep = WordSweep.Create(device, Line, Text, Size);
+                measured = true;
+            }
+            return sweep;
+        }
+        public void DropWords()
+        {
+            sweep?.Dispose();
+            sweep = null;
+            measured = false;
+        }
         public CanvasTextLayout? Translation;
+        public CanvasCommandList? InactiveText;
+        public GaussianBlurEffect? Blur;
         public float Offset, Velocity, Scale, Light;
-        public void Dispose() { Text.Dispose(); Translation?.Dispose(); }
+        public RowVisual? Visual;
+        public void ReleaseVisual()
+        {
+            Visual?.Dispose();
+            Visual = null;
+            DropWords();
+        }
+        public void DropBlur()
+        {
+            Blur?.Dispose(); Blur = null;
+            InactiveText?.Dispose(); InactiveText = null;
+        }
+        public void Dispose() { ReleaseVisual(); DropBlur(); Text.Dispose(); Translation?.Dispose(); }
     }
     private Row[] rows = [];
     private readonly List<(Rect Area, int Ms)> hits = [];
     private Captions? captions;
     private (int Size, int Gap, int Width, int Dpi, bool Enhanced) key;
     private int index = -1, generation = -1, firstRow;
-    private double followAt, changedAt;
+    private LyricTimeline timeline = new([]);
+    private int lead = -1, focusEnd, latestGroup;
+    private Layout previousLayout;
+    private LyricInterlude.Cue? rest;
+    private bool wasPlaying, wasSinging, wasBrowsing;
+    private LyricMotion followMotion = LyricMotion.Return;
+    private double followAt, changedAt, previousFrame;
+    private int previousPosition;
     private double? revealAt;
     private float scroll, anchor;
     public bool Animating { get; private set; }
     public bool Browsing => followAt > 0;
     public bool AutoFollowDue(double time) => Browsing && time >= followAt;
     public bool IsVisible(Captions doc) => ReferenceEquals(captions, doc) && hits.Count > 0;
-    public int? Hit(Point p)
+    public int? Hit(Point p, double time)
     {
+        if (viewport != null)
+        {
+            foreach (var row in rows)
+                if (!row.Collapsed && row.Visual?.Contains(p, time) == true) return row.Line.Start;
+            return null;
+        }
         foreach (var hit in hits) if (hit.Area.Contains(p)) return hit.Ms;
         return null;
     }
@@ -59,39 +106,40 @@ internal sealed class LyricStage : IDisposable
         Follow();
     }
 
-    private static Segment[][] Measure(Row row)
+    private static CanvasTextLayout Shape(ICanvasResourceCreator device, string text,
+        CanvasTextFormat format, float width, bool translation = false)
     {
-        List<Segment> segments = [];
-        int offset = 0;
-        foreach (var w in row.Line.Words)
+        float em = format.FontSize;
+        format.LineSpacingMode = CanvasLineSpacingMode.Uniform;
+        format.LineSpacing = em * (translation ? 1.2f : 1.12f);
+        format.LineSpacingBaseline = em * (translation ? .96f : .92f);
+        var layout = new CanvasTextLayout(device, text, format, width, 0);
+        layout.SetCharacterSpacing(0, text.Length, 0, -em * (translation ? .015f : .025f), 0);
+        layout.SetPairKerning(0, text.Length, true);
+
+        // Use the narrowest measure that preserves the same line count.
+        // DirectWrite still decides where a valid break can occur. Never
+        // insert newlines into the string used to locate the timed syllables.
+        int count = layout.LineCount;
+        if (count is >= 2 and <= 5 && !text.Contains('\n'))
         {
-            if (string.IsNullOrEmpty(w.Text)) continue;
-            int at = row.Line.Text.IndexOf(w.Text, offset, StringComparison.Ordinal);
-            if (at < 0) continue;
-            offset = at + w.Text.Length;
-            if (w.End <= w.Start || string.IsNullOrWhiteSpace(w.Text)) continue;
-            // DirectWrite resolves clusters, ligatures, bidi runs and soft wraps
-            // before we split a timed token into its physical line fragments.
-            var areas = row.Text.GetCharacterRegions(at, w.Text.Length).Select(r => r.LayoutBounds).ToArray();
-            double total = areas.Sum(a => a.Width);
-            if (total <= 0) continue;
-            double x = 0;
-            foreach (var area in areas)
+            float lo = width * (count - 1) / count, hi = width;
+            for (int i = 0; i < 6 && hi - lo > 1; i++)
             {
-                int begin = w.Start + (int)((w.End - w.Start) * x / total);
-                x += area.Width;
-                int end = w.Start + (int)((w.End - w.Start) * x / total);
-                segments.Add(new(area, begin, end, w.End - w.Start >= 850 && w.Text.Length <= 14));
+                float mid = (lo + hi) / 2;
+                layout.RequestedSize = new(mid, 0);
+                if (layout.LineCount > count) lo = mid;
+                else hi = mid;
             }
+            layout.RequestedSize = new(hi, 0);
         }
-        return segments.GroupBy(p => p.Box.Y()).Select(g => g.ToArray()).ToArray();
+        return layout;
     }
 
-    private void LayoutRows(CanvasDrawingSession ds, Captions doc, float width, Preferences prefs, int active)
+    private void LayoutRows(ICanvasResourceCreator ds, Captions doc, float width, Preferences prefs, int active)
     {
         foreach (var row in rows) row.Dispose();
         captions = doc;
-        float y = 0;
         // Limit the lifetime and number of DirectWrite layouts, not the
         // timestamp range that can be followed or reached by seeking.
         int count = Min(480, doc.Lines.Length);
@@ -100,52 +148,106 @@ internal sealed class LyricStage : IDisposable
         for (int i = 0; i < count; i++)
         {
             var line = doc.Lines[firstRow + i];
-            float size = prefs.FontSize * (line.Backing ? .76f : 1);
+            float size = prefs.FontSize * (line.Backing ? .7f : 1);
             using var format = new CanvasTextFormat
             {
                 FontFamily = prefs.EnhancedFont ? "Microsoft YaHei UI" : "Segoe UI Variable Display",
-                FontWeight = Weight(prefs.EnhancedFont ? 900 : 800),
+                FontWeight = Weight(prefs.EnhancedFont ? 800 : 700),
                 FontSize = size,
                 WordWrapping = CanvasWordWrapping.Wrap,
                 HorizontalAlignment = line.Right ? CanvasHorizontalAlignment.Right : CanvasHorizontalAlignment.Left
             };
-            var text = new CanvasTextLayout(ds, line.Text, format, width, 0);
-            float textHeight = Max(size * 1.15f, text.LayoutBounds.H());
+            var text = Shape(ds, line.Text, format, width);
+            float textHeight = Max(size * 1.12f, text.LayoutBounds.H());
+            float gap = line.Backing ? size * .35f : Max(0, .76f * size + prefs.LineGap - 24);
             CanvasTextLayout? translated = null;
             float height = textHeight;
             if (!string.IsNullOrWhiteSpace(line.Translation))
             {
-                format.FontSize = size * .57f;
+                format.FontSize = size * .5f;
                 format.FontWeight = Weight(600);
-                translated = new CanvasTextLayout(ds, line.Translation, format, width, 0);
-                height += Max(size * .83f, translated.LayoutBounds.H());
+                translated = Shape(ds, line.Translation, format, width, true);
+                height += Max(size * .6f, translated.LayoutBounds.H());
             }
-            rows[i] = new() { Line = line, Text = text, Translation = translated, Height = height, TextHeight = textHeight, Top = y, Size = size, Scale = .97f };
-            y += height + (line.Backing ? size * .35f : Max(0, .76f * size + prefs.LineGap - 24));
+            rows[i] = new() { Line = line, Text = text, Translation = translated, Height = height,
+                TextHeight = textHeight, TextX = line.Right ? width - (float)text.RequestedSize.Width : 0,
+                TranslationX = line.Right && translated != null ? width - (float)translated.RequestedSize.Width : 0,
+                Cue = timeline[firstRow + i], Gap = gap, Size = size, Scale = .97f };
         }
         generation = -1;
         Follow();
     }
 
-    public void Draw(CanvasDrawingSession ds, Layout layout, Captions doc, Preferences prefs, int position, int seek,
-        bool playing, bool clockReady, bool reduced, double now, float dt, float alpha, float controls, Point cursor)
+    // A group changes height only when its backing line enters or leaves.
+    // Recalculate these targets on a cue boundary, never on a word tick.
+    private void Reflow(int active, bool playing, bool singing, Layout layout, (int Start, int End) gap)
     {
+        float y = 0;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var row = rows[i];
+            row.Hot = singing && i >= lead && i <= active;
+            row.Collapsed = row.Cue.First < firstRow + i && playing && !row.Hot && !Browsing;
+            row.Top = row.Collapsed ? y - .8f * row.Height : y + row.Gap / 2;
+            if (!row.Collapsed) y += row.Height + row.Gap;
+        }
+        rest = null;
+        if (Browsing) return;
+
+        var current = rows[lead];
+        var last = rows[Min(rows.Length - 1, current.Cue.Last - firstRow)];
+        float end = last.Collapsed ? current.Top + current.Height : last.Top + last.Height;
+        anchor = layout.Portrait ? current.Top - current.Gap / 2 : (current.Top + end) / 2;
+        if (gap != default && active + 1 < rows.Length)
+        {
+            var next = rows[active + 1];
+            var dots = new LyricInterlude.Dots(next.Size, layout.Lyrics.W(), layout.Height);
+            float h = dots.Height;
+            // Before the first lyric, make room below the anchor. In a gap
+            // slide the finished block up and keep the next group in place.
+            if (active < 0) foreach (var row in rows) row.Top += h;
+            else for (int i = 0; i <= active; i++) rows[i].Top -= h;
+            float cx = next.Line.Right ? layout.Lyrics.Right.F() - dots.HalfWidth : layout.Lyrics.X() + dots.HalfWidth;
+            float cy = layout.Lyrics.Y() + layout.LyricAnchor - anchor + next.Top - next.Gap / 2 - h / 2;
+            rest = new(gap.Start, gap.End, new(cx, cy), dots);
+        }
+        int above = 0;
+        for (int i = 0; i < lead; i++)
+        {
+            var row = rows[i];
+            if (!row.Collapsed && row.Cue.First == i + firstRow &&
+                row.Top + row.Height + row.Gap / 2 >= anchor - layout.LyricAnchor) above++;
+        }
+        foreach (var row in rows)
+            row.Delay = followMotion.Delay(above, row.Cue.Group - current.Cue.Group);
+    }
+
+    private readonly record struct Frame(float Padding, float Width, int Active, float Top, float Reveal,
+        float Elapsed, bool Jump);
+
+    private bool Prepare(ICanvasResourceCreatorWithDpi ds, Layout layout, Captions doc, Preferences prefs,
+        int position, int seek, bool playing, bool clockReady, bool reduced, double now, float dt, bool retained, out Frame frame)
+    {
+        frame = default;
         hits.Clear(); Animating = false;
         if (doc.Lines.Length == 0)
         {
             if (rows.Length != 0) Clear();
-            return;
+            return false;
         }
         Rect view = layout.Lyrics;
-        bool portrait = layout.Portrait;
-        if (view.Width < 50 || view.Height < 30) return;
-        float padding = Max(6, prefs.FontSize * .22f) + prefs.FontSize * .32f;
+        if (view.Width < 50 || view.Height < 30) return false;
+        float padding = Min(view.W() * .16f, layout.Width <= 1024 ? 20 : prefs.FontSize);
         float width = view.W() - padding * 2;
-        if (width <= 0) return;
+        if (width <= 0) return false;
         var newKey = (prefs.FontSize, prefs.LineGap, (int)width, (int)ds.Dpi, prefs.EnhancedFont);
-        int at = doc.Index(position);
         bool installing = !ReferenceEquals(doc, captions);
-        if (installing) revealAt = null;
+        if (installing)
+        {
+            timeline = new(doc.Lines);
+            revealAt = null;
+        }
+        int at = timeline.Index(position);
         if (installing || newKey != key || firstRow > 0 && at < firstRow + 48 ||
             firstRow + rows.Length < doc.Lines.Length && at >= firstRow + rows.Length - 48)
         {
@@ -159,18 +261,79 @@ internal sealed class LyricStage : IDisposable
         if (clockReady) revealAt ??= now;
         float reveal = revealAt is { } start ? reduced ? 1 : Ease((now - start) / .22, .2, .3) : 0;
         Animating = revealAt != null && reveal < 1;
-        alpha *= reveal;
-        bool jump = generation != seek || waiting || reduced;
-        if (generation != seek || AutoFollowDue(now)) Follow();
-        if (index != active) changedAt = now;
+        // Use elapsed time for the closed-form spring. A stalled render thread
+        // must not play back missing frames after the audio clock has moved on.
+        float elapsed = previousFrame == 0 ? dt : (float)Clamp(now - previousFrame, 0, .35);
+        bool returning = AutoFollowDue(now);
+        bool reset = generation != seek || lead < 0;
+        bool resized = previousLayout != layout;
+        bool jump = reset || waiting || reduced || resized || !retained && Abs(position - previousPosition) >= 350;
+        if (reset || returning) Follow();
+        bool changed = reset || active != index || position < previousPosition;
+        if (changed)
+        {
+            var focus = timeline.Focus(firstRow, at, position, reset);
+            lead = focus.Lead - firstRow;
+            focusEnd = focus.End;
+            latestGroup = rows[Max(0, active)].Cue.Group;
+        }
+        bool singing = position < focusEnd;
+        var gap = Browsing || reduced ? default : timeline.Interlude(at, focusEnd, position);
+        if (changed || returning || resized || rest.HasValue != (gap != default) ||
+            playing != wasPlaying || singing != wasSinging || Browsing != wasBrowsing)
+        {
+            changedAt = now;
+            followMotion = returning || gap != default ? LyricMotion.Return : timeline.Follow(firstRow + lead);
+            Reflow(active, playing, singing, layout, gap);
+            wasPlaying = playing;
+            wasSinging = singing;
+            wasBrowsing = Browsing;
+        }
+        previousFrame = now;
+        previousLayout = layout;
+        previousPosition = position;
         generation = seek;
         index = active;
-        if (!Browsing)
-        {
-            var current = rows[Max(0, index)];
-            anchor = current.Top + (portrait ? 0 : current.Height / 2);
-        }
         float top = view.Y() + layout.LyricAnchor - anchor - scroll;
+        frame = new(padding, width, active, top, reveal, elapsed, jump);
+        return true;
+    }
+
+    public void Draw(CanvasDrawingSession ds, Layout layout, Captions doc, Preferences prefs, int position, int seek,
+        bool playing, bool clockReady, bool reduced, double now, float dt, float alpha, float controls, Point cursor)
+    {
+        if (!Prepare(ds, layout, doc, prefs, position, seek, playing, clockReady, reduced, now, dt, false, out var frame)) return;
+        Rasterize(ds, layout, prefs, position, playing, reduced, now, alpha, controls, cursor, frame, null);
+    }
+
+    // Match FocusDomLyricPlayer: pausing reveals the backing vocals without
+    // enlarging or brightening every surrounding main line.
+    private float ScaleAt(Row row, bool playing) =>
+        row.Hot || Browsing || (row.Line.Backing && !playing) ? 1 : row.Collapsed ? .6f : .97f;
+
+    private float Opacity(Row row, bool hover, bool playing)
+    {
+        if (row.Collapsed) return 0;
+        float idle = row.Line.Backing && !playing ? .4f : .2f;
+        float light = row.Hot ? .85f : hover ? .92f : Browsing ? .72f : idle;
+        return .96f * light * (row.Line.Backing ? .4f : 1);
+    }
+
+    private float BlurAt(Row row, Layout layout)
+    {
+        int group = row.Cue.Group;
+        int first = rows[lead].Cue.Group;
+        int level = group < first ? 2 + first - group : 1 + Abs(group - latestGroup);
+        return Min(5, level * (layout.Width <= 1024 ? .8f : 1));
+    }
+
+    private void Rasterize(CanvasDrawingSession ds, Layout layout, Preferences prefs, int position, bool playing,
+        bool reduced, double now, float alpha, float controls, Point cursor, Frame frame, Rect? sample)
+    {
+        var (padding, width, _, top, reveal, elapsed, jump) = frame;
+        alpha *= reveal;
+        var view = layout.Lyrics;
+        bool portrait = layout.Portrait;
         float fadeTop = Min(portrait ? 24 : 72, view.H() / 4), fadeBottom = Min(portrait ? 36 : 72, view.H() / 4);
         using var clip = ds.CreateLayer(alpha, view);
         using var mask = new CanvasLinearGradientBrush(ds, [
@@ -191,40 +354,55 @@ internal sealed class LyricStage : IDisposable
                 StartPoint = new(0, footer - footerFade), EndPoint = new(0, footer)
             } : null;
         using var shield = lower != null ? ds.CreateLayer(lower) : null;
+        rest?.Paint(ds, position);
         bool highlighted = false;
         for (int i = 0; i < rows.Length; i++)
         {
             var row = rows[i];
-            bool hot = i == active || (i < active && position < row.Line.End);
-            int distance = Abs(i - active);
+            bool hot = row.Hot;
+            // The fallback canvas has no RowVisual to retire the cached
+            // brushes and glow textures once a phrase has finished.
+            if (!sample.HasValue && (!hot || !prefs.WordSync)) row.DropWords();
             float target = top + row.Top;
-            float scale = hot || Browsing ? 1 : row.Line.Backing && playing ? .75f : .97f;
+            float scale = ScaleAt(row, playing);
             bool offscreen = Abs(target - view.MidY()) > view.Height + row.Height;
-            if (jump || offscreen)
+            if (sample.HasValue)
+            {
+                if (row.Visual == null) continue;
+                var region = sample.Value;
+                row.Offset = row.Visual.Y(now);
+                if (row.Offset > region.Bottom + 18 || row.Offset + row.Height < region.Top - 18) continue;
+            }
+            else if (jump || offscreen)
             {
                 row.Offset = target; row.Velocity = 0; row.Scale = scale; row.Light = hot ? 1 : 0;
             }
             else
             {
                 // Closed form damped step, independent of the display refresh rate.
-                float t = Min(dt, .06f);
-                if (Browsing || now - changedAt >= Min(8, distance) * .022)
+                float t = elapsed;
+                var motion = Browsing ? LyricMotion.Browse : followMotion;
+                if (Browsing || now - changedAt >= row.Delay || Abs(row.Velocity) > 2)
                 {
-                    float omega = Browsing ? 28 : 12.8f;
-                    float x = row.Offset - target;
-                    float b = row.Velocity + omega * x;
-                    float decay = MathF.Exp(-omega * t);
-                    row.Offset = target + (x + b * t) * decay;
-                    row.Velocity = (row.Velocity - omega * b * t) * decay;
+                    var (offset, velocity) = motion.At(t, row.Offset - target, row.Velocity);
+                    row.Offset = target + offset;
+                    row.Velocity = velocity;
                 }
                 row.Scale += (scale - row.Scale) * (1 - MathF.Exp(-t * 11));
                 row.Light += ((hot ? 1 : 0) - row.Light) * (1 - MathF.Exp(-t * 12));
                 Animating |= Abs(row.Offset - target) > .15 || Abs(row.Light - (hot ? 1 : 0)) > .01;
             }
-            if (alpha <= 0 || row.Offset > view.Bottom + 18 || row.Offset + row.Height < view.Y - 18) continue;
+            if (row.Collapsed || alpha <= 0 || row.Offset > view.Bottom + 18 || row.Offset + row.Height < view.Y - 18)
+            {
+                if (row.Blur != null) row.DropBlur();
+                if (!sample.HasValue) row.DropWords();
+                continue;
+            }
             var box = new Rect(view.X + padding, row.Offset, width, row.Height);
-            var area = box.Inset(-padding * .6f);
-            hits.Add((area, row.Line.Start));
+            RenderStats.Current?.Row(prefs.WordSync && hot && row.Line.Words.Length > 0);
+            double side = prefs.FontSize * .32;
+            var area = new Rect(box.X - side, box.Y - row.Gap / 2, box.Width + 2 * side, box.Height + row.Gap);
+            if (!sample.HasValue) hits.Add((area, row.Line.Start));
             bool hover = !highlighted && view.Contains(cursor) && area.Contains(cursor);
             if (hover)
             {
@@ -233,101 +411,68 @@ internal sealed class LyricStage : IDisposable
             }
             var before = ds.Transform;
             ds.Transform = Matrix3x2.CreateScale(row.Scale, new Vector2(row.Line.Right ? box.Right.F() : box.X(), box.MidY())) * before;
-            float blur = prefs.BlurLines && !Browsing && !hover && !hot ? Min(4.5f, 1.4f + distance * .65f) * (1 - row.Light) : 0;
-            float a = (float)Lerp(hover ? .92 : Browsing ? .72 : .37, 1, row.Light) * .96f;
-            if (blur > .25)
-            {
-                using var list = new CanvasCommandList(ds);
-                using (var draw = list.CreateDrawingSession()) DrawLine(draw, row, width, a, position, false, true);
-                using var fx = new GaussianBlurEffect { Source = list, BlurAmount = blur, Optimization = EffectOptimization.Speed };
-                ds.DrawImage(fx, box.X(), box.Y());
-            }
-            else
-            {
-                ds.Transform = Matrix3x2.CreateTranslation(box.X(), box.Y()) * ds.Transform;
-                DrawLine(ds, row, width, a, position, prefs.WordSync && hot, reduced);
-            }
+            float blur = prefs.BlurLines && !Browsing && !hover && !hot ? BlurAt(row, layout) * (1 - row.Light) : 0;
+            float a = Opacity(row, hover, playing);
+            ds.Transform = Matrix3x2.CreateTranslation(box.X(), box.Y()) * ds.Transform;
+            PaintLine(ds, row, width, a, position, prefs.WordSync && hot, reduced, blur);
             ds.Transform = before;
         }
     }
 
-    private static void DrawLine(CanvasDrawingSession ds, Row row, float width, float opacity, int ms, bool sweep, bool reduce)
+    private static void PaintLine(CanvasDrawingSession ds, Row row, float width, float a, int position,
+        bool sweep, bool reduced, float blur)
     {
-        if (sweep && row.Line.Words.Length > 0) row.Sweep ??= Measure(row);
-        if (!sweep || row.Sweep is not { Length: > 0 } parts) ds.DrawTextLayout(row.Text, 0, 0, White(opacity));
+        if (blur > .25)
+        {
+            // The shaped, unswept text is immutable for this layout. Keep
+            // only visible rows cached and composite their live opacity.
+            if (row.Blur == null)
+            {
+                row.InactiveText = new CanvasCommandList(ds);
+                using (var draw = row.InactiveText.CreateDrawingSession()) DrawLine(draw, row, 1, position, false, true);
+                row.Blur = new GaussianBlurEffect
+                {
+                    Source = row.InactiveText, Optimization = EffectOptimization.Speed, BlurAmount = blur,
+                    CacheOutput = row.Height < 512 && width < 4096
+                };
+            }
+            else if (Abs(row.Blur.BlurAmount - blur) > .01f) row.Blur.BlurAmount = blur;
+            var source = new Rect(-18, -18, width + 36, row.Height + 36);
+            ds.DrawImage(row.Blur, -18, -18, source, a);
+        }
         else
         {
-            foreach (var group in parts) DrawBand(ds, row, group, width, ms, reduce);
+            DrawLine(ds, row, a, position, sweep, reduced);
         }
-        if (row.Translation != null) ds.DrawTextLayout(row.Translation, 0, row.TextHeight, White(opacity * .75));
     }
 
-    // Clip a shaped DirectWrite run into sung, current and upcoming spans.
-    // Shaping the entire line once keeps kerning and line breaks stable as
-    // a syllable rises and long notes bloom. Nothing is clocked by frame count.
-    private static void DrawBand(CanvasDrawingSession ds, Row row, Segment[] group, float width, int ms, bool reduce)
+    private static void DrawTranslation(CanvasDrawingSession ds, Row row, float opacity)
     {
-        var first = group[0];
-        var current = group.LastOrDefault(p => p.Begin <= ms) ?? first;
-        float progress = Phase(ms, current.Begin, current.End);
-        bool reverse = group.Length > 1 && group[^1].Box.X < first.Box.X;
-        float fade = row.Size * .5f;
-        float x = reverse ? current.Box.Right.F() - progress * current.Box.W() : current.Box.X() + progress * current.Box.W();
-        float top = first.Box.Y(), h = first.Box.H();
-        float lift = reduce ? 0 : row.Size * .055f;
-        float emphasis = current.Emphasis && !reduce ? MathF.Pow(Max(0, MathF.Sin(progress * MathF.PI)), 1.3f) : 0;
-        if (ms < first.Begin || ms >= group[^1].End)
-        {
-            bool done = ms >= group[^1].End;
-            using var mask = ds.CreateLayer(1, new Rect(-6, top, width + 12, h));
-            ds.DrawTextLayout(row.Text, 0, done ? -lift : 0, White(done ? .98 : .36));
-            return;
-        }
-        if (progress >= 1) x += reverse ? -fade : fade;
-        float sign = reverse ? -1 : 1;
-        using var brush = new CanvasLinearGradientBrush(ds, White(.98), White(.36))
-        { StartPoint = new(x - sign * fade / 2, 0), EndPoint = new(x + sign * fade / 2, 0) };
-        float left = current.Box.X(), right = current.Box.Right.F();
-        if (lift == 0)
-        {
-            using var mask = ds.CreateLayer(1, new Rect(-6, top, width + 12, h));
-            ds.DrawTextLayout(row.Text, 0, 0, brush); return;
-        }
-        if (left > 0)
-        {
-            using var mask = ds.CreateLayer(1, new Rect(-6, top, left + 6, h));
-            ds.DrawTextLayout(row.Text, 0, reverse ? 0 : -lift, brush);
-        }
-        if (right < width)
-        {
-            using var mask = ds.CreateLayer(1, new Rect(right, top, width + 6 - right, h));
-            ds.DrawTextLayout(row.Text, 0, reverse ? -lift : 0, brush);
-        }
-        float y = -lift * (Smooth(progress) + emphasis * 1.6f);
-        if (emphasis > .015f)
-        {
-            using var lit = new CanvasCommandList(ds);
-            using (var s = lit.CreateDrawingSession())
-            {
-                using var region = s.CreateLayer(1, current.Box);
-                s.DrawTextLayout(row.Text, 0, y, White(.87f * emphasis));
-            }
-            using var glow = new GaussianBlurEffect { Source = lit, BlurAmount = row.Size * .16f };
-            ds.DrawImage(glow);
-        }
-        using var token = ds.CreateLayer(1, new Rect(left <= 0 ? -6 : left, top,
-            right - left + (left <= 0 ? 6 : 0) + (right >= width ? 6 : 0), h));
-        var original = ds.Transform;
-        ds.Transform = Matrix3x2.CreateScale(1 + .026f * emphasis, 1 + .065f * emphasis,
-            new Vector2(current.Box.MidX(), current.Box.MidY())) * original;
-        ds.DrawTextLayout(row.Text, 0, y, brush);
-        ds.Transform = original;
+        if (row.Translation == null) return;
+        float weight = row.Hot || row.Line.Words.Length == 0 ? .3f : .85f;
+        ds.DrawTextLayout(row.Translation, row.TranslationX, row.TextHeight, White(opacity * weight));
     }
+
+    private static void DrawLine(CanvasDrawingSession ds, Row row, float opacity, int ms, bool sweep, bool reduce,
+        bool includeTranslation = true)
+    {
+        var saved = ds.Transform;
+        if (row.TextX != 0) ds.Transform = Matrix3x2.CreateTranslation(row.TextX, 0) * saved;
+        if (sweep && row.Line.Words.Length > 0 && row.Words(ds) is { } words)
+        {
+            using var layer = opacity < .96f ? ds.CreateLayer(opacity / .96f) : null;
+            words.Draw(ds, ms, reduce);
+        }
+        else ds.DrawTextLayout(row.Text, 0, 0, White(opacity));
+        if (row.TextX != 0) ds.Transform = saved;
+        if (includeTranslation) DrawTranslation(ds, row, opacity);
+    }
+
     private void Clear()
     {
         foreach (var row in rows) row.Dispose();
-        rows = []; captions = null; revealAt = null;
+        rows = []; timeline = new([]); captions = null; revealAt = null;
         hits.Clear(); Follow();
     }
-    public void Dispose() => Clear();
+    public void Dispose() { ReleaseLayers(); Clear(); }
 }

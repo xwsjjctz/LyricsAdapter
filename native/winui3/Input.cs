@@ -23,15 +23,15 @@ internal sealed partial class MainWindow
     private Point start, last;
     private int initial = -1;
     private string? pressedTrack;
-    private bool moved, importing;
+    private bool moved;
+    private readonly SemaphoreSlim importGate = new(1, 1);
     private bool onSpeaker;
     private void ShowVolume()
     {
         if (scene == null || Focusing || PanelOpen || Layout.Width < 680) return;
         scene.RevealVolume(Now);
-        timer.Interval = TimeSpan.FromMilliseconds(16);
         volumeUntil = Now + .5;
-        Invalidate();
+        Request(RenderDirty.Transport);
     }
     private static bool Down(VirtualKey key) => (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;
     private void InstallInput()
@@ -65,7 +65,7 @@ internal sealed partial class MainWindow
             var p = e.GetCurrentPoint(canvas).Position;
             if (Abs(scene.PanelPointer.X - p.X) + Abs(scene.PanelPointer.Y - p.Y) < 3) return;
             scene.PanelPointer = p;
-            Invalidate();
+            Request(RenderDirty.Overlay);
         }), true);
         canvas.PointerReleased += Released;
         canvas.PointerCanceled += (_, _) => CancelDrag();
@@ -74,7 +74,7 @@ internal sealed partial class MainWindow
         {
             if (scene != null) scene.Pointer = new(-100, -100);
             Hold(false);
-            Invalidate();
+            Request(RenderDirty.Pointer);
         };
         canvas.RightTapped += (_, e) =>
         {
@@ -103,17 +103,25 @@ internal sealed partial class MainWindow
         else if (Focusing)
         {
             if (scene.InLyricShield(pointer.Position)) Wake();
-            else scene.ScrollLyrics(pointer.Position, amount, Now);
+            else
+            {
+                scene.ScrollLyrics(pointer.Position, amount, Now);
+                Request(RenderDirty.Lyrics);
+            }
         }
-        else scene.Scroll(amount, pointer.Position.X < Layout.Sidebar);
-        Invalidate(); e.Handled = true;
+        else
+        {
+            scene.Scroll(amount, pointer.Position.X < Layout.Sidebar);
+            Request(RenderDirty.Library);
+        }
+        e.Handled = true;
     }
     private void Pressed(object sender, PointerRoutedEventArgs e)
     {
         if (scene == null || !scene.Ready || PanelOpen || drag != Drag.None) return;
         var pointer = e.GetCurrentPoint(canvas);
         if (!pointer.Properties.IsLeftButtonPressed) return;
-        if (scene.VolumePopup && !scene.VolumeRect.Contains(pointer.Position)) { scene.HideVolume(); Invalidate(); }
+        if (scene.VolumePopup && !scene.VolumeRect.Contains(pointer.Position)) { scene.HideVolume(); Request(RenderDirty.Transport); }
         FocusCanvas();
         moved = false;
         last = start = pointer.Position;
@@ -133,7 +141,6 @@ internal sealed partial class MainWindow
         if (drag is Drag.Seek or Drag.Volume)
         {
             scene.BeginSlider(drag == Drag.Volume, Now);
-            if (Focusing && Layout.Portrait) timer.Interval = TimeSpan.FromMilliseconds(16);
             UpdateDrag(start);
         }
         e.Handled = true;
@@ -150,7 +157,7 @@ internal sealed partial class MainWindow
         }
         if (scene.VolumePopup && scene.VolumeRect.Inset(-6).Contains(p)) volumeUntil = Now + .5;
         if (drag != Drag.None) UpdateDrag(p);
-        Invalidate();
+        Request(RenderDirty.Pointer);
     }
     private void UpdateDrag(Point p)
     {
@@ -167,10 +174,12 @@ internal sealed partial class MainWindow
             case Drag.Item when moved && !Focusing && initial >= 0 && lib.View == lib.Local:
                 scene.DropIndex = scene.SongAt(p); break;
         }
-        last = p; Invalidate();
+        last = p;
+        Request(drag is Drag.Seek or Drag.Volume ? RenderDirty.Transport : Focusing ? RenderDirty.Lyrics : RenderDirty.Library);
     }
     private void CancelDrag()
     {
+        if (drag == Drag.None) return;
         bool slider = drag is Drag.Volume or Drag.Seek;
         drag = Drag.None;
         if (scene == null) return;
@@ -178,14 +187,10 @@ internal sealed partial class MainWindow
         if (slider)
         {
             scene.EndSlider(Now);
-            if (Focusing)
-            {
-                if (Layout.Portrait) timer.Interval = TimeSpan.FromMilliseconds(16);
-                Wake();
-            }
+            if (Focusing) Wake();
         }
         scene.Dragging = scene.DraggingThumb = false; scene.DropIndex = -1;
-        Invalidate();
+        Request(slider ? RenderDirty.Transport : Focusing ? RenderDirty.Lyrics : RenderDirty.Library);
     }
     private void Released(object sender, PointerRoutedEventArgs e)
     {
@@ -206,7 +211,6 @@ internal sealed partial class MainWindow
             lib.Move(lib.View, initial, drop); Refresh();
         }
         else if (!moved && action is Drag.Scroll or Drag.Item) Click(start);
-        Invalidate();
     }
     private void Click(Point p)
     {
@@ -225,7 +229,7 @@ internal sealed partial class MainWindow
         if (scene.IsBar(p)) return;
         if (Focusing)
         {
-            if (scene.LyricAt(p) is { } ms)
+            if (scene.LyricAt(p, Now) is { } ms)
             {
                 scene.ResetLyrics();
                 player.Seek((ms - (lib.Current?.AdvanceMs ?? 0)) / 1000d, true);
@@ -270,7 +274,7 @@ internal sealed partial class MainWindow
             else
             {
                 var pick = new FileOpenPicker();
-                pick.FileTypeFilter.Add(".mp3"); pick.FileTypeFilter.Add(".flac");
+                foreach (string ext in Metadata.ImportExtensions) pick.FileTypeFilter.Add(ext);
                 InitializeWithWindow.Initialize(pick, hwnd);
                 var files = await pick.PickMultipleFilesAsync();
                 if (files.Count > 0) ImportPaths(files.Select(f => f.Path).ToArray());
@@ -281,13 +285,13 @@ internal sealed partial class MainWindow
     private async void RepairMetadata()
     {
         var stop = lifetime.Token;
-        foreach (var song in lib.Local.Songs.Where(s => s.Duration <= 0 || string.IsNullOrWhiteSpace(s.Artist) || !File.Exists(s.Cover)).ToArray())
+        foreach (var song in lib.Local.Songs.Where(Metadata.NeedsRepair).ToArray())
         {
             if (stop.IsCancellationRequested) return;
             try
             {
                 var next = await Task.Run(() => Metadata.Read(song.FilePath, song), stop);
-                if (stop.IsCancellationRequested || !lib.Local.Songs.Contains(song)) continue;
+                if (stop.IsCancellationRequested || next == song || !lib.Local.Songs.Contains(song)) continue;
                 lib.Update(next);
                 Refresh(false);
                 if (next.Id == lib.Current?.Id) player.RefreshLyrics();
@@ -298,9 +302,11 @@ internal sealed partial class MainWindow
     }
     private async void ImportPaths(string[] paths)
     {
-        if (importing) return;
-        importing = true;
         var stop = lifetime.Token;
+        // A completed download can arrive during a folder scan. Serialize
+        // imports so each sees the updated list of known paths.
+        try { await importGate.WaitAsync(stop); }
+        catch (OperationCanceledException) { return; }
         try
         {
             string[] known = lib.Local.Songs.Select(t => t.FilePath).ToArray();
@@ -316,11 +322,12 @@ internal sealed partial class MainWindow
                 Browse(lib.Local);
                 Save();
             }
-            Notify(Tr($"已导入 {found.Count} 首", $"Imported {found.Count} tracks"));
+            Notify(found.Count > 0 ? Tr($"已导入 {found.Count} 首", $"Imported {found.Count} tracks") :
+                Tr("没有新增曲目，请选择未导入的 MP3、FLAC 或 M4A 文件", "No new tracks. Choose MP3, FLAC or M4A files not already in your library."));
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Paths.Log("import", ex); Notify(Tr("导入失败", "Import failed")); }
-        finally { importing = false; }
+        finally { importGate.Release(); }
     }
     private void Remove(HashSet<string> ids)
     {

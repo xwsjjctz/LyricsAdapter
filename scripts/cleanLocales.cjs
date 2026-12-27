@@ -24,6 +24,7 @@ async function defaultFn(context) {
     cleanWinLinux(appOutDir, electronPlatformName)
     if (electronPlatformName === 'win32') {
       verifyWindowsTaskbarHost(context)
+      if (process.env.LYRICSADAPTER_TRANSITION === '1') require('./embedWindowsTransition.cjs')(context)
     }
   }
 }

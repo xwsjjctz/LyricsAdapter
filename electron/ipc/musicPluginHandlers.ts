@@ -8,7 +8,7 @@ import { prepareMusicPluginDataDirectory, prepareMusicPluginDirectory } from '..
 import { PluginUpdateService } from '../services/plugins/pluginUpdates';
 import { fetchPluginUpdate } from '../services/plugins/pluginUpdateFetch';
 import { spawnPluginProcess } from '../services/plugins/pluginProcessSpawn';
-import type { PluginDataSnapshot } from '../plugin-host/protocol';
+import { pluginDataSnapshot, secretKey } from '../services/plugins/pluginCredentials';
 import { confirmPluginTrust } from '../services/plugins/pluginTrustDialog';
 import type { PluginUpdateSource } from '../../src/shared/pluginUpdate';
 import type { OnlineQuality } from '../../src/shared/onlineMusic';
@@ -26,32 +26,6 @@ export async function getMusicDownloadHeaders(url: string, cookie: string): Prom
   const resolved = resolvedAudio.get(url);
   if (resolved && resolved.expires > Date.now()) return registry.streamHeaders(resolved.id, getMusicPluginCookie(resolved.id));
   return { 'User-Agent': 'Mozilla/5.0', ...(cookie ? { Cookie: cookie } : {}) };
-}
-const LEGACY_SECRET_KEYS: Record<string, Record<string, string>> = {
-  qq: { cookie: 'qq_music_cookie', credential: 'qq_music_credential' },
-  netease: { cookie: 'netease_cookie' },
-};
-const secretKey = (id: string, name: string) => {
-  if (!/^[a-z][a-z0-9-]{0,63}$/.test(id) || !/^[a-z][a-z0-9-]{0,63}$/.test(name)) throw new Error('Invalid plugin secret name');
-  const legacy = Object.hasOwn(LEGACY_SECRET_KEYS, id) ? LEGACY_SECRET_KEYS[id]! : {};
-  return Object.hasOwn(legacy, name) ? legacy[name]! : `music-plugin:${id}:secret:${name}`;
-};
-/** The plugin's own secrets (by name) and data-area settings, for its isolated process. */
-function pluginDataSnapshot(id: string): PluginDataSnapshot {
-  const all = settingsStore.getAll();
-  const legacy = Object.hasOwn(LEGACY_SECRET_KEYS, id) ? LEGACY_SECRET_KEYS[id]! : {};
-  const secrets: Record<string, string> = {};
-  for (const [name, key] of Object.entries(legacy)) if (all[key] !== undefined) secrets[name] = all[key];
-  const secretPrefix = `music-plugin:${id}:secret:`;
-  const settingPrefix = `plugin:${id}:`;
-  const settings: Record<string, string> = {};
-  for (const [key, value] of Object.entries(all)) {
-    if (key.startsWith(secretPrefix)) {
-      const name = key.slice(secretPrefix.length);
-      if (!Object.hasOwn(legacy, name)) secrets[name] = value;
-    } else if (key.startsWith(settingPrefix)) settings[key] = value;
-  }
-  return { secrets, settings };
 }
 export function getMusicPluginCookie(id: string): string { return settingsStore.get(secretKey(id, 'cookie')) ?? ''; }
 export function musicPluginRequiresCookie(id: string): Promise<boolean> { return registry.requiresCookie(id); }
@@ -73,7 +47,7 @@ export function registerMusicPluginHandlers(): void {
     dataDirectory: prepareMusicPluginDataDirectory(userStateRepository.directoryPath),
     // Each plugin runs in its own utility process.
     spawn: spawnPluginProcess,
-    snapshot: pluginDataSnapshot,
+    snapshot: id => pluginDataSnapshot(id, settingsStore.getAll()),
     isEnabled: id => userStateRepository.getSetting(`music-plugin:${id}:enabled`) !== 'false',
     setEnabled: (id, enabled) => userStateRepository.setSetting(`music-plugin:${id}:enabled`, String(enabled)),
     host: id => ({ logger: {

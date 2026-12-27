@@ -27,7 +27,8 @@ internal sealed partial class MainWindow
                 if (token.IsCancellationRequested || !File.Exists(path)) return;
                 using var stream = File.OpenRead(path);
                 using var source = stream.AsRandomAccessStream();
-                var thumbnail = new BitmapImage { DecodePixelWidth = 96 };
+                int width = (int)Math.Ceiling(holder.Width * (holder.XamlRoot?.RasterizationScale ?? 1));
+                var thumbnail = new BitmapImage { DecodePixelWidth = Math.Clamp(width, 96, 256) };
                 await thumbnail.SetSourceAsync(source);
                 if (token.IsCancellationRequested) return;
                 holder.Children.Clear();
@@ -39,7 +40,7 @@ internal sealed partial class MainWindow
         catch (Exception) { /* Keep the Material glyph for unreadable cached art. */ }
     }
 
-    private PaletteRow ResultRow(PaletteItem item, double top, Action hover, Action run,
+    private PaletteRow ResultRow(PaletteItem item, double top, Action? hover, Action run,
         Action<Song> add, CancellationToken token)
     {
         var face = new Grid { Height = 40, Margin = new(0, 2, 0, 2), Background = ClearBrush() };
@@ -81,36 +82,48 @@ internal sealed partial class MainWindow
         var target = BareButton(name, run);
         target.HorizontalAlignment = HorizontalAlignment.Stretch;
         target.Content = content;
-        target.IsTabStop = false;
-        target.Resources["ButtonBackgroundPointerOver"] = ClearBrush();
+        target.IsTabStop = hover == null;
+        target.Resources["ButtonBackgroundPointerOver"] = hover == null ? Tone(.08) : ClearBrush();
         target.Resources["ButtonBackgroundPressed"] = Tone(.06);
         face.Children.Add(target);
         if (item.Result is { } song)
         {
             bool added = lib.Online.Songs.Any(x => x.Id == song.Id);
-            var plus = BareButton(Tr("添加到在线列表", "Add to online list"), () => add(song));
-            plus.Content = Symbols.Icon(added ? Symbols.Check : Symbols.Add, 18);
-            plus.IsTabStop = false;
+            var menu = new MenuFlyout();
+            string addLabel = Tr("添加到在线曲库", "Add to online library");
+            var plus = BareButton(addLabel);
+            var option = new MenuFlyoutItem { Text = addLabel, Icon = Symbols.Icon(Symbols.Add, 18) };
+            menu.Items.Add(option);
+            void Added()
+            {
+                option.IsEnabled = plus.IsEnabled = false;
+                plus.Content = Symbols.Icon(Symbols.Check, 18);
+                AutomationProperties.SetName(plus, Tr("已添加到在线曲库", "Added to online library"));
+            }
+            void Add()
+            {
+                if (token.IsCancellationRequested || !CurrentAccount(song)) return;
+                Added();
+                add(song);
+            }
+            plus.Click += (_, _) => Add();
+            option.Click += (_, _) => Add();
+            if (added) Added();
+            else plus.Content = Symbols.Icon(Symbols.Add, 18);
+            plus.IsTabStop = hover == null;
             plus.Opacity = .72;
-            plus.IsEnabled = !added;
-            if (added) AutomationProperties.SetName(plus, Tr("已添加到在线列表", "Added to online list"));
             plus.Height = plus.Width = 26;
             plus.VerticalAlignment = VerticalAlignment.Center;
             plus.HorizontalAlignment = HorizontalAlignment.Right;
             plus.Margin = new(0, 0, 12, 0);
             target.Margin = new(0, 0, 36, 0);
             face.Children.Add(plus);
-            var menu = new MenuFlyout();
-            foreach (var quality in new[] { "128", "320", "flac" })
-            {
-                string option = quality == "flac" ? "FLAC" : quality + "kbps";
-                Item(menu, Tr("下载 ", "Download ") + option, () => DownloadTrack(song, quality), Symbols.Download);
-            }
+            AddDownloadOptions(menu, song);
             target.ContextFlyout = menu;
         }
         // XAML also raises PointerMoved when results are inserted under a still
         // pointer. Preserve keyboard selection until the pointer actually moves.
-        face.PointerMoved += (_, e) =>
+        if (hover != null) face.PointerMoved += (_, e) =>
         {
             if (token.IsCancellationRequested || panelPointer is not { } previous) return;
             var point = e.GetCurrentPoint(shade).Position;
@@ -179,24 +192,31 @@ internal sealed partial class MainWindow
             {
                 last = Tr("在线音乐", "Online Music");
                 var source = Manager.Installed.FirstOrDefault(p => p.Id == song.Remote?.Provider)?.Name;
-                yield return new(last, song.Title, Symbols.Download, () =>
-                {
-                    if (!CurrentAccount(song)) return;
-                    AddToHistory(song);
-                    player.Play(lib.Online, song);
-                    Locate();
-                }, Subtitle: string.Join(" · ", new[] { song.Artist, source }.Where(s => !string.IsNullOrEmpty(s))),
-                    Cover: song.Cover, Result: song);
+                yield return OnlineItem(song, source);
             }
             hasMore |= online.Count > limit + 2;
         }
         if (hasMore) yield return new(last, Tr("查看更多", "Show more"), Symbols.ExpandMore, more, Keep: true);
     }
 
+    private PaletteItem OnlineItem(Song song, string? source) =>
+        new(Tr("在线音乐", "Online Music"), song.Title, Symbols.Music, () =>
+        {
+            if (!CurrentAccount(song)) return;
+            var entry = lib.AddOnline(song);
+            lib.Online.Search = lib.Online.Group = lib.Online.Category = "";
+            lib.Online.Scroll = 0;
+            player.Play(lib.Online, entry);
+            Locate();
+        }, Subtitle: string.Join(" · ", new[] { song.Artist, source }.Where(s => !string.IsNullOrEmpty(s))),
+            Cover: song.Cover, Result: song);
+
     private void AddToHistory(Song song)
     {
         if (!CurrentAccount(song)) return;
-        if (lib.Online.Songs.All(s => s.Id != song.Id)) lib.Online.Songs.Insert(0, song);
+        lib.AddOnline(song);
         if (lib.View == lib.Online) Refresh(false);
+        else Invalidate();
+        Save();
     }
 }

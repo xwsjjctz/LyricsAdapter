@@ -28,3 +28,6 @@ TestResults/
 *.laplugin
 Secrets/
 Backups/
+
+# Local UI reference material
+/ref/

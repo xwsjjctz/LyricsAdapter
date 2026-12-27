@@ -116,35 +116,6 @@ jobs:
         if: runner.os == 'macOS' && steps.mac_signing.outputs.signed != 'true'
         run: bash native/swiftui/Build.command --release --unsigned --output-dir ../../release
 
-      - name: Build Windows installer
-        if: runner.os == 'Windows'
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npm run electron:build:win -- --publish never
-
-      - name: Report Windows package size
-        if: runner.os == 'Windows'
-        run: npm run size:win
-
-      - name: Verify release artifacts and update metadata
-        if: runner.os == 'Windows' || steps.mac_signing.outputs.signed == 'true'
-        run: npm run release:verify -- ${{ matrix.artifact }}
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-${{ matrix.artifact }}
-          if-no-files-found: error
-          path: |
-            release/*.dmg
-            release/*.zip
-            release/*.zip.blockmap
-            release/*.exe
-            release/*.exe.blockmap
-            release/latest.yml
-            release/latest-mac.yml
-            release/appcast.xml
-
       # Keep native setup/update assets out of electron-builder's latest.yml
       # and out of the Electron verification and blockmap glob patterns.
       - name: Setup .NET for LyricsAdapter
@@ -166,6 +137,41 @@ jobs:
           WIN_SIGN_PASSWORD: ${{ secrets.WIN_SIGN_PASSWORD }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: ./native/winui3/Release.ps1 -Tag $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY
+
+      - name: Build Windows NSIS transition installer
+        if: runner.os == 'Windows'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          LYRICSADAPTER_TRANSITION: '1'
+        run: npm run electron:build:win -- --publish never
+
+      - name: Report Windows package size
+        if: runner.os == 'Windows'
+        run: npm run size:win
+
+      - name: Verify Electron handoff against the native update package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./native/winui3/VerifyTransition.ps1
+
+      - name: Verify release artifacts and update metadata
+        if: runner.os == 'Windows' || steps.mac_signing.outputs.signed == 'true'
+        run: npm run release:verify -- ${{ matrix.artifact }}
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.artifact }}
+          if-no-files-found: error
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.zip.blockmap
+            release/*.exe
+            release/*.exe.blockmap
+            release/latest.yml
+            release/latest-mac.yml
+            release/appcast.xml
 
       - name: Upload Windows native artifacts
         if: runner.os == 'Windows'
@@ -249,16 +255,21 @@ jobs:
           fi
           echo "Uploading: ${FILES[*]}"
           if [ "$PRERELEASE" = true ]; then PRE="--prerelease"; else PRE=""; fi
+          NOTES=()
+          if [ -s ".github/release-notes/$TAG.md" ]; then
+            NOTES=(--notes "$(cat ".github/release-notes/$TAG.md")")
+          fi
           # A draft does not create its tag; publishing it tags the built commit.
           gh release create "$TAG" "${FILES[@]}" \
             --draft \
             --target "$GITHUB_SHA" \
             --title "$TAG" \
             --generate-notes \
+            "${NOTES[@]}" \
             $PRE
           # Drafts have no tag yet, so look the draft up by id rather than by tag name.
           RELEASE_ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate \
             --jq ".[] | select(.draft and .tag_name == \"${TAG}\") | .id")
           test -n "$RELEASE_ID"
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false > /dev/null
-          echo "Published ${TAG} at ${GITHUB_SHA}" 
+          echo "Published ${TAG} at ${GITHUB_SHA}"

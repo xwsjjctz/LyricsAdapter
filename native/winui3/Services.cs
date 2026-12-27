@@ -2,18 +2,26 @@
 using LyricsAdapter.Core;
 using LyricsAdapter.WinUI.Playback;
 using Microsoft.UI.Xaml.Controls;
-using System.Diagnostics;
 
 namespace LyricsAdapter.WinUI;
 
 internal sealed partial class MainWindow
 {
     private TaskbarLyrics? taskbar;
+    private double retryAt, startedAt;
+    private int retryDelay;
     private void TaskbarSettings(StackPanel body)
     {
-        var toggle = Switch(Pref.Taskbar, x => { Pref.Taskbar = x; UpdateTaskbar(); Save(); });
+        var available = !preview && File.Exists(TaskbarLyrics.Host);
+        var toggle = Switch(available && Pref.Taskbar, x =>
+        {
+            Pref.Taskbar = x;
+            retryAt = retryDelay = 0;
+            ServiceTick(Now);
+            Save();
+        });
         AccentControl(toggle);
-        toggle.IsEnabled = !preview && File.Exists(TaskbarLyrics.Host);
+        toggle.IsEnabled = available;
         string hint = toggle.IsEnabled ?
             Tr("拖动歌词可调整位置。", "Drag the lyrics to reposition them.") :
             Tr("这个构建不包含任务栏组件。", "Taskbar component unavailable in this build.");
@@ -24,38 +32,50 @@ internal sealed partial class MainWindow
                 Pref.TaskbarPosition = null; Pref.TaskbarPlacement = "auto"; Settings(Section.Labs);
             })));
     }
-    private void UpdateTaskbar()
+    private void TaskbarFailed()
+    {
+        taskbar?.Dispose(); taskbar = null;
+        if (closed || !Pref.Taskbar) return;
+        // Explorer restarts and another player holding the host are transient.
+        retryDelay = Math.Clamp(retryDelay * 2, 1, 30);
+        retryAt = Now + retryDelay;
+        if (retryDelay == 1)
+            Notify(Tr("任务栏歌词暂时不可用，将自动重试。", "Taskbar lyrics unavailable. Retrying automatically."));
+    }
+    partial void InitializeServices()
+    {
+        player.OpenRemote = OpenRemote;
+        player.RemoteLyrics = RemoteLyrics;
+        if (!preview) DispatcherQueue.TryEnqueue(DiscoverPlaylists);
+    }
+    partial void ServiceTick(double now)
     {
         if (preview || !Pref.Taskbar)
         {
             taskbar?.Dispose(); taskbar = null;
             return;
         }
-        void Failed()
+        if (taskbar == null)
         {
-            taskbar?.Dispose(); taskbar = null; Pref.Taskbar = false;
-            Notify(Tr("任务栏组件不可用或已在运行。", "Taskbar component unavailable or already running."));
+            if (now < retryAt || lib.Current == null) return;
+            if (!File.Exists(TaskbarLyrics.Host)) { retryAt = now + 30; return; }
+            try
+            {
+                if (TaskbarLyrics.InUse()) { TaskbarFailed(); return; }
+                startedAt = now;
+                taskbar = new(DispatcherQueue, lib, player, TaskbarFailed);
+            }
+            catch (Exception ex) { Paths.Log("taskbar start", ex); TaskbarFailed(); }
+            return;
         }
-        if (taskbar != null) return;
-        try
+        if (!taskbar.Ready)
         {
-            var hosts = Process.GetProcessesByName("LyricsAdapter.TaskbarHost");
-            foreach (var host in hosts) host.Dispose();
-            if (hosts.Length > 0) { Failed(); return; }
-            taskbar = new(DispatcherQueue, lib, player, Failed);
+            if (now - startedAt >= 5) TaskbarFailed();
+            return;
         }
-        catch (Exception ex) { Paths.Log("taskbar start", ex); Failed(); }
-    }
-    partial void InitializeServices()
-    {
-        player.OpenRemote = OpenRemote;
-        player.RemoteLyrics = RemoteLyrics;
-        UpdateTaskbar();
-        if (!preview) DispatcherQueue.TryEnqueue(DiscoverPlaylists);
-    }
-    partial void ServiceTick(double now)
-    {
-        taskbar?.Tick(now);
+        // Retain backoff across hosts that exit immediately after the handshake.
+        if (now - startedAt >= 10) retryDelay = 0;
+        taskbar.Tick(now);
     }
     partial void DisposeServices()
     {

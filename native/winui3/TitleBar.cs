@@ -44,7 +44,11 @@ internal sealed partial class MainWindow
         chrome.Children.Add(dragRegion);
         chrome.Children.Add(focusCaption);
         SetTitleBar(dragRegion);
-        AppWindow.Changed += (_, _) => MeasureCaption();
+        AppWindow.Changed += (_, _) =>
+        {
+            MeasureCaption();
+            if (pendingPortrait != null) DispatcherQueue.TryEnqueue(ApplyWindowPreset);
+        };
         chrome.Loaded += (_, _) =>
         {
             chrome.XamlRoot.Changed += (_, _) => MeasureCaption();
@@ -76,6 +80,11 @@ internal sealed partial class MainWindow
         bar.ButtonHoverForegroundColor = Ink(light);
         AutomationProperties.SetName(focusCaption, Focusing ? Tr("退出专注模式", "Exit focus mode") :
             Tr("进入专注模式", "Enter focus mode"));
+        var presets = new MenuFlyout();
+        Item(presets, Tr("切换横竖屏", "Switch window orientation"), ToggleWindowOrientation, Symbols.Rotate);
+        Item(presets, Tr("横屏", "Landscape") + "  1200 × 800", () => RequestWindowPreset(false));
+        Item(presets, Tr("竖屏", "Portrait") + "  385 × 800", () => RequestWindowPreset(true));
+        focusCaption.ContextFlyout = presets;
         SetCaptionColors(false);
         if (expandedCaption == Focusing) return;
         expandedCaption = Focusing;

@@ -18,11 +18,13 @@ public static class JsonFields
         json.ValueKind == JsonValueKind.Array ? json.EnumerateArray() : [];
 }
 
-/// <summary>Imports only local references and presentation settings. Never open
+/// <summary>Imports local references and settings. Only the explicit migration reads remote rows. Never open
 /// the Electron database with write access, even when a restore fails.</summary>
-public static class ElectronImport
+public static partial class ElectronImport
 {
-    public static Library Read(string electron, string roaming)
+    public static Library Read(string electron, string roaming) => Read(electron, roaming, null, null);
+
+    internal static Library Read(string electron, string roaming, string? stage, NativeAccountResult? accounts)
     {
         var result = new Library();
         var path = Path.Combine(electron, "state.sqlite3");
@@ -40,18 +42,20 @@ public static class ElectronImport
                 'la_library_layout','app-language','app-theme','la_bg_blur_trans','la_focus_bg_blur_radius',
                 'la_focus_amll_background_enabled','la_focus_glass_expansion','la_focus_lyrics_font_size',
                 'la_focus_lyrics_line_gap','la_focus_lyric_line_spacing','la_focus_inactive_lyric_blur',
-                'la_focus_amll_lyrics_enabled','la_focus_enhanced_font_enabled','la_windows_taskbar_lyrics_enabled')
+                'la_focus_amll_lyrics_enabled','la_focus_enhanced_font_enabled','la_windows_taskbar_lyrics_enabled',
+                'app-shortcuts','playlist-overrides','la_windows_taskbar_lyrics_placement','la_window_state',
+                'la_download_path','la_lyrics_auto_match','la_online_source')
             """;
         var p = result.Options;
         var settings = new Dictionary<string, string>();
         using (var rows = cmd.ExecuteReader())
-            while (rows.Read()) settings[rows.GetString(0)] = rows.GetString(1).Trim().ToLowerInvariant();
+            while (rows.Read()) settings[rows.GetString(0)] = rows.GetString(1).Trim();
         bool Flag(string key, bool fallback) => bool.TryParse(settings.GetValueOrDefault(key), out bool b) ? b : fallback;
         double Number(string key, double fallback) =>
             double.TryParse(settings.GetValueOrDefault(key), NumberStyles.Float, CultureInfo.InvariantCulture, out var n)
                 && double.IsFinite(n) ? n : fallback;
         p.List = settings.GetValueOrDefault("la_library_layout") == "list";
-        p.English = settings.GetValueOrDefault("app-language")?.StartsWith("en", StringComparison.Ordinal) == true;
+        p.English = settings.GetValueOrDefault("app-language")?.StartsWith("en", StringComparison.OrdinalIgnoreCase) == true;
         p.Light = settings.GetValueOrDefault("app-theme") is "light" or "default-light" or "brutalist";
         p.Flow = Flag("la_focus_amll_background_enabled", p.Flow);
         p.Glass = Flag("la_focus_glass_expansion", p.Glass);
@@ -64,6 +68,10 @@ public static class ElectronImport
         double gap = Number("la_focus_lyric_line_spacing", Number("la_focus_lyrics_line_gap", p.LineGap));
         p.LineGap = (int)Math.Round(Math.Clamp(gap, 12, 48));
         p.BackdropOpacity = Number("la_bg_blur_trans", p.BackdropOpacity);
+        p.AutoMatchLyrics = Flag("la_lyrics_auto_match", p.AutoMatchLyrics);
+        p.DownloadDirectory = settings.GetValueOrDefault("la_download_path", "");
+        p.Provider = settings.GetValueOrDefault("la_online_source", "");
+        ReadPreferences(settings, p, stage, accounts);
 
         cmd.CommandText = "SELECT playback_json FROM workspace_state WHERE singleton=1 AND library_initialized=1";
         string json = cmd.ExecuteScalar() as string ?? "{}";
@@ -88,13 +96,13 @@ public static class ElectronImport
                     var title = r.Str("title").Trim();
                     result.Local.Songs.Add(new Song(id, file, title.Length > 0 ? title : Path.GetFileNameWithoutExtension(file),
                         r.Str("artist").Trim(), r.Str("album").Trim(), Math.Max(0, r.Num("duration")))
-                    { Size = (long)r.Num("fileSize"), Modified = (long)r.Num("lastModified") });
+                    { Size = (long)r.Num("fileSize"), Modified = (long)r.Num("lastModified"),
+                        AddedAt = r.Str("addedAt"), PlayCount = (int)r.Num("playCount"), LastPlayed = r.Str("lastPlayed") });
                 }
                 byIndex[rows.GetInt32(2)] = key;
                 byId.TryAdd(id, key);
                 if (r.Str("id") is { Length: > 0 } recordId) byId.TryAdd(recordId, key);
             }
-        tx.Commit();
         ReadCache(result.Local, roaming);
         using var wrapper = JsonDocument.Parse(json);
         // Current Electron wraps the workspace in _json. Older releases
@@ -118,7 +126,10 @@ public static class ElectronImport
         result.Select(result.Local, current ?? result.Local.Songs.FirstOrDefault());
         if (current != null)
             result.Local.Position = Math.Clamp(local.Num("currentTime"), 0, current.Duration > 0 ? current.Duration : 86400);
-        result.Local.Scroll = Math.Max(0, local.Num("scrollPosition"));
+        RestoreView(result.Local, local);
+        if (stage != null && accounts != null)
+            ReadRemote(cmd, result, w, stage, accounts, roaming);
+        tx.Commit();
         result.Imported = result.Local.Songs.Count > 0 || settings.Count > 0 || json != "{}";
         return result;
     }
@@ -136,9 +147,9 @@ public static class ElectronImport
         catch (JsonException) { return fallback; }
     }
 
-    private static void ReadCache(Shelf local, string roaming)
+    private static void ReadCache(Shelf local, string roaming, string field = "songs", Dictionary<string, int>? remote = null)
     {
-        var pending = local.Songs.Select((s, i) => (s.Id, i)).ToDictionary(pair => pair.Id, pair => pair.i);
+        var pending = remote ?? local.Songs.Select((s, i) => (s.Id, i)).ToDictionary(pair => pair.Id, pair => pair.i);
         foreach (var name in new[] { "lyrics-adapter", "lyrics-adapter-dev" })
         {
             var dir = Path.Combine(roaming, name);
@@ -148,12 +159,14 @@ public static class ElectronImport
             {
                 using var stream = file.OpenRead();
                 using var doc = JsonDocument.Parse(stream);
-                foreach (var item in doc.RootElement.Field("songs").Each())
+                foreach (var item in doc.RootElement.Field(field).Each())
                 {
                     if (!pending.TryGetValue(item.Str("id"), out int i)) continue;
                     var original = local.Songs[i];
-                    if (!string.Equals(item.Str("filePath"), original.FilePath, StringComparison.OrdinalIgnoreCase)
-                        || item.Num("fileSize") != original.Size || item.Num("lastModified") != original.Modified) continue;
+                    if (remote == null && (!string.Equals(item.Str("filePath"), original.FilePath, StringComparison.OrdinalIgnoreCase)
+                        || item.Num("fileSize") != original.Size || item.Num("lastModified") != original.Modified)) continue;
+                    if (remote != null && (item.Str("source") != original.Remote?.Provider ||
+                        original.Source == Origin.Online && item.Str("songmid") != original.Remote.Key)) continue;
                     string? cover = null;
                     var url = item.Str("coverUrl").Split('?', 2)[0];
                     if (url.StartsWith("cover://", StringComparison.Ordinal) && url.Length is > 8 and < 160)
@@ -171,6 +184,11 @@ public static class ElectronImport
                         line.Field("words").Each().Select(w => new Word(Lyrics.Ms(w.Num("time")),
                             Lyrics.Ms(w.Num("time") + w.Num("duration")), w.Str("text"))).ToArray()));
                     var timeline = Lyrics.Normalize(lines, duration);
+                    if (item.Str("wordLyricsFormat") is "qrc" or "yrc" && !timeline.Any(l => l.Words.Length > 0))
+                    {
+                        var rich = Lyrics.Parse(item.Str("wordLyrics"), item.Str("wordLyricsFormat"), duration);
+                        if (rich.Any(l => l.Words.Length > 0)) timeline = rich;
+                    }
                     local.Songs[i] = original with
                     {
                         Title = item.Str("title") is { Length: > 0 } title ? title : original.Title,
@@ -180,7 +198,7 @@ public static class ElectronImport
                         Cover = cover,
                         CachedLyrics = timeline.Length > 0 ? timeline : Lyrics.Parse(item.Str("lyrics"), "lrc", duration)
                     };
-                    pending.Remove(original.Id);
+                    pending.Remove(item.Str("id"));
                 }
             }
             catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)

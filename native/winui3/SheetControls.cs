@@ -22,10 +22,10 @@ internal sealed partial class MainWindow
 
     // Use the Win2D contour on the XAML host itself, so both a placeholder
     // and the eventual artwork have the same continuous corners.
-    private Grid ArtworkTile(double edge)
+    private Grid ArtworkTile(double edge, float? radius = null)
     {
         var tile = new Grid { Width = edge, Height = edge, VerticalAlignment = VerticalAlignment.Center };
-        ClipSurface(tile, edge, edge, (float)edge * .23f);
+        ClipSurface(tile, edge, edge, radius ?? (float)edge * .23f);
         return tile;
     }
 

@@ -24,11 +24,16 @@ internal sealed partial class Scene : IDisposable
     private readonly LyricStage lyrics = new();
     private readonly CanvasDevice device;
     private CanvasRenderTarget? scene, composed;
+    private CanvasRenderTarget CompositeTarget => composed ??= new(device, l.Width, l.Height, scene!.Dpi);
+    private CanvasTextLayout? focusTitle;
+    private (string Title, float Size, float Width, CanvasHorizontalAlignment Alignment, float Dpi) titleKey;
     private Preferences P => library.Options;
     private Song? Track => library.Current;
     private Layout l;
     private double now, previous, boot = -1;
     private float dt, zoom, controls;
+    private double zoomAt;
+    private bool zoomIn;
     private int lyricAdvance;
     private bool disposed;
     private Rect cover;
@@ -56,7 +61,7 @@ internal sealed partial class Scene : IDisposable
         navigation = bar;
     }
     public float PanelScale = 1;
-    public float PanelRadius => Switching ? 28 : 22;
+    public float PanelRadius => Switching ? 32 : 22;
     public bool Switching;
     public float PanelOpacity = 1;
     public SheetKind Sheet;
@@ -84,7 +89,7 @@ internal sealed partial class Scene : IDisposable
     {
         if (LyricInput(origin)) lyrics.Browse(amount, time);
     }
-    public int? LyricAt(Point p) => LyricInput(p) ? lyrics.Hit(p) : null;
+    public int? LyricAt(Point p, double time) => LyricInput(p) ? lyrics.Hit(p, time) : null;
     public void ResetLyrics() => lyrics.Synchronize();
     public float ControlOpacity => Focus.Open
         ? controls * (Focus.Glass ? Phase(Focus.Fraction(now), l.Portrait ? .48 : .56, .92) : (float)Focus.Fraction(now))
@@ -107,29 +112,29 @@ internal sealed partial class Scene : IDisposable
             if (scene != null && Focus.Moving(now)) Focus.Set(Focus.Open, now, Focus.Glass, true);
             if (l.Portrait != layout.Portrait) controls = 0;
             l = layout;
-            scene?.Dispose(); composed?.Dispose();
+            scene?.Dispose(); composed?.Dispose(); composed = null;
             scene = new(device, l.Width, l.Height, ds.Dpi);
-            composed = new(device, l.Width, l.Height, ds.Dpi);
             flight = null;
         }
-        fx.Opaque = Opaque;
-        fx.Pointer = Reduced ? new(-1, -1) : Pointer;
+        Advance();
         double p = Track == null ? 0 : Focus.Fraction(now);
-        bool moving = Focus.Moving(now);
-        if (!Focus.Open || !l.Portrait || Reduced) iconMotion.Clear();
-        bool show = Focus.Open && (ControlsUntil > now || Dragging);
-        controls = Reduced ? (show ? 1 : 0) : Clamp(controls + (show ? 1 : -1) * dt * 6, 0, 1);
-        float z = player.Playing && !Reduced ? 1 : 0;
-        zoom += Clamp(z - zoom, -dt / 6, dt / 6);
-        NeedsFrame = moving || StartupOpacity > 0 || (controls > 0 && controls < 1) || flight != null;
-        using (var baseLayer = scene.CreateDrawingSession())
+        if (p < 1)
         {
+            using var baseLayer = scene.CreateDrawingSession();
             baseLayer.Clear(P.Light ? Rgb(255, 248, 252) : Rgb(21, 18, 29));
-            if (p < 1) DrawLibrary(baseLayer);
+            DrawLibrary(baseLayer);
         }
-        CanvasRenderTarget output = composed!;
-        using (var draw = output.CreateDrawingSession())
+        // A settled focus view needs an intermediate texture only when glass
+        // controls sample it. Avoid two full-window passes on every lyric frame.
+        bool direct = p >= 1 && Panel.Width <= 0 && (controls <= 0 || l.Portrait);
+        if (direct)
         {
+            ds.Clear(Black());
+            DrawFocus(ds, p);
+        }
+        else
+        {
+            using var draw = CompositeTarget.CreateDrawingSession();
             draw.Clear(Black());
             if (p < 1) draw.DrawImage(scene);
             if (Track != null)
@@ -144,41 +149,66 @@ internal sealed partial class Scene : IDisposable
             if (p <= 0) DrawLocate(draw, scene);
             if (Selecting && p <= 0) DrawSelection(draw, scene);
         }
-        ds.DrawImage(output);
+        if (!direct) ds.DrawImage(CompositeTarget);
         if (Track != null && Focus.Open && p > 0 && controls > 0)
         {
             float a = ControlOpacity;
-            if (!l.Portrait) fx.Glass(ds, output, l.Footer, 24 * l.Scale, Material.Focus, LightControls, a);
+            if (!l.Portrait) fx.Glass(ds, CompositeTarget, l.Footer, 24 * l.Scale, Material.Focus, LightControls, a);
             using var layer = ds.CreateLayer(a);
             DrawFocusControls(ds);
         }
-        else if (VolumePopup && Track != null && p <= 0 && l.Width >= 680) DrawVolume(ds, output);
+        else if (VolumePopup && Track != null && p <= 0 && l.Width >= 680) DrawVolume(ds, CompositeTarget);
         else HideVolume();
         if (Panel.Width > 0)
         {
-            NeedsFrame |= PanelOpacity < 1;
-            double dim = Sheet switch { SheetKind.Settings => .18, SheetKind.Palette => .08, _ => Switching ? .26 : .19 };
-            ds.FillRectangle(l.Screen, Black(dim * PanelOpacity));
-            if (!Reduced) fx.Pointer = PanelPointer;
-            fx.Glass(ds, output, Panel, PanelRadius * PanelScale, Switching ? Material.Switcher : Material.Sheet, P.Light, PanelOpacity);
-            if (Sheet == SheetKind.Settings && navigation.Width > 0)
-            {
-                // Keep the segmented lens locked to the moving XAML header.
-                Rect Place(Rect local) => new(Panel.X + local.X * PanelScale, Panel.Y + local.Y * PanelScale,
-                    local.Width * PanelScale, local.Height * PanelScale);
-                NeedsFrame |= !Reduced && now < tabStart + .22;
-                fx.Glass(ds, output, Place(navigation), 14 * PanelScale, Material.Navigation, P.Light,
-                    PanelOpacity, segment: Place(ActiveTab(now)));
-            }
+            ds.FillRectangle(l.Screen, Black(DimOpacity));
+            DrawPanel(ds, CompositeTarget);
         }
-        if (now < StatusUntil && Status.Length > 0)
-        {
-            var badge = Box(l.Width / 2, 65, Min(l.Width - 26, Max(210, Status.Length * 14 + 42)), 42);
-            using var outline = PanelShape(ds, badge, 19);
-            ds.FillGeometry(outline, Rgb(30, 30, 35, .96));
-            ds.Label(Status, badge.Inset(6), 13, White(), 550, CanvasHorizontalAlignment.Center);
-        }
+        if (now < StatusUntil && Status.Length > 0) DrawStatus(ds);
         if (StartupOpacity > 0) Splash(ds);
+    }
+    private double DimOpacity => PanelOpacity *
+        (Sheet switch { SheetKind.Settings => .18, SheetKind.Palette => .08, _ => Switching ? .26 : .19 });
+
+    private Rect PlaceOnPanel(Rect local) => new(Panel.X + local.X * PanelScale, Panel.Y + local.Y * PanelScale,
+        local.Width * PanelScale, local.Height * PanelScale);
+
+    private void DrawPanel(CanvasDrawingSession ds, CanvasRenderTarget output)
+    {
+        NeedsFrame |= PanelOpacity < 1;
+        if (!Reduced && host == null) fx.Pointer = PanelPointer;
+        fx.Glass(ds, output, Panel, PanelRadius * PanelScale, Switching ? Material.Switcher : Material.Sheet, P.Light, PanelOpacity);
+        if (Sheet == SheetKind.Settings && navigation.Width > 0)
+        {
+            // Keep the segmented lens locked to the moving XAML header.
+            NeedsFrame |= !Reduced && now < tabStart + .22;
+            fx.Glass(ds, output, PlaceOnPanel(navigation), 14 * PanelScale, Material.Navigation, P.Light,
+                PanelOpacity, segment: PlaceOnPanel(ActiveTab(now)));
+        }
+    }
+
+    private Rect StatusRect => Box(l.Width / 2, 65, Min(l.Width - 26, Max(210, Status.Length * 14 + 42)), 42);
+
+    private void DrawStatus(CanvasDrawingSession ds)
+    {
+        var badge = StatusRect;
+        using var outline = PanelShape(ds, badge, 19);
+        ds.FillGeometry(outline, Rgb(30, 30, 35, .96));
+        ds.Label(Status, badge.Inset(6), 13, White(), 550, CanvasHorizontalAlignment.Center);
+    }
+
+    private void Advance()
+    {
+        fx.Opaque = Opaque;
+        fx.Pointer = Reduced ? new(-1, -1) : Pointer;
+        if (!Focus.Open || !l.Portrait) iconMotion.Clear();
+        bool show = Focus.Open && (ControlsUntil > now || Dragging);
+        controls = Reduced ? (show ? 1 : 0) : Clamp(controls + (show ? 1 : -1) * dt * 6, 0, 1);
+        float step = (float)Max(0, (now - zoomAt) / 6);
+        zoom = Reduced ? 0 : Clamp(zoom + (zoomIn ? step : -step), 0, 1);
+        zoomAt = now;
+        zoomIn = player.Playing && !Reduced;
+        NeedsFrame = Focus.Moving(now) || StartupOpacity > 0 || controls is > 0 and < 1 || flight != null;
     }
     private void Splash(CanvasDrawingSession ds)
     {
@@ -212,7 +242,10 @@ internal sealed partial class Scene : IDisposable
             fx.Glass(ds, scene!, aperture, radius, Material.Bar, P.Light, 1 - Phase(p, .90, .94),
                 1 - Ease(Phase(p, .25, .90), .4, .6), Ease(Phase(p, 0, .9), .30, .45));
         float opacity = glass ? MathF.Pow(Phase(p, .14, .90), 2.2f) : .5f + .5f * Smooth((float)p);
-        if (opacity > 0)
+        if (p >= 1)
+            backdrop.Draw(ds, l.Screen, song.Id, art.Backdrop(song), art.Brightness(song), P, now, dt, player.Playing, Reduced,
+                P.Flow && !Reduced ? player.Level(dt) : 0, 1);
+        else if (opacity > 0)
         {
             using var shape = PanelShape(ds, aperture, radius);
             using var clip = ds.CreateLayer(opacity, shape);
@@ -220,12 +253,41 @@ internal sealed partial class Scene : IDisposable
                 P.Flow && !Reduced ? player.Level(dt) : 0, opacity);
         }
         NeedsFrame |= backdrop.Animating || Abs(zoom - (player.Playing && !Reduced ? 1 : 0)) > .002;
+        CheckLyricOffset(song);
+        lyrics.Draw(ds, l, player.Captions, P, player.CaptionMs, player.SeekGeneration, player.Playing, !player.Pending,
+            Reduced, now, dt, glass ? Phase(p, l.Portrait ? .68 : .58, .92) : (float)p,
+            controls, Focus.Open && !InLyricShield(Pointer) ? Pointer : new(-100, -100));
+        NeedsFrame |= lyrics.Animating;
+        PaintArtwork(ds, song, p, travel, glass);
+        ds.Cover(image, cover, ArtworkCorner(travel), 1, 1 + .10f * Smooth(zoom));
+        ds.Transform = matrix;
+    }
+
+    private void CheckLyricOffset(Song song)
+    {
+        if (lyricAdvance != song.AdvanceMs)
+        {
+            lyricAdvance = song.AdvanceMs;
+            ResetLyrics();
+        }
+    }
+
+    private float ArtworkCorner(float travel) => (float)Lerp(12, l.Portrait ? 12 : 16 * l.Scale, travel);
+    private void PaintArtwork(CanvasDrawingSession ds, Song song, double p, float travel, bool glass)
+    {
         float labelWidth = l.Portrait ? l.Width - 142 : Min(340 * l.Scale, l.Width * .40f);
         var align = l.Portrait ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Center;
-        using var titleFormat = Format(l.Title, 700, align);
-        titleFormat.WordWrapping = CanvasWordWrapping.Wrap;
-        titleFormat.VerticalAlignment = CanvasVerticalAlignment.Top;
-        using var title = new CanvasTextLayout(ds, song.Title, titleFormat, labelWidth, l.Title * 2.85f);
+        var key = (song.Title, l.Title, labelWidth, align, ds.Dpi);
+        if (focusTitle == null || titleKey != key)
+        {
+            using var titleFormat = Format(l.Title, 700, align);
+            titleFormat.WordWrapping = CanvasWordWrapping.Wrap;
+            titleFormat.VerticalAlignment = CanvasVerticalAlignment.Top;
+            focusTitle?.Dispose();
+            focusTitle = new CanvasTextLayout(ds, song.Title, titleFormat, labelWidth, l.Title * 2.85f);
+            titleKey = key;
+        }
+        var title = focusTitle;
         float titleHeight = Clamp(title.LayoutBounds.H(), l.Title * 1.2f, l.Title * 2.85f);
         float spacing = l.Portrait ? 4 : 8 * l.Scale;
         float artistH = l.Artist * (l.Portrait ? 1.4f : 1.55f);
@@ -233,15 +295,6 @@ internal sealed partial class Scene : IDisposable
         float height = titleHeight + spacing + artistH + albumH;
         var target = l.Artwork(height, player.Captions.Lines.Length > 0 || player.CaptionsLoading);
         cover = Mix(l.Source, target, travel);
-        if (lyricAdvance != song.AdvanceMs)
-        {
-            lyricAdvance = song.AdvanceMs;
-            ResetLyrics();
-        }
-        lyrics.Draw(ds, l, player.Captions, P, player.CaptionMs, player.SeekGeneration, player.Playing, !player.Pending,
-            Reduced, now, dt, glass ? Phase(p, l.Portrait ? .68 : .58, .92) : (float)p,
-            controls, Focus.Open && !InLyricShield(Pointer) ? Pointer : new(-100, -100));
-        NeedsFrame |= lyrics.Animating;
         using (var alpha = ds.CreateLayer(glass ? Phase(p, 0, .14) : (float)p))
         {
             double x = l.Portrait ? target.Right + 14 : target.MidX() - labelWidth / 2;
@@ -260,17 +313,17 @@ internal sealed partial class Scene : IDisposable
                 White(.52 * Phase(p, .68, .93)), 500, align);
             ds.Transform = original;
         }
-        float corner = (float)Lerp(12, l.Portrait ? 12 : 16 * l.Scale, travel);
+        float corner = ArtworkCorner(travel);
         float shadowScale = Math.Clamp(cover.W() / 340, .42f, 1.35f);
         using var coverShape = PanelShape(ds, cover, corner);
         ds.SoftShadow(coverShape, cover, 12 * shadowScale, 6 * shadowScale, (l.Portrait ? .16f : .21f) * travel);
-        ds.Cover(image, cover, corner, 1, 1 + .10f * Smooth(zoom));
-        ds.Transform = matrix;
     }
+
     public void Dispose()
     {
         disposed = true;
+        ReleaseLayers();
         lyrics.Dispose(); fx.Dispose(); backdrop.Dispose(); symbols.Dispose(); art.Dispose();
-        composed?.Dispose(); scene?.Dispose();
+        focusTitle?.Dispose(); composed?.Dispose(); scene?.Dispose();
     }
 }

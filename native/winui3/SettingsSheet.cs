@@ -72,7 +72,6 @@ internal sealed partial class MainWindow
                 return new(pos.X + 1, pos.Y + 1, element.ActualWidth, element.ActualHeight);
             }
             scene.SetNavigation(FrameOf(capsule), FrameOf(links[active.Value].Button), Now, animate);
-            if (animate && !scene.Reduced) timer.Interval = TimeSpan.FromMilliseconds(16);
             Invalidate();
         }
         header.Loaded += (_, _) => PlaceNavigation();

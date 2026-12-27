@@ -22,7 +22,10 @@ internal sealed partial class MainWindow
         }, Symbols.Play);
         if (song.Source == Origin.Local)
         {
-            if (!preview) Item(menu, Tr("编辑歌曲信息…", "Edit metadata…"), () => EditTags(song), Symbols.Info);
+            if (!preview && Metadata.CanExport(song))
+                Item(menu, Tr("编辑歌曲信息…", "Edit metadata…"), () => EditTags(song), Symbols.Info);
+            else if (Path.GetExtension(song.FilePath).Equals(".m4a", StringComparison.OrdinalIgnoreCase))
+                menu.Items.Add(new MenuFlyoutItem { Text = Tr("M4A 标签只读", "M4A tags are read-only"), IsEnabled = false });
             Item(menu, Tr("选择歌词文件…", "Choose lyrics…"), () => PickLyrics(song), Symbols.Lyrics);
             Item(menu, Tr("添加到歌单…", "Add to playlist…"), () => NewList(song), Symbols.Add);
         }
