@@ -226,7 +226,9 @@ jobs:
     if: >-
       !cancelled() && needs.prepare.result == 'success' &&
       (needs.build.result == 'success' || (inputs.verify_run != '' && needs.build.result == 'skipped'))
-    runs-on: windows-latest
+    # Exercise the packaged binaries on the older supported Windows image
+    # as well as building and running the native regression suite on latest.
+    runs-on: windows-2022
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -271,18 +273,6 @@ jobs:
           python -m pip install uv==0.12.3
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm ci --ignore-scripts
-      - name: Prepare Windows desktop media services
-        shell: powershell
-        timeout-minutes: 5
-        run: |
-          # Server images may lack the media components present on desktop Windows.
-          if (!(Get-WindowsFeature Server-Media-Foundation).Installed) {
-            Install-WindowsFeature Server-Media-Foundation -ErrorAction Stop
-          }
-          Get-Service AudioEndpointBuilder,Audiosrv | ForEach-Object {
-            if ($_.StartType -eq 'Disabled') { Set-Service -Name $_.Name -StartupType Manual }
-            Start-Service -Name $_.Name
-          }
       - name: Verify installed Electron updates, migrates and hands off to WinUI
         shell: pwsh
         run: |

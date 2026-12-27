@@ -52,6 +52,7 @@ function Close-TestPlayer([Diagnostics.Process]$PlayerProcess) {
     if (!$PlayerProcess.WaitForExit(30000)) { throw 'Player did not exit cleanly after WM_CLOSE.' }
 }
 
+Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStopTrace WHERE ProcessName='LyricsAdapter.exe'" -SourceIdentifier UpgradeExit | Out-Null
 $install = Start-Process -FilePath "$env:RUNNER_TEMP/LyricsAdapter-Setup-$Previous.exe" -ArgumentList '/S','/currentuser',"/D=$legacy" -WindowStyle Hidden -PassThru -Wait
 if ($install.ExitCode) { throw "NSIS failed with $($install.ExitCode)" }
 $player = "$legacy/LyricsAdapter.exe"
@@ -74,6 +75,11 @@ try {
     node "$PSScriptRoot/fixture.cjs" legacy
     if ($LASTEXITCODE) { throw 'The old player did not load the fixture.' }
     Close-TestPlayer $old
+    Get-Event -SourceIdentifier UpgradeExit -ErrorAction SilentlyContinue | ForEach-Object {
+        $exit = $_.SourceEventArgs.NewEvent
+        if ($exit.ExitStatus) { Write-Host ('Player process {0} exited with 0x{1:X8}' -f $exit.ProcessID, $exit.ExitStatus) }
+    }
+    Unregister-Event -SourceIdentifier UpgradeExit
     Wait-UpgradeStep 'NSIS update on exit' {
         (Test-Path "$legacy/resources/transition/manifest.json") -and (Test-Path $player) -and
             (Get-Item $player).VersionInfo.ProductVersion -in $version,"$version.0"
