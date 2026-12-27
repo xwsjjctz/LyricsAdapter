@@ -39,9 +39,6 @@ function Wait-UpgradeStep([string]$Description, [scriptblock]$Ready) {
 function Open-TestPlayer([string]$Argument = '') {
     $start = [Diagnostics.ProcessStartInfo]::new($player)
     $start.WorkingDirectory = $legacy
-    $start.ArgumentList.Add('--enable-logging=file')
-    $start.ArgumentList.Add("--log-file=$env:RUNNER_TEMP\electron-smoke.log")
-    $start.ArgumentList.Add('--lang=zh-CN')
     if ($Argument) { $start.ArgumentList.Add($Argument) }
     return [Diagnostics.Process]::Start($start)
 }
@@ -68,23 +65,10 @@ try {
         Set-Content "$legacy/resources/app-update.yml" -Encoding ascii
     node "$PSScriptRoot/fixture.cjs" seed
     if ($LASTEXITCODE) { throw 'Unable to seed the legacy library.' }
-    $old = Open-TestPlayer
-    $children = @{}
-    $until = [datetime]::UtcNow.AddSeconds(3)
-    while ([datetime]::UtcNow -lt $until) {
-        foreach ($child in Get-Process LyricsAdapter -ErrorAction SilentlyContinue) {
-            if (!$children.ContainsKey($child.Id) -and !$child.HasExited) {
-                try {
-                    [void]$child.Handle
-                    $children[$child.Id] = $child
-                } catch {}
-            }
-        }
-        Start-Sleep -Milliseconds 25
-    }
-    foreach ($child in $children.Values) {
-        if ($child.HasExited) { Write-Host ('Player process {0} exited with 0x{1:X8}' -f $child.Id, $child.ExitCode) }
-    }
+    # The published installers omitted Chromium's en-US fallback. Use a
+    # shipped locale for the old client only. All launches after the NSIS
+    # upgrade, including --electron rollback, use the runner's own locale.
+    $old = Open-TestPlayer '--lang=zh-CN'
     $file = "LyricsAdapter-Setup-$version.exe"
     Wait-UpgradeStep 'Electron automatic download' { Test-Path "$cache/pending/update-info.json" }
     if ((Get-FileHash "$cache/pending/$file").Hash -ne (Get-FileHash "release/$file").Hash) {
@@ -167,7 +151,3 @@ Start-Sleep -Seconds 5
 Close-TestPlayer $rollback
 if ((Get-FileHash "$profile/library.sqlite").Hash -ne $nativeHash) { throw 'Rollback changed WinUI data.' }
 Write-Host 'Explicit Electron rollback preserved the native database.'
-if (Test-Path "$env:RUNNER_TEMP/electron-smoke.log") {
-    Select-String -Path "$env:RUNNER_TEMP/electron-smoke.log" -Pattern 'FATAL|renderer process|crash|exception' |
-        Select-Object -Last 8 -ExpandProperty Line
-}

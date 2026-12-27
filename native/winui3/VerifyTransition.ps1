@@ -34,8 +34,11 @@ if ($CheckInstaller) {
         if (!$z) { $z = "$env:ProgramFiles/7-Zip/7z.exe" }
         & $z e "$release/LyricsAdapter-Setup-$version.exe" '-ir!app-64.7z' "-o$temp" -y
         if ($LASTEXITCODE) { throw 'Cannot read the NSIS installer.' }
-        & $z e "$temp/app-64.7z" 'resources/transition/Setup.exe' 'resources/transition/manifest.json' "-o$temp" -y
+        & $z e "$temp/app-64.7z" 'resources/transition/Setup.exe' 'resources/transition/manifest.json' 'locales/en-US.pak' 'locales/zh-CN.pak' "-o$temp" -y
         if ($LASTEXITCODE) { throw 'Cannot extract the transition payload.' }
+        foreach ($locale in 'en-US.pak','zh-CN.pak') {
+            if (!(Get-Item -LiteralPath "$temp/$locale").Length) { throw "Missing language resources: $locale" }
+        }
         foreach ($name in 'manifest.json','Setup.exe') {
             if ((Get-FileHash -LiteralPath "$temp/$name").Hash -ne (Get-FileHash -LiteralPath "$Bundle/$name").Hash) {
                 throw "NSIS payload mismatch: $name"

@@ -12,6 +12,9 @@ const path = require('path')
 const KEEP_MAC = new Set(['en', 'zh_CN', 'ja', 'ko', 'de', 'fr'])
 // Windows/Linux 使用连字符命名
 const KEEP_WIN = new Set(['en', 'zh-CN', 'ja', 'ko', 'de', 'fr'])
+// Chromium on Windows ships regional English packs. en-US is also the
+// fallback when the system language does not have its own .pak.
+const WINDOWS_ENGLISH = new Set(['en-US', 'en-GB'])
 
 async function defaultFn(context) {
   const { appOutDir, electronPlatformName } = context
@@ -128,6 +131,10 @@ function cleanMacOS(appOutDir) {
 
 function cleanWinLinux(appOutDir, electronPlatformName) {
   const localesDir = path.join(appOutDir, 'locales')
+  const windows = electronPlatformName === 'win32'
+  if (windows && !fs.existsSync(path.join(localesDir, 'en-US.pak'))) {
+    throw new Error('Windows Electron requires locales/en-US.pak')
+  }
   if (!fs.existsSync(localesDir)) {
     console.warn(`[cleanLocales] No locales dir at ${localesDir}`)
     return
@@ -138,7 +145,7 @@ function cleanWinLinux(appOutDir, electronPlatformName) {
   for (const entry of entries) {
     if (!entry.endsWith('.pak')) continue
     const localeName = entry.replace('.pak', '')
-    if (!KEEP_WIN.has(localeName)) {
+    if (!KEEP_WIN.has(localeName) && !(windows && WINDOWS_ENGLISH.has(localeName))) {
       const localePath = path.join(localesDir, entry)
       fs.unlinkSync(localePath)
       removed++
