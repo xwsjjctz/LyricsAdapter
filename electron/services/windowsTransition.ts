@@ -19,15 +19,15 @@ function verify(file: string, expected: string): void {
     throw new Error('Unexpected native file');
 }
 
-function copy(source: string, target: string, skipDatabase = false): void {
-  if (!fs.lstatSync(source).isDirectory()) throw new Error('Linked directory');
-  fs.mkdirSync(target);
-  for (const name of fs.readdirSync(source)) {
+async function copy(source: string, target: string, skipDatabase = false): Promise<void> {
+  if (!(await fs.promises.lstat(source)).isDirectory()) throw new Error('Linked directory');
+  await fs.promises.mkdir(target);
+  for (const name of await fs.promises.readdir(source)) {
     if (skipDatabase && /^state\.sqlite3(?:$|-(?:wal|shm|journal)$)/.test(name)) continue;
     const from = path.join(source, name), to = path.join(target, name);
-    const stat = fs.lstatSync(from);
-    if (stat.isDirectory()) copy(from, to);
-    else if (stat.isFile() && stat.nlink === 1) fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+    const stat = await fs.promises.lstat(from);
+    if (stat.isDirectory()) await copy(from, to);
+    else if (stat.isFile() && stat.nlink === 1) await fs.promises.copyFile(from, to, fs.constants.COPYFILE_EXCL);
     else throw new Error('Linked or unsupported file');
   }
 }
@@ -36,7 +36,7 @@ async function snapshot(source: string, folder: string): Promise<string> {
   fs.mkdirSync(path.dirname(folder), { recursive: true });
   fs.mkdirSync(folder);
   const target = path.join(folder, 'Electron');
-  copy(source, target, true);
+  await copy(source, target, true);
   const db = new DatabaseSync(path.join(source, 'state.sqlite3'), { readOnly: true });
   try {
     await backup(db, path.join(target, 'state.sqlite3'));
@@ -47,19 +47,33 @@ async function snapshot(source: string, folder: string): Promise<string> {
   for (const name of ['library-index.json', 'covers']) {
     const file = path.join(data, name);
     if (!fs.existsSync(file)) continue;
-    if (name === 'covers') copy(file, path.join(cache, name));
-    else if (fs.lstatSync(file).isFile()) fs.copyFileSync(file, path.join(cache, name));
+    if (name === 'covers') await copy(file, path.join(cache, name));
+    else if (fs.lstatSync(file).isFile()) await fs.promises.copyFile(file, path.join(cache, name));
   }
   return target;
 }
 
-function run(exe: string, args: string[], payload?: Buffer): Promise<void> {
+export function runTransitionStep(exe: string, args: string[], payload?: Buffer): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(exe, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'], cwd: path.dirname(exe) });
-    child.on('error', reject);
-    child.stdin.on('error', reject);
+    // Wait for close even after a pipe error. The importer may still own the
+    // profile lock. Its directory swap has a recovery journal for hard stops.
+    let pipeFailed = false;
+    const timeout = setTimeout(() => {
+      child.kill();
+      reject(new Error('Native step timed out'));
+    }, payload ? 10 * 60_000 : 5 * 60_000);
+    child.once('error', () => {
+      clearTimeout(timeout);
+      reject(new Error('Native process unavailable'));
+    });
+    child.stdin.once('error', () => { pipeFailed = true; });
+    child.once('close', code => {
+      clearTimeout(timeout);
+      if (!pipeFailed && code === 0) resolve();
+      else reject(new Error('Native process failed'));
+    });
     child.stdin.end(payload);
-    child.on('close', code => code === 0 ? resolve() : reject(new Error('Native process failed')));
   });
 }
 
@@ -89,12 +103,21 @@ async function launch(exe: string, profile: string): Promise<void> {
     }
     if (exited) break;
   }
+  // Only stop the unacknowledged child we just started, never an existing player.
+  if (!exited) child.kill();
   throw new Error('Native window unavailable');
+}
+
+export type TransitionPhase = 'backup' | 'accounts' | 'install' | 'verify' | 'import' | 'launch';
+
+function verifyInstallation(current: string, manifest: Manifest): void {
+  for (const [name, hash] of Object.entries(manifest.files)) verify(path.join(current, name), hash);
 }
 
 // Called before the first window, updater and plugin services. The old executable
 // remains a launcher and an explicit --electron rollback entry point.
-export async function transitionToWindows(source: string, initializeLegacy: () => void): Promise<boolean> {
+export async function transitionToWindows(source: string, initializeLegacy: () => void,
+  progress?: (phase: TransitionPhase) => Promise<void>): Promise<boolean> {
   if (!app.isPackaged || process.platform !== 'win32' || process.arch !== 'x64' || process.argv.includes('--electron'))
     return false;
   // Match the native TargetPlatformMinVersion. Older systems keep Electron.
@@ -122,10 +145,12 @@ export async function transitionToWindows(source: string, initializeLegacy: () =
       const setup = path.join(bundle, 'Setup.exe');
       verify(setup, manifest.setup);
       phase = 'backup';
+      await progress?.('backup');
       if (!fs.existsSync(path.join(source, 'state.sqlite3'))) initializeLegacy();
       const id = randomUUID().replaceAll('-', '');
       const saved = await snapshot(source, path.join(local, 'LyricsAdapter.Backups', 'transition-' + id));
       phase = 'accounts';
+      await progress?.('accounts');
       const accounts = collectNativeAccountsFromSource(saved);
       const enabled = accounts.plugins.filter(p => p.wasEnabled);
       if (enabled.length) {
@@ -141,15 +166,23 @@ export async function transitionToWindows(source: string, initializeLegacy: () =
         if (choice.response === 1) enablePreviouslyTrusted(accounts);
       }
       phase = 'install';
-      if (!version || version !== manifest.version) await run(setup, ['--silent']);
+      await progress?.('install');
+      let needsSetup = version !== manifest.version;
+      if (!needsSetup) {
+        // A locally installed preview can have the release version but different bits.
+        try { verifyInstallation(current, manifest); } catch { needsSetup = true; }
+      }
+      if (needsSetup) await runTransitionStep(setup, ['--silent']);
       if (installedVersion(current) !== manifest.version) throw new Error('Setup did not complete');
       phase = 'verify';
-      for (const [name, hash] of Object.entries(manifest.files)) verify(path.join(current, name), hash);
+      await progress?.('verify');
+      verifyInstallation(current, manifest);
       phase = 'import';
+      await progress?.('import');
       const payload = Buffer.from(JSON.stringify({ version: 1, id, accounts }));
       try {
         if (payload.length > 128 * 1024 * 1024) throw new Error('Migration too large');
-        await run(exe, ['--migrate-electron'], payload);
+        await runTransitionStep(exe, ['--migrate-electron'], payload);
       } finally { payload.fill(0); }
       const result = JSON.parse(fs.readFileSync(marker, 'utf8'));
       if (result.backup !== id) throw new Error('Unexpected backup');
@@ -168,6 +201,7 @@ export async function transitionToWindows(source: string, initializeLegacy: () =
         throw new Error('Invalid migration receipt');
     }
     phase = 'launch';
+    await progress?.('launch');
     await launch(exe, profile);
     return true;
   } catch {

@@ -1,13 +1,21 @@
 name: Release
 
 # 手动运行（Actions → Release → Run workflow，或 `gh workflow run release.yml --ref dev`）。
-# 版本取自所选分支的 package.json；tag 在全部产物上传、Release 公开的那一刻才由 GitHub 创建，
-# 所以构建期间和构建失败时都不会出现指向不存在 Release 的 tag（客户端检查更新会 404）。
+# 默认仅构建和验证 Windows。双端模式只创建草稿，实测同一批附件后由维护者在 GitHub 发布。
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Build only, or stage a draft for manual review (never auto-publish)'
+        type: choice
+        required: true
+        default: verify-windows
+        options:
+          - verify-windows
+          - draft
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -19,6 +27,7 @@ jobs:
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      targets: ${{ steps.version.outputs.targets }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -28,7 +37,13 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODE: ${{ inputs.mode }}
         run: |
+          TARGETS='[{"os":"windows-latest","artifact":"win"}]'
+          if [[ "$MODE" == draft ]]; then
+            TARGETS=$(jq -c '. + [{"os":"macos-latest","artifact":"mac"}]' <<< "$TARGETS")
+          fi
+          echo "targets=$TARGETS" >> "$GITHUB_OUTPUT"
           VERSION=$(node -p 'require("./package.json").version')
           TAG="v${VERSION}"
           if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" > /dev/null; then
@@ -50,11 +65,7 @@ jobs:
     needs: prepare
     strategy:
       matrix:
-        include:
-          - os: macos-latest
-            artifact: mac
-          - os: windows-latest
-            artifact: win
+        include: ${{ fromJSON(needs.prepare.outputs.targets) }}
 
     runs-on: ${{ matrix.os }}
 
@@ -128,6 +139,14 @@ jobs:
         if: runner.os == 'Windows'
         run: python -m pip install uv==0.12.3
 
+      - name: Check Windows migration, recovery and updater behaviour
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npm test -- windowsTransition.test.ts nativeMigration.test.ts updater.test.ts updaterAvailability.test.ts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project native/winui3/Tests/Migration -- --preview
+
       - name: Package Windows native installer and updates
         if: runner.os == 'Windows'
         shell: pwsh
@@ -152,7 +171,7 @@ jobs:
       - name: Verify Electron handoff against the native update package
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./native/winui3/VerifyTransition.ps1
+        run: ./native/winui3/VerifyTransition.ps1 -CheckInstaller
 
       - name: Verify release artifacts and update metadata
         if: runner.os == 'Windows' || steps.mac_signing.outputs.signed == 'true'
@@ -186,8 +205,48 @@ jobs:
             native/winui3/.artifacts/publish-release/installer/releases.win.json
             native/winui3/.artifacts/publish-release/LyricsAdapter-win-x64.7z
 
-  release:
+  upgrade:
     needs: [prepare, build]
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        previous: ['0.7.3', '0.7.4']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.19.0
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-win
+          path: release/
+      - name: Fetch and verify published Electron installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OLD: ${{ matrix.previous }}
+        run: |
+          $file = "LyricsAdapter-Setup-$env:OLD.exe"
+          $assets = gh release view "v$env:OLD" --json assets | ConvertFrom-Json
+          $hash = ($assets.assets | Where-Object name -CEQ $file).digest
+          if ($hash -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing published installer digest.' }
+          gh release download "v$env:OLD" --pattern $file --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE -or "sha256:$((Get-FileHash "$env:RUNNER_TEMP/$file").Hash)" -ne $hash) {
+            throw 'Published Electron installer checksum mismatch.'
+          }
+      - name: Verify installed Electron updates, migrates and hands off to WinUI
+        shell: pwsh
+        run: ./native/winui3/Tests/Upgrade/Installed.ps1 -Previous '${{ matrix.previous }}'
+
+  draft:
+    if: inputs.mode == 'draft'
+    permissions:
+      contents: write
+    needs: [prepare, build, upgrade]
     runs-on: ubuntu-latest
 
     steps:
@@ -217,7 +276,7 @@ jobs:
       - name: List release files
         run: ls -la release/
 
-      - name: Create GitHub Release
+      - name: Stage draft for manual approval
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -237,7 +296,7 @@ jobs:
           test -s "$NATIVE/LyricsAdapter.Desktop-${TAG#v}-full.nupkg"
           test -s desktop/LyricsAdapter-win-x64.7z
           FILES+=("$NATIVE/LyricsAdapter-win-x64-Setup.exe" "$NATIVE/releases.win.json"
-                  "$NATIVE"/LyricsAdapter.Desktop-*.nupkg desktop/LyricsAdapter-win-x64.7z)
+                  "$NATIVE"/LyricsAdapter.Desktop-"${TAG#v}"-*.nupkg desktop/LyricsAdapter-win-x64.7z)
           test -f release/latest.yml
           FILES+=(release/latest.yml)
           # 增量更新需要新旧两个版本的 blockmap 都在各自的 Release 里。
@@ -267,9 +326,4 @@ jobs:
             --generate-notes \
             "${NOTES[@]}" \
             $PRE
-          # Drafts have no tag yet, so look the draft up by id rather than by tag name.
-          RELEASE_ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate \
-            --jq ".[] | select(.draft and .tag_name == \"${TAG}\") | .id")
-          test -n "$RELEASE_ID"
-          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false > /dev/null
-          echo "Published ${TAG} at ${GITHUB_SHA}"
+          echo "Draft ${TAG} at ${GITHUB_SHA}. Verify the attached installers before manual publication." >> "$GITHUB_STEP_SUMMARY"

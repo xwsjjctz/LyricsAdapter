@@ -73,7 +73,11 @@ public static class ProfileMigration
         File.WriteAllText(Path.Combine(stage, Completion),
             $$"""{"version":1,"backup":"{{id:N}}","imported":{{result.Imported}},"skipped":{{result.Skipped}},"disabled":{{result.Disabled}}}""");
         var journal = root + ".pending";
-        File.WriteAllText(journal, id.ToString("N"));
+        // A timeout or power loss while writing the id must not leave an
+        // unreadable journal that prevents both startup and the next retry.
+        var prepared = Path.Combine(backup, "pending");
+        File.WriteAllText(prepared, id.ToString("N"));
+        File.Move(prepared, journal);
         try
         {
             if (Directory.Exists(root)) Directory.Move(root, previous);

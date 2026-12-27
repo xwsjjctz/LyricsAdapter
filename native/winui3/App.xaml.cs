@@ -39,12 +39,13 @@ internal static class Program
             catch { Environment.ExitCode = 20; }
             return;
         }
-        // Install/update hooks must exit before XAML, the player or SQLite start.
-        if (!args.Contains("--preview", StringComparer.OrdinalIgnoreCase))
-            Velopack.VelopackApp.Build().Run();
-        using var instance = Paths.Preview ? null : new DesktopActivation("LyricsAdapter.Desktop");
         if (args is ["--handoff", var token] && Guid.TryParseExact(token, "N", out var id))
             receipt = Path.Combine(Paths.Root, $"ready-{id:N}");
+        // A pending update can restart this process before it acknowledges the
+        // Electron launch. Keep this instance alive and apply on orderly exit.
+        if (!args.Contains("--preview", StringComparer.OrdinalIgnoreCase))
+            Velopack.VelopackApp.Build().SetAutoApplyOnStartup(receipt == null).Run();
+        using var instance = Paths.Preview ? null : new DesktopActivation("LyricsAdapter.Desktop");
         if (instance is { Primary: false })
         {
             if (instance.Redirect(TimeSpan.FromSeconds(20))) ConfirmHandoff();
