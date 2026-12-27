@@ -319,8 +319,18 @@ internal sealed partial class MainWindow
         await WaitFor(() => stage.LyricAt(Anchor(), Now) == 57000, "Seek during spring");
         await Task.Delay(400);
         Check(stage.LyricAt(Anchor(), Now) == 57000, "Stale anchor after seek");
-        player.Resume();
-        await WaitFor(() => player.Position > 57.3, "Resume");
+        Point AtLine(int ms) => Enumerable.Range(0, (int)Layout.Lyrics.Height / 4)
+            .Select(i => new Point(Anchor().X, Layout.Lyrics.Y + 4 * i))
+            .First(p => stage.LyricAt(p, Now) == ms);
+        Click(AtLine(63000));
+        Check(Math.Abs(player.Position - 63) < .1, "Lyric click did not seek immediately");
+        if (!stage.Reduced)
+            await WaitFor(() => stage.LyricAt(Anchor(), Now) == 60000, "Missing intermediate lyric during click seek");
+        await WaitFor(() => stage.LyricAt(Anchor(), Now) == 63000 && player.Position > 63.3, "Click seek and resume");
+        Click(AtLine(57000));
+        if (!stage.Reduced)
+            await WaitFor(() => stage.LyricAt(Anchor(), Now) == 60000, "Missing reverse lyric animation");
+        await WaitFor(() => stage.LyricAt(Anchor(), Now) == 57000 && player.Position < 58, "Reverse click seek");
         int changes = stats.BackgroundTransitions;
         player.Step(1);
         await WaitFor(() => player.Rate > 0 && lib.Current?.Id == "test-5" &&
@@ -343,8 +353,16 @@ internal sealed partial class MainWindow
         Request(RenderDirty.Overlay);
         await Task.Delay(150);
         ClosePanel();
-        RequestWindowPreset(true);
-        await WaitFor(() => Layout.Portrait && !PanelOpen, "Rotate");
+        int originalWidth = AppWindow.Size.Width;
+        ToggleWindowOrientation();
+        if (!stage.Reduced)
+        {
+            await WaitFor(() => windowTransition != null && AppWindow.Size.Width < originalWidth, "Missing window transition");
+            ToggleWindowOrientation();
+            await WaitFor(() => windowTransition == null && !Layout.Portrait, "Interrupt window transition");
+            ToggleWindowOrientation();
+        }
+        await WaitFor(() => windowTransition == null && Layout.Portrait && !PanelOpen, "Rotate");
         Wake();
         await WaitFor(() => stage.ControlOpacity > .95 && stage.Buttons().Count() == 5, "Portrait controls");
         stage.BeginSlider(true, Now);
@@ -381,8 +399,11 @@ internal sealed partial class MainWindow
             presenter.Restore();
             await WaitFor(() => !hidden && scene?.LyricAt(Anchor(), Now) != null, "Restore");
         }
-        RequestWindowPreset(false);
-        await WaitFor(() => !Layout.Portrait, "Landscape");
+        int narrowWidth = AppWindow.Size.Width;
+        ToggleWindowOrientation();
+        if (!stage.Reduced)
+            await WaitFor(() => windowTransition != null && AppWindow.Size.Width > narrowWidth, "Missing landscape transition");
+        await WaitFor(() => windowTransition == null && !Layout.Portrait, "Landscape");
         ToggleFocus();
         await WaitFor(() => stage.Focus.Fraction(Now) == 0 && stage.Buttons().Count() == 5, "Library controls");
         ToggleLayout();

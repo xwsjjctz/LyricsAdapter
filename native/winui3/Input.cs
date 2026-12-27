@@ -231,8 +231,8 @@ internal sealed partial class MainWindow
         {
             if (scene.LyricAt(p, Now) is { } ms)
             {
-                scene.ResetLyrics();
                 player.Seek((ms - (lib.Current?.AdvanceMs ?? 0)) / 1000d, true);
+                scene.AnimateLyricSeek();
             }
             else Wake();
             return;

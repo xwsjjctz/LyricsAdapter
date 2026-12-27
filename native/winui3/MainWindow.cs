@@ -134,7 +134,7 @@ internal sealed partial class MainWindow : Window
             {
                 if (state.State != OverlappedPresenterState.Minimized)
                     Pref.Maximized = state.State == OverlappedPresenterState.Maximized;
-                if (state.State == OverlappedPresenterState.Restored)
+                if (state.State == OverlappedPresenterState.Restored && windowTransition == null)
                 {
                     var dpi = GetDpiForWindow(hwnd);
                     if (dpi > 0)
@@ -146,6 +146,7 @@ internal sealed partial class MainWindow : Window
             }
             bool wasHidden = hidden;
             hidden = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+            if (hidden) StopWindowTransition();
             if (!wasHidden && hidden) { frames.Stop(); scene?.ReleaseLayers(); }
             if (wasHidden && !hidden && Focusing) scene?.ResetLyrics();
             if (!hidden && (wasHidden || e.DidSizeChange || e.DidPresenterChange)) Invalidate();
@@ -329,6 +330,7 @@ internal sealed partial class MainWindow : Window
     private void Shutdown(object sender, WindowEventArgs e)
     {
         closed = true;
+        StopWindowTransition();
         CompositionTarget.SurfaceContentsLost -= RestoreSurfaces;
         frames.Dispose();
         timer.Stop(); lifetime.Cancel();
