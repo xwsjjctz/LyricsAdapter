@@ -8,6 +8,7 @@ const { spawn, execFileSync } = require('node:child_process');
 const { pipeline } = require('node:stream/promises');
 const { repository, tag, names, manifestName, manifest, fileInfo, verifyManifest, verifyMacFiles } = require('./macReleaseManifest.cjs');
 const { github, inventory, inspect, publish, windowsFiles, readAsset } = require('./releaseDraft.cjs');
+const { exportWindows, importWindows } = require('./windowsTransfer.cjs');
 
 const text = (cmd, args, input) => execFileSync(cmd, args, { input, encoding: 'utf8', windowsHide: true }).trim();
 const git = (...args) => text('git', args);
@@ -130,6 +131,28 @@ async function prepare(ref, directory, { mac = buildMac, windows = buildWindows,
   } finally { fs.rmSync(staging, { recursive: true, force: true }); }
 }
 
+async function combine(ref, directory, archive, checksum, key) {
+  if (fs.existsSync(path.join(directory, 'local-' + ref.sha))) {
+    throw new Error('A verified batch already exists. Preserve it for publication or move it aside before importing.');
+  }
+  const { digest } = fileInfo(archive);
+  if (checksum && digest !== 'sha256:' + checksum.toLowerCase().replace(/^sha256:/, '')) {
+    throw new Error('Windows archive SHA-256 mismatch');
+  }
+  console.log('Windows transfer ' + digest);
+  const source = path.join(directory, 'mac-' + ref.sha);
+  verifyMac(source, ref.sha, key);
+  return prepare(ref, directory, {
+    key, check: async () => {},
+    mac: async (_, staging) => {
+      const dest = path.join(staging, 'signed-mac');
+      fs.mkdirSync(dest);
+      for (const name of [manifestName, ...names]) fs.copyFileSync(path.join(source, name), path.join(dest, name));
+    },
+    windows: async (_, staging) => importWindows(archive, staging, ref.sha),
+  });
+}
+
 function feedPlan(output) {
   const origin = originUrl();
   const ref = 'refs/heads/sparkle-feed';
@@ -174,17 +197,31 @@ async function publishLocal(api, ref, output, key) {
   } finally { fs.rmSync(workspace, { recursive: true, force: true }); }
 }
 
-async function main(mode) {
-  if (process.platform !== 'win32' || process.env.GITHUB_ACTIONS) throw new Error('Run locally on Windows.');
+async function main(mode, archive, checksum) {
+  const onMac = process.platform === 'darwin';
+  if (process.env.GITHUB_ACTIONS || !(onMac ? ['import', 'publish', 'feed'] :
+      process.platform === 'win32' ? ['doctor', 'win', 'build', 'publish', 'feed'] : []).includes(mode)) {
+    throw new Error('Use Windows for packing and Mac for importing. Publish locally on the machine with verified files.');
+  }
   process.chdir(path.join(__dirname, '..'));
   if (process.versions.node !== fs.readFileSync('.nvmrc', 'utf8').trim()) throw new Error('Select the Node version in .nvmrc.');
   if (mode === 'doctor') return ssh('la-check');
-  if (!['build', 'publish', 'feed'].includes(mode)) throw new Error('Unknown local release command.');
   const ref = revision(mode === 'feed');
   const directory = path.resolve('release');
   console.log(mode, tag, ref.branch, ref.sha);
-  if (mode === 'feed' && !fs.existsSync(path.join(directory, 'local-' + ref.sha, 'verified.json'))) {
-    throw new Error('Missing the original verified files. Restore them before retrying the feed.');
+  if (mode === 'win') {
+    const file = await exportWindows(ref, directory, buildWindows);
+    console.log('Send this archive and its SHA-256 to the Mac:', file, fileInfo(file).digest);
+    return;
+  }
+  if (mode === 'import') {
+    if (!archive) throw new Error('Usage: npm run release:import -- <Windows.tar.gz> [SHA256]');
+    const batch = await combine(ref, directory, path.resolve(archive), checksum);
+    console.log('Verified both platforms. No upload:', batch);
+    return;
+  }
+  if ((onMac || mode === 'feed') && !fs.existsSync(path.join(directory, 'local-' + ref.sha, 'verified.json'))) {
+    throw new Error('Missing verified files. Import the matching Windows archive on Mac or restore the original batch.');
   }
   const output = await prepare(ref, directory);
   console.log('Verified local packages: ' + output);
@@ -199,8 +236,8 @@ async function main(mode) {
   console.log('Sparkle feed verified for ' + tag);
 }
 
-module.exports = { sshArgs, buildMac, buildWindows, prepare, publishLocal, updateFeed };
-if (require.main === module) main(process.argv[2]).catch(error => {
+module.exports = { sshArgs, buildMac, buildWindows, prepare, combine, publishLocal, updateFeed };
+if (require.main === module) main(...process.argv.slice(2)).catch(error => {
   console.error('[Release] ' + error.message);
   process.exitCode = 1;
 });

@@ -62,7 +62,7 @@ QQ 音乐和网易云音乐可从「登录 / Cookie」入口扫码或验证 Cook
 npm run release:mac
 ```
 
-同一批次的七个文件和 `mac-release.json` 一起上传到草稿。Windows 本机校验两端文件并统一公开后，才更新 `sparkle-feed` 分支上的 `appcast.xml`。清单同时保留两种通道，预发布不依赖 GitHub 的 Latest 标记。钥匙串配置、上传和失败处理见[发布流程](../../docs/DEBUGGING.md#构建与发布边界)。
+独立打包时，从同一提交获取 Windows 的 `release:win` 压缩包，在 Mac 运行 `npm run release:import -- <压缩包路径> <SHA256>` 校验汇总。两端统一公开后，才更新 `sparkle-feed` 分支上的 `appcast.xml`。清单同时保留两种通道，预发布不依赖 GitHub 的 Latest 标记。钥匙串配置、上传和失败处理见[发布流程](../../docs/DEBUGGING.md#构建与发布边界)。
 
 ## 歌词和数据
 

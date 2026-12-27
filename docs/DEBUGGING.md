@@ -205,11 +205,22 @@ npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
 
 ### 构建与发布边界
 
-双端打包从 Windows 的 [本地发布脚本](../scripts/localRelease.cjs) 启动。Windows 构建 WinUI、Velopack 和 Electron 过渡包，Mac 通过受限 SSH 请求并行构建 SwiftUI、迁移助手与恢复版。两台机器都使用同一份已推送的提交，不改动开发目录。发布不依赖 GitHub Actions。PR 检查和手动 [Verify Windows](../.github/workflows/verify-windows.yml) 独立保留。
+两台机器可独立打包，由 Mac 汇总发布。也可由 Windows 通过受限 SSH 调用 Mac 签名并统一发布。两种方式都要求两端检出同一份已推送的提交。发布不依赖 GitHub Actions。PR 检查和手动 [Verify Windows](../.github/workflows/verify-windows.yml) 独立保留。
+
+#### 独立打包，在 Mac 发布
+
+无需 SSH 服务。两台机器都先同步要发布的 `master`，确认 `git rev-parse HEAD` 一致、工作区干净、Node 版本与 `.nvmrc` 一致，并运行 `npm ci`。合并产生新提交时，不能复用合并前 `dev` 的包。Windows 安装下节列出的构建工具和 GitHub CLI，需能读取历史发布。Mac 需要本机签名环境、uv 可用的 Python 3.9+ 和已登录且有仓库发布权限的 GitHub CLI。
+
+1. Windows 执行 `npm run release:win`。脚本从提交单独导出源码，测试、打包并解包检查。把输出的 `release/LyricsAdapter-v<版本>-win-x64-<完整提交号>.tar.gz` 原样传给 Mac，同时通过可信渠道提供命令打印的 SHA-256。包内包含 NSIS、Velopack、便携版、更新元数据和 `windows-release.json`。不要只传安装器。
+2. Mac 可同时运行 `npm run release:mac`，在 `release/mac-<完整提交号>/` 生成七个签名分发文件和清单。
+3. Mac 运行 `npm run release:import -- "/path/to/Windows.tar.gz" <SHA256>`，按文件名白名单解包，核对提交号、依赖锁、版本、摘要、更新元数据和 Mac 签名清单。只导入可信 Windows 构建机提供的文件。Windows 包未签名，传输摘要用于检查文件完整性。通过后生成 `release/local-<完整提交号>/verified.json` 及双端文件。已有批次不会被覆盖。以上三步都不会创建草稿或公开版本。
+4. 获得发布授权、完成[发布前检查](../AGENTS.md#verification)后，在 Mac 执行 **`npm run release:publish`**。命令复核同一提交的文件，自动创建或续传草稿、公开两个平台的安装包并更新 Sparkle。传输压缩包和 Windows 内部清单不作为附件发布。如果仅更新源失败，保留原文件，使用 `npm run release:feed` 重试。
 
 #### Windows 首次配置
 
-安装 Git、OpenSSH 客户端、PowerShell 7、[指定版本的 Node](../.nvmrc)、.NET 10 SDK、Visual Studio C++ 构建工具、7-Zip、uv 和 Python 3.9+。安装仓库依赖（`npm ci`），用 `gh auth login` 登录有发布权限的 GitHub 账号。确认 `uv python find --offline '>=3.9'` 可用，Git 可读写原仓库。GitHub 凭据只在 Windows 使用。
+安装 Git、PowerShell 7、[指定版本的 Node](../.nvmrc)、.NET 10 SDK、Visual Studio C++ 构建工具、7-Zip、uv 和 Python 3.9+。安装仓库依赖（`npm ci`），用 `gh auth login` 登录 GitHub。确认 `uv python find --offline '>=3.9'` 可用。
+
+仅在使用 SSH 联动方式时，Windows 还要安装 OpenSSH 客户端并具有发布和推送权限，按以下步骤配置。独立打包可跳过剩余 SSH 配置。
 
 1. 在 PowerShell 生成专用密钥。若路径已存在，先核实用途，不要覆盖。建议设置口令并用 Windows 的 ssh-agent 加载密钥，自动化连接不会提示口令。
    ```powershell
@@ -244,7 +255,7 @@ npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
 
 专用密钥仅允许预检、按 `dev` 或 `master` 当前完整提交号构建、读取该批次清单及列出的文件。限制可信分支的写入权限，签名前审查代码和依赖。更改 Node 路径、SSH 处理脚本或可选的 `APPLE_KEYCHAIN_PROFILE`、`APPLE_KEYCHAIN`、`SPARKLE_KEYCHAIN_ACCOUNT`、`CSC_NAME` 后，在 Mac 重新运行配置命令。撤销访问时从 authorized_keys 只移除对应的 `lyricsadapter-release` 公钥行，并在 Mac 运行 `launchctl bootout "gui/$(id -u)/com.lyricsadapter.release"`，移走该服务的 plist。
 
-#### 日常打包与发布
+#### SSH 联动打包与发布
 
 同步 `package.json` 与 `package-lock.json` 的版本，准备 `.github/release-notes/v<版本>.md`，推送已审查的分支，保持工作区干净。在 Windows 仓库根目录执行对应命令。
 

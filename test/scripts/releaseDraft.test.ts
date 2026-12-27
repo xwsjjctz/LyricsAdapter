@@ -11,7 +11,8 @@ const { generateMacUpdateMetadata } = require('../../scripts/generateMacUpdateMe
 const { names, manifest, manifestName, fileInfo, digest, tag, prerelease, verifyMacFiles } =
   require('../../scripts/macReleaseManifest.cjs');
 const { stage, inspect, inventory, publish } = require('../../scripts/releaseDraft.cjs');
-const { prepare, sshArgs, buildMac, publishLocal, updateFeed } = require('../../scripts/localRelease.cjs');
+const { prepare, sshArgs, buildMac, combine, publishLocal, updateFeed } = require('../../scripts/localRelease.cjs');
+const { exportWindows, importWindows } = require('../../scripts/windowsTransfer.cjs');
 const { parse } = require('../../scripts/macSsh.cjs');
 const { version } = require('../../package.json');
 const sha = 'f'.repeat(40);
@@ -58,7 +59,7 @@ async function fixture() {
   let created = false;
   const api = async (url: string, opts: { file?: string; method?: string; body?: object } = {}) => {
     if (url.endsWith('/releases/tags/' + encodeURIComponent(tag))) return draft;
-    if (url.endsWith('/git/ref/heads/dev')) return { object: { sha } };
+    if (url.endsWith('/git/ref/heads/dev') || url.endsWith('/git/ref/heads/master')) return { object: { sha } };
     if (url.includes('matching-refs')) return [];
     if (url.includes('/releases?')) return created ? [draft] : [];
     if (url.endsWith('/releases') && opts.method === 'POST') {
@@ -94,6 +95,37 @@ async function fixture() {
 }
 
 describe('local dual-platform release', () => {
+  it('round trips separate local builds, verifies the receipt and publishes only the combined files', async () => {
+    const f = await fixture();
+    const ref = { sha, branch: 'master' };
+    fs.renameSync(f.dir, path.join(f.workspace, 'mac-' + sha));
+    const archive = await exportWindows(ref, f.workspace, async (_: unknown, dir: string) => {
+      for (const folder of ['release', 'desktop']) {
+        fs.cpSync(path.join(f.workspace, folder), path.join(dir, folder), { recursive: true });
+      }
+    });
+    await expect(combine(ref, f.workspace, archive, '0'.repeat(64), f.key)).rejects.toThrow('SHA-256');
+    const other = fs.mkdtempSync(path.join(f.workspace, 'other-'));
+    expect(() => importWindows(archive, other, 'a'.repeat(40))).toThrow('does not match');
+    const output = await combine(ref, f.workspace, archive, fileInfo(archive).digest, f.key);
+    expect(f.draft.assets).toHaveLength(0);
+    expect(await prepare(ref, f.workspace, { key: f.key })).toBe(output);
+    await expect(combine(ref, f.workspace, archive, undefined, f.key)).rejects.toThrow('already exists');
+    await publishLocal(f.api, ref, output, f.key);
+    expect(f.draft.draft).toBe(false);
+    expect(f.draft.assets).toHaveLength(16);
+    expect(f.draft.assets.some(file => file.name === 'windows-release.json')).toBe(false);
+  });
+
+  it('rejects unlisted archive paths before writing any unexpected files', async () => {
+    const f = await fixture();
+    const archive = path.join(f.workspace, 'unsafe.tar.gz');
+    await require('tar').c({ cwd: f.dir, file: archive, gzip: true }, ['appcast.xml']);
+    const dest = fs.mkdtempSync(path.join(f.workspace, 'check-'));
+    expect(() => importWindows(archive, dest, sha)).toThrow('Unexpected Windows transfer entry');
+    expect(fs.readdirSync(dest)).toHaveLength(0);
+  });
+
   it('matches the LF lockfile signed on Mac even with a CRLF checkout', () => {
     const file = fs.readFileSync(require.resolve('../../package-lock.json'), 'utf8');
     const lf = file.split(/\r?\n/).join('\n');

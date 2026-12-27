@@ -75,7 +75,7 @@ jobs:
       - name: Check Windows migration, recovery and updater behaviour
         shell: pwsh
         run: |
-          npm test -- windowsTransition.test.ts nativeMigration.test.ts updater.test.ts updaterAvailability.test.ts
+          npm test -- windowsTransition.test.ts nativeMigration.test.ts updater.test.ts updaterAvailability.test.ts releaseDraft.test.ts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run --project native/winui3/Tests/Migration -- --preview
 

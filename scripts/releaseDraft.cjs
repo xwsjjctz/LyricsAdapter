@@ -151,22 +151,24 @@ async function inspect(api, sha, id, downloadDir, expectedDigest, key, windows) 
   return signed.digest;
 }
 
+const exe = 'release/LyricsAdapter-Setup-' + version + '.exe';
+const feed = 'desktop/installer/releases.win.json';
+const windowsInstallers = [exe, exe + '.blockmap', 'release/latest.yml', 'desktop/LyricsAdapter-win-x64.7z',
+  'desktop/installer/LyricsAdapter-win-x64-Setup.exe', feed];
+const packagePath = type => `desktop/installer/LyricsAdapter.Desktop-${version}-${type.toLowerCase()}.nupkg`;
+const windowsPaths = [...windowsInstallers, packagePath('Full'), packagePath('Delta')];
+
 function windowsFiles(workspace = '.') {
-  const release = path.join(workspace, 'release');
-  require('./verifyReleaseArtifacts.cjs').verifyReleaseArtifacts(release, 'win');
-  const exe = path.join(release, 'LyricsAdapter-Setup-' + version + '.exe');
-  const installer = path.join(workspace, 'desktop/installer');
-  const feed = path.join(installer, 'releases.win.json');
-  const files = [exe, exe + '.blockmap', path.join(release, 'latest.yml'),
-    path.join(workspace, 'desktop/LyricsAdapter-win-x64.7z'), path.join(installer, 'LyricsAdapter-win-x64-Setup.exe'), feed];
-  const { Assets: assets } = JSON.parse(fs.readFileSync(feed, 'utf8'));
+  require('./verifyReleaseArtifacts.cjs').verifyReleaseArtifacts(path.join(workspace, 'release'), 'win');
+  const files = windowsInstallers.map(name => path.join(workspace, name));
+  const { Assets: assets } = JSON.parse(fs.readFileSync(path.join(workspace, feed), 'utf8'));
   if (assets.filter(asset => asset.Type === 'Full').length !== 1) throw new Error('Expected one full Velopack update');
   for (const asset of assets) {
     if (asset.PackageId !== 'LyricsAdapter.Desktop' || asset.Version !== version ||
-        !['Full', 'Delta'].includes(asset.Type) || asset.FileName !== `LyricsAdapter.Desktop-${version}-${asset.Type.toLowerCase()}.nupkg`) {
+        !['Full', 'Delta'].includes(asset.Type) || asset.FileName !== path.basename(packagePath(asset.Type))) {
       throw new Error('Unexpected Velopack update target');
     }
-    const file = path.join(installer, asset.FileName);
+    const file = path.join(workspace, packagePath(asset.Type));
     const info = fileInfo(file);
     if (files.includes(file) || info.size !== asset.Size || info.digest !== 'sha256:' + asset.SHA256.toLowerCase()) {
       throw new Error('Invalid Velopack file: ' + asset.FileName);
@@ -209,4 +211,4 @@ async function inventory(api, sha, branch, draftId, workspace = '.', key) {
   return { id, hash };
 }
 
-module.exports = { github, stage, inspect, inventory, publish, windowsFiles, readAsset };
+module.exports = { github, stage, inspect, inventory, publish, windowsFiles, windowsPaths, readAsset };
