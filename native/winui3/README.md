@@ -52,7 +52,9 @@ npm ci
 
 [发布工作流](../../.github/workflows/release.yml) 先调用 [Release.ps1](Release.ps1) 生成原生安装器、便携 7z、`releases.win.json`、完整包和可用的差分包，再打包 Windows x64 Electron 过渡版。首个原生版本提供完整包。后续版本优先下载符合通道条件并带 GitHub SHA-256 摘要的旧完整包作为差分基准，客户端无法使用差分时退回完整包。
 
-手动运行 Release 时默认为 `verify-windows`。此模式只构建 Windows 并保存 Actions 产物，不创建草稿、标签或公开版本。两个独立的 GitHub Windows 测试机分别安装已校验的 0.7.3 和 0.7.4，用本机回环更新源下载本次过渡包，检查退出更新、备份、首次启动、再次打开旧快捷入口和单实例接管。安装测试只允许在空白的 GitHub 托管环境运行。
+手动运行 Release 时默认为 `verify-windows`。此模式只构建 Windows 并保存 Actions 产物，不创建草稿、标签或公开版本。两个独立的 GitHub Windows 测试机分别安装已校验的 0.7.3 和 0.7.4，用本机回环更新源下载本次过渡包，检查退出更新、备份、首次启动、再次打开旧快捷入口、单实例接管和显式回退。安装测试只允许在空白的 GitHub 托管环境运行。
+
+0.7.4 测试机还会用 `Build.ps1 -RehearseNextUpdate -Installer -PreviousPackage <已安装的完整包>` 生成临时的下一补丁版本。测试用相同版本的 Velopack 从本地更新源下载差分包，模拟下载完成后意外退出，检查旧快捷入口能否唤起 WinUI、退出时安装新版本、重启后保留曲库。演练包只写入测试机的 `.artifacts/publish-rehearsal-next`，不进入发布附件。
 
 选择 `draft` 会构建双端并在验证通过后上传到 GitHub 草稿。维护者应复核草稿所附的同一批文件，确认后再手动公开。0.x Electron 用户会收到公开的预发布版本，不能用 Pre-release 做内部演练。启用智能应用控制的 Windows 可能拒绝执行未签名的程序，文件摘要校验不能代替代码签名。
 

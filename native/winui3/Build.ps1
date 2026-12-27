@@ -4,6 +4,7 @@ param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
     [switch]$Publish,
     [switch]$Installer,
+    [switch]$RehearseNextUpdate,
     [string]$PreviousPackage,
     [string]$ReleaseNotes,
     [switch]$SystemWinUI,
@@ -75,6 +76,14 @@ try {
     }
     $project = 'LyricsAdapter.WinUI.csproj'
     $version = (Get-Content -LiteralPath '../../package.json' -Raw -Encoding UTF8 | ConvertFrom-Json).version
+    if ($RehearseNextUpdate) {
+        if (!$Installer -or !$PreviousPackage -or $PublishLabel -or $Run) {
+            throw 'Update rehearsal requires -Installer and -PreviousPackage with isolated output.'
+        }
+        $PublishLabel = 'rehearsal-next'
+        $base = [semver]$version
+        $version = "$($base.Major).$($base.Minor).$($base.Patch + 1)"
+    }
     $properties = @('-p:Platform=x64', "-p:Version=$version", "-p:BuildPlugins=$(!$NoPlugins)", "-p:BuildTaskbar=$(!$NoTaskbar)",
         "-p:SelfContained=$($Publish.IsPresent)", "-p:Configuration=$Configuration",
         "-p:WindowsAppSDKSelfContained=$(!$SystemWinUI)")
