@@ -175,6 +175,43 @@ public actor PluginService {
         }.sorted { $0.id < $1.id }
     }
 
+    func importedLibraries() throws -> [String: ElectronQueues] {
+        try store.importedLibraries()
+    }
+
+    func importIfAbsent(_ item: ElectronAccounts.Plugin, enablePrevious: Bool) throws -> Bool {
+        let package = try PluginPackage(importing: item)
+        let id = package.manifest.id
+        guard try store.approvals()[id] == nil else { return false }
+        let prefix = "plugin:\(id):"
+        let secretFields = package.manifest.configurationFields.filter { $0.format == "secret" }
+        var settings: [String: String] = [:]
+        for (key, value) in item.settings {
+            guard key.hasPrefix(prefix) else { throw PluginError.invalidRequest }
+            let local = String(key.dropFirst(prefix.count))
+            guard local.hasPrefix("configuration:") || local.hasPrefix("storage:"),
+                  !secretFields.contains(where: { local == "configuration:" + $0.key }) else {
+                throw PluginError.invalidRequest
+            }
+            settings[local] = value
+        }
+        let secrets = item.secrets.filter { !$0.value.isEmpty }
+        guard secrets.keys.allSatisfy(PluginManifest.validID),
+              !package.manifest.isPlatform || package.manifest.allowsSecrets || secrets.isEmpty else {
+            throw PluginError.invalidRequest
+        }
+        guard try secretStorage.importIfAbsent(pluginID: id, entries: secrets) else { return false }
+        do {
+            try store.install(package, replacing: nil, importedSettings: settings,
+                              enableImported: enablePrevious && item.wasEnabled, library: item.library)
+        } catch {
+            secretStorage.writeSecrets(pluginID: id, entries: secrets.mapValues { _ in "" })
+            throw error
+        }
+        notifyPlaylistsChanged()
+        return true
+    }
+
     func install(from url: URL, confirm: @MainActor @Sendable (PluginPreview) -> Bool) async throws {
         let package = try PluginPackage(url: url)
         let id = package.manifest.id
@@ -561,7 +598,7 @@ public actor PluginService {
         if let text = result?.lyrics, !text.isEmpty { fields["LYRICS"] = text }
         // As in lrcParser.ts, keep the fallback even for an unrecognised word timing format.
         if let text = result?.wordLyrics, !text.isEmpty, let format = result?.wordLyricsFormat,
-           format == "qrc" || format == "yrc" {
+           format == "qrc" || format == "yrc" || (format == "ttml" && text.contains("<tt")) {
             fields[format.uppercased()] = text
         }
         return PluginLyrics(fields: fields)

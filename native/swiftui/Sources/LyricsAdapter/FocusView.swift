@@ -46,7 +46,7 @@ struct PlaybackSurface: View {
                     let tint = sampledTint.flatMap { $0.id == track.id ? $0.tint : nil } ?? .fallback
                     FocusView(track: track, frame: frame, controlsVisible: controlsVisible,
                               ambientDark: colorScheme == .dark, coverTint: tint)
-                        .task(id: track.id) { await sampleCover() }
+                        .task(id: track.artworkID) { await sampleCover() }
                         .environment(\.colorScheme, .dark)
                         .frame(width: size.width, height: size.height)
                         .offset(y: frame.drawerY)
@@ -132,10 +132,13 @@ private struct FocusView: View {
 
     private var layout: FocusLayout { frame.layout }
     private var portrait: Bool { layout.portrait }
+    private var albumLabel: String {
+        [player.audioQuality, track.album].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
     private var metadataHeight: CGFloat {
         let title = max(titleHeight, layout.titleSize * 1.2)
         let artist = layout.artistSize * (portrait ? 1.4 : 1.55)
-        let album: CGFloat = track.album.isEmpty ? 0 : (portrait ? 20 : 24 * layout.scale)
+        let album: CGFloat = albumLabel.isEmpty ? 0 : (portrait ? 20 : 24 * layout.scale)
         return title + (portrait ? 4 : 8 * layout.scale) + artist + album
     }
 
@@ -225,8 +228,8 @@ private struct FocusView: View {
                   x: x, y: y, drop: drop, title: true)
             label(track.artist, size: layout.artistSize, weight: .semibold, width: width,
                   x: x, y: artistY, drop: drop, title: false).opacity(0.8)
-            if !track.album.isEmpty {
-                label(track.album, size: portrait ? 12 : 14 * layout.scale, weight: .medium, width: width,
+            if !albumLabel.isEmpty {
+                label(albumLabel, size: portrait ? 12 : 14 * layout.scale, weight: .medium, width: width,
                       x: x, y: albumY, drop: drop, title: false)
                     .opacity(0.52 * (frame.glass ? frame.fade(0.68, 0.93) : 1))
             }

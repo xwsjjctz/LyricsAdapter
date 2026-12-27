@@ -91,6 +91,8 @@ internal sealed partial class Scene : IDisposable
     }
     public int? LyricAt(Point p, double time) => LyricInput(p) ? lyrics.Hit(p, time) : null;
     public void ResetLyrics() => lyrics.Synchronize();
+    public void AnimateLyricSeek() => lyrics.AnimateSeek(player.SeekGeneration);
+    public bool ResizingWindow { set => lyrics.ResizingWindow = value; }
     public float ControlOpacity => Focus.Open
         ? controls * (Focus.Glass ? Phase(Focus.Fraction(now), l.Portrait ? .48 : .56, .92) : (float)Focus.Fraction(now))
         : 1 - Phase(Focus.Fraction(now), 0, .14);

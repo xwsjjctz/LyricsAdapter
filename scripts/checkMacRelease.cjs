@@ -7,8 +7,7 @@ const appleId = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'];
 const apiKey = ['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'];
 const defaultProfile = 'LyricsAdapter';
 
-// Match electron-builder 26's notarization priority. GitHub Actions must always
-// supply all five release secrets, even if the runner has a local keychain.
+// Only local builds can use the login keychain.
 function checkMacReleaseCredentials(env = process.env) {
   const github = env.GITHUB_ACTIONS === 'true';
   const useKeychainSigning = !github && !signing.some(name => env[name] != null);
@@ -65,7 +64,7 @@ function beforePack(context) {
   const options = context.packager.platformSpecificBuildOptions;
   const isLocalDirectory = context.targets.length === 0;
   const unsigned = options.forceCodeSigning === false && options.notarize === false;
-  // The release workflow opts in to an unsigned DMG while no Developer ID credentials exist.
+  // Only explicit local Electron development commands opt in to an unsigned build.
   if (unsigned && (isLocalDirectory || process.env.LYRICSADAPTER_UNSIGNED_MAC === '1')) return;
   if (options.forceCodeSigning !== true || options.hardenedRuntime !== true || options.notarize !== true) {
     throw new Error('macOS distribution requires forceCodeSigning, hardenedRuntime and notarize.');

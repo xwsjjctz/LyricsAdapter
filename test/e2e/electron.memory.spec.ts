@@ -1,7 +1,8 @@
-import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { seedMemoryLibrary, seedMemoryMetadata } from './memoryFixture';
 import { collectTaskbarMemory, type TaskbarMemorySnapshot } from './windowsTaskbarMemory';
 import {
   expect,
@@ -12,7 +13,13 @@ import {
 } from '@playwright/test';
 
 const benchmarkEnabled = process.env['MEMORY_BENCHMARK'] === '1';
-const configuredLyricsRenderer = process.env['MEMORY_BENCHMARK_LYRICS_RENDERER'];
+const scenario = process.env['MEMORY_BENCHMARK_SCENARIO'] ?? 'focus';
+if (!['shell', 'empty', 'focus', 'playback'].includes(scenario)) {
+  throw new Error('MEMORY_BENCHMARK_SCENARIO must be "shell", "empty", "focus" or "playback"');
+}
+const playback = scenario === 'playback';
+const withFocus = scenario === 'focus' || playback;
+const configuredLyricsRenderer = process.env['MEMORY_BENCHMARK_LYRICS_RENDERER'] ?? (playback ? 'amll' : 'legacy');
 if (configuredLyricsRenderer && configuredLyricsRenderer !== 'legacy' && configuredLyricsRenderer !== 'amll') {
   throw new Error('MEMORY_BENCHMARK_LYRICS_RENDERER must be "legacy" or "amll"');
 }
@@ -50,6 +57,9 @@ interface RendererMetrics {
   jsHeapLimitBytes: number | null;
   domNodeCount: number;
   imageCount: number;
+  wallTiles: number;
+  windowHidden: boolean;
+  playingTime: number | null;
   canvasCount: number;
   canvasBackingBytesEstimate: number;
   viewport: {
@@ -220,9 +230,15 @@ async function closeElectronApp(electronApp: ElectronApplication | undefined): P
   if (!electronApp) return;
 
   const electronProcess = electronApp.process();
+  // A warm-cache run reopens the same profile. Wait for the single-instance
+  // lock to be released, not just for the debugging connection to close.
+  const exited = new Promise<void>(resolve => {
+    if (electronProcess.exitCode !== null || electronProcess.signalCode !== null) resolve();
+    else electronProcess.once('exit', () => resolve());
+  });
   let forceCloseTimer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
-    electronApp.close().catch(() => undefined),
+    electronApp.close().catch(() => undefined).then(() => exited),
     new Promise<void>((resolve) => {
       forceCloseTimer = setTimeout(() => {
         electronProcess.kill('SIGKILL');
@@ -268,12 +284,16 @@ async function collectMemorySample(
       };
       const memory = chromiumPerformance.memory;
       const canvases = Array.from(document.querySelectorAll('canvas'));
+      const audio = document.querySelector('audio');
       return {
         jsHeapUsedBytes: memory?.usedJSHeapSize ?? null,
         jsHeapTotalBytes: memory?.totalJSHeapSize ?? null,
         jsHeapLimitBytes: memory?.jsHeapSizeLimit ?? null,
         domNodeCount: document.getElementsByTagName('*').length,
         imageCount: document.images.length,
+        wallTiles: document.querySelectorAll('.wall-tile').length,
+        windowHidden: document.documentElement.hasAttribute('data-window-hidden'),
+        playingTime: audio && !audio.paused ? audio.currentTime : null,
         canvasCount: canvases.length,
         // Canvas RGBA backing storage is at least four bytes per pixel. GPU
         // textures and compositor copies are intentionally not guessed here.
@@ -324,15 +344,44 @@ async function collectMemorySample(
   };
 }
 
+async function profilePlayback(
+  app: ElectronApplication, page: Page, capture: (phase: string) => Promise<void>,
+): Promise<void> {
+  await page.keyboard.press('Space');
+  await expect.poll(() => page.evaluate(() => document.querySelector('audio')?.currentTime ?? 0)).toBeGreaterThan(0.5);
+  await capture('playing');
+
+  const wall = page.locator('.poster-wall');
+  const offset = await wall.evaluate(node => {
+    node.scrollTop = (node.scrollHeight - node.clientHeight) / 2;
+    return node.scrollTop;
+  });
+  if (offset > 0) await capture('playing-wall-middle');
+
+  const win = await app.browserWindow(page);
+  await win.evaluate(window => window.minimize());
+  await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute('data-window-hidden'))).toBe(true);
+  await page.waitForTimeout(5_000);
+  await capture('playing-hidden');
+  await win.evaluate(window => window.restore());
+  await expect(page.locator('html')).not.toHaveAttribute('data-window-hidden');
+  await expect(wall.locator('.wall-tile').first()).toBeVisible();
+  await expect.poll(() => wall.evaluate(node => node.scrollTop)).toBeCloseTo(offset, 0);
+  await capture('playing-restored');
+}
+
 test.describe('cross-platform Electron memory benchmark', () => {
   test.skip(!benchmarkEnabled, 'Run explicitly with npm run test:memory');
 
-  test('profiles idle and repeated FocusMode mount/unmount', async ({}, testInfo) => {
+  test(`profiles ${scenario} memory`, async ({}, testInfo) => {
     test.setTimeout(300_000);
 
     const repoTopLevelDirectoriesBefore = await readRepoTopLevelDirectories();
-    const cycles = readPositiveInteger('MEMORY_BENCHMARK_CYCLES', 3, 20);
-    const lyricLineCount = readPositiveInteger('MEMORY_BENCHMARK_LYRIC_LINES', 3, 300);
+    const cycles = withFocus ? readPositiveInteger('MEMORY_BENCHMARK_CYCLES', 3, 20) : 0;
+    const lyricLineCount = withFocus ? readPositiveInteger('MEMORY_BENCHMARK_LYRIC_LINES', playback ? 40 : 3, 300) : 0;
+    const trackCount = playback ? readPositiveInteger('MEMORY_BENCHMARK_LIBRARY_TRACKS', 1_000, 10_000)
+      : withFocus ? 1 : 0;
+    const cachedTracks = playback && process.env['MEMORY_BENCHMARK_WARM_CACHE'] === '1' ? Math.min(trackCount, 1_000) : 0;
     const settleMs = readPositiveInteger('MEMORY_BENCHMARK_SETTLE_MS', 2_000, 30_000);
     const recoveryMs = readPositiveInteger('MEMORY_BENCHMARK_RECOVERY_MS', 30_000, 60_000);
     const samplesPerPhase = readPositiveInteger('MEMORY_BENCHMARK_SAMPLES', 3, 20);
@@ -347,66 +396,6 @@ test.describe('cross-platform Electron memory benchmark', () => {
       xdgData: path.join(tempRoot, 'xdg-data'),
       xdgCache: path.join(tempRoot, 'xdg-cache'),
     };
-    await Promise.all([isolatedHome, ...Object.values(dirs)]
-      .map(directory => mkdir(directory, { recursive: true })));
-    const legacySettingsDirectory = path.join(isolatedHome, '.la');
-    await mkdir(legacySettingsDirectory, { recursive: true });
-    await writeFile(
-      path.join(legacySettingsDirectory, 'settings.json'),
-      JSON.stringify({
-        la_focus_amll_lyrics_enabled: lyricsRenderer === 'amll' ? 'true' : 'false',
-      }),
-    );
-
-    const trackId = 'memory-benchmark-track';
-    const coversDirectory = path.join(dirs.userData, 'covers');
-    await mkdir(coversDirectory, { recursive: true });
-    await Promise.all([
-      copyFile(path.join(repoRoot, 'assets', 'app-icon', 'icon.png'), path.join(coversDirectory, `${trackId}.png`)),
-      writeFile(path.join(dirs.userData, 'library-index.json'), JSON.stringify({
-        songs: [{
-          id: trackId,
-          title: 'Memory Benchmark Track',
-          artist: 'LyricsAdapter',
-          album: 'Cross-platform benchmark',
-          duration: Math.max(180, lyricLineCount * 3),
-          lyrics: 'Memory benchmark lyric\nExercises AMLL mount and cleanup\nAcross repeated focus cycles',
-          syncedLyrics: lyricLineCount === 3 ? [
-            {
-              time: 0,
-              text: 'Memory benchmark lyric',
-              words: [
-                { time: 0, duration: 1.5, text: 'Memory benchmark ' },
-                { time: 1.5, duration: 1.5, text: 'lyric' },
-              ],
-            },
-            { time: 3, text: 'Exercises AMLL mount and cleanup' },
-            { time: 6, text: 'Across repeated focus cycles' },
-          ] : Array.from({ length: lyricLineCount }, (_, index) => ({
-            time: index * 3,
-            text: `Line ${index + 1} 在夜色中听见远方的声音`,
-            words: [`Line ${index + 1} `, '在', '夜', '色', '中', '听', '见', '远', '方', '的', '声', '音'].map((text, wordIndex) => ({
-              time: index * 3 + wordIndex * 0.25, duration: 0.25, text,
-            })),
-          })),
-          coverUrl: `cover://${trackId}.png`,
-          source: 'local',
-          available: false,
-        }],
-        settings: {
-          activeSlotId: 'local',
-          localSlot: {
-            currentTrackIndex: 0,
-            currentTime: 0,
-            volume: 0.5,
-            playbackMode: 'order',
-            scrollPosition: 0,
-            filterType: 'default',
-            categorySelection: null,
-          },
-        },
-      })),
-    ]);
 
     const launchEnv: Record<string, string> = {
       ...inheritedEnv,
@@ -422,45 +411,78 @@ test.describe('cross-platform Electron memory benchmark', () => {
     };
     delete launchEnv['ELECTRON_RUN_AS_NODE'];
 
-    const startedAt = Date.now();
+    const launch = () => electron.launch({
+      cwd: tempRoot,
+      args: [
+        ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
+        `--user-data-dir=${dirs.userData}`,
+        scenario === 'shell' ? path.join(repoRoot, 'test/e2e/fixtures/memory-shell.cjs') : repoRoot,
+      ],
+      env: launchEnv,
+    });
+    let startedAt: number;
     const phases: PhaseResult[] = [];
     let electronApp: ElectronApplication | undefined;
     let page: Page | undefined;
 
     const capturePhase = async (phase: string): Promise<void> => {
       if (!electronApp || !page) throw new Error('Electron benchmark is not running');
+      const checkPlaying = playback && phase !== 'idle-baseline';
+      const before = checkPlaying ? await page.evaluate(() => document.querySelector('audio')?.currentTime ?? 0) : 0;
       await page.waitForTimeout(settleMs);
       const samples: MemorySample[] = [];
       for (let sampleIndex = 0; sampleIndex < samplesPerPhase; sampleIndex++) {
         samples.push(await collectMemorySample(electronApp, page, startedAt));
         if (sampleIndex < samplesPerPhase - 1) await page.waitForTimeout(sampleIntervalMs);
       }
+      if (checkPlaying) {
+        expect(samples.at(-1)?.renderer.playingTime ?? 0, `Audio clock stalled: ${phase}`).toBeGreaterThan(before);
+        expect(samples.every(sample => sample.renderer.windowHidden === (phase === 'playing-hidden')),
+          `Unexpected window visibility: ${phase}`).toBe(true);
+      }
       phases.push(summarizePhase(phase, samples));
     };
 
     try {
-      electronApp = await electron.launch({
-        cwd: tempRoot,
-        args: [
-          ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
-          `--user-data-dir=${dirs.userData}`,
-          repoRoot,
-        ],
-        env: launchEnv,
-      });
+      await Promise.all([isolatedHome, ...Object.values(dirs)]
+        .map(directory => mkdir(directory, { recursive: true })));
+      if (withFocus) {
+        const settings = path.join(isolatedHome, '.la');
+        await mkdir(settings, { recursive: true });
+        await writeFile(path.join(settings, 'settings.json'), JSON.stringify({
+          la_focus_amll_lyrics_enabled: String(lyricsRenderer === 'amll'),
+        }));
+        await seedMemoryLibrary(dirs.userData, lyricLineCount, trackCount, playback);
+      }
+
+      if (cachedTracks) {
+        const seedApp = await launch();
+        try {
+          const seedPage = await seedApp.firstWindow();
+          await expect(seedPage.locator('html')).toHaveAttribute('data-startup', 'ready');
+          await seedMemoryMetadata(seedPage, cachedTracks);
+        } finally {
+          await closeElectronApp(seedApp);
+        }
+      }
+
+      startedAt = Date.now();
+      electronApp = await launch();
       page = await electronApp.firstWindow();
-      await expect(page).toHaveURL('app://localhost/index.html');
-      await expect(page.getByText('Memory Benchmark Track').first()).toBeVisible();
-
-      const focusToggle = page.getByRole('button', {
-        name: /Focus|专注|集中|집중|Fokus|concentré|フォーカス/i,
-      }).first();
-      const focusOverlay = page.locator('.focus-mode-overlay');
-      await expect(focusToggle).toBeVisible();
-
+      if (scenario === 'shell') {
+        await expect(page).toHaveURL('about:blank');
+      } else {
+        await expect(page).toHaveURL('app://localhost/index.html');
+        await expect(page.locator('html')).toHaveAttribute('data-startup', 'ready');
+        if (withFocus) await expect(page.locator('.wall-tile').first()).toBeVisible();
+      }
       await capturePhase('idle-baseline');
+      if (playback) await profilePlayback(electronApp, page, capturePhase);
+
+      const focusBaseline = phases.at(-1)!;
+      const focusOverlay = page.locator('.focus-mode-overlay');
       for (let cycle = 1; cycle <= cycles; cycle++) {
-        await focusToggle.click();
+        await page.keyboard.press('ControlOrMeta+Enter');
         await expect(focusOverlay).toBeVisible();
         await expect(focusOverlay.locator('canvas')).toHaveCount(1, { timeout: 10_000 });
         const activeLyrics = lyricsRenderer === 'amll'
@@ -476,13 +498,15 @@ test.describe('cross-platform Electron memory benchmark', () => {
         }
         await capturePhase(`focus-${cycle}`);
 
-        await focusToggle.click();
+        await page.keyboard.press('ControlOrMeta+Enter');
         await expect(focusOverlay).toHaveCount(0, { timeout: 5_000 });
         await capturePhase(`post-focus-${cycle}`);
       }
 
-      await page.waitForTimeout(recoveryMs);
-      await capturePhase('post-focus-recovery');
+      if (withFocus) {
+        await page.waitForTimeout(recoveryMs);
+        await capturePhase('post-focus-recovery');
+      }
 
       const runtime = await electronApp.evaluate(({ app }) => ({
         appVersion: app.getVersion(),
@@ -500,7 +524,6 @@ test.describe('cross-platform Electron memory benchmark', () => {
         totalSystemMemoryMb: Math.round(os.totalmem() / 1024 / 1024),
       };
       const primaryMetric = platform.os === 'win32' ? 'privateBytesMb' : 'workingSetMb';
-      const baseline = phases[0]!.median;
       const focusPhases = phases.filter(phase => phase.phase.startsWith('focus-'));
       const postFocusPhases = phases.filter(phase => /^post-focus-\d+$/.test(phase.phase));
       const readPrimary = (phase: PhaseResult): number => (
@@ -508,22 +531,23 @@ test.describe('cross-platform Electron memory benchmark', () => {
           ? phase.median.privateBytesMb ?? phase.median.workingSetMb
           : phase.median.workingSetMb
       );
-      const baselinePrimary = primaryMetric === 'privateBytesMb'
-        ? baseline.privateBytesMb ?? baseline.workingSetMb
-        : baseline.workingSetMb;
+      const baselinePrimary = readPrimary(focusBaseline);
       const report = {
         schemaVersion: 2,
         generatedAt: new Date().toISOString(),
         platform,
         runtime,
         configuration: {
+          scenario,
+          trackCount,
+          cachedTracks,
           cycles,
           settleMs,
           recoveryMs,
           samplesPerPhase,
           sampleIntervalMs,
-          lyricsRenderer,
-          amllMemoryEnabled,
+          lyricsRenderer: withFocus ? lyricsRenderer : null,
+          amllMemoryEnabled: withFocus && amllMemoryEnabled,
           lyricLineCount,
         },
         measurementNotes: [
@@ -537,8 +561,9 @@ test.describe('cross-platform Electron memory benchmark', () => {
         ],
         analysis: {
           primaryMetric,
+          baselinePhase: focusBaseline.phase,
           baselineMb: baselinePrimary,
-          recoveryRetentionMb: Math.round((readPrimary(phases[phases.length - 1]!) - baselinePrimary) * 100) / 100,
+          recoveryRetentionMb: withFocus ? Math.round((readPrimary(phases.at(-1)!) - baselinePrimary) * 100) / 100 : null,
           focusDeltaMbByCycle: focusPhases.map(phase =>
             Math.round((readPrimary(phase) - baselinePrimary) * 100) / 100),
           postFocusRetentionMbByCycle: postFocusPhases.map(phase =>
@@ -550,10 +575,13 @@ test.describe('cross-platform Electron memory benchmark', () => {
       const reportDirectory = testInfo.outputPath('memory');
       await mkdir(reportDirectory, { recursive: true });
       const safeTimestamp = report.generatedAt.replace(/[:.]/g, '-');
-      const reportPath = path.join(
-        reportDirectory,
-        `memory-${lyricsRenderer}${amllMemoryEnabled ? '-optimized' : ''}-${platform.os}-${platform.arch}-${safeTimestamp}.json`,
-      );
+      const label = [
+        scenario === 'focus' ? '' : scenario,
+        cachedTracks ? 'warm' : '',
+        withFocus ? lyricsRenderer : '',
+        withFocus && amllMemoryEnabled ? 'optimized' : '',
+      ].filter(Boolean).join('-');
+      const reportPath = path.join(reportDirectory, `memory-${label}-${platform.os}-${platform.arch}-${safeTimestamp}.json`);
       const reportBody = `${JSON.stringify(report, null, 2)}\n`;
       await writeFile(reportPath, reportBody);
       await testInfo.attach('cross-platform-memory-report', {
@@ -570,6 +598,8 @@ test.describe('cross-platform Electron memory benchmark', () => {
         rendererJsHeapMb: phase.median.rendererJsHeapMb ?? 'n/a',
         canvasEstimateMb: phase.median.canvasBackingMbEstimate,
         processCount: phase.median.processCount,
+        wallTiles: phase.samples.at(-1)!.renderer.wallTiles,
+        images: phase.samples.at(-1)!.renderer.imageCount,
       })));
       console.log(`Memory benchmark report: ${reportPath}`);
     } finally {

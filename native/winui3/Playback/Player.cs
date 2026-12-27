@@ -32,7 +32,9 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
     public bool ShowLoading => Pending && Stopwatch.GetElapsedTime(pendingSince).TotalMilliseconds >= 400;
     public event Action? Changed;
     public event Action<string>? Error;
-    public Func<Song, CancellationToken, Task<(IRandomAccessStream Stream, string Mime)>>? OpenRemote { get; set; }
+    public Func<Song, CancellationToken, Task<(IRandomAccessStream Stream, string Mime, Task<M4AMetadata?>? Metadata)>>? OpenRemote { get; set; }
+    public event Action? MetadataChanged;
+    private Captions embedded = Captions.Empty;
     public Func<Song, CancellationToken, Task<Captions>>? RemoteLyrics { get; set; }
     public Captions Captions { get; private set; } = Captions.Empty;
     public bool CaptionsLoading { get; private set; }
@@ -75,7 +77,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
                 ? await RemoteLyrics(song, ct)
                 : await Task.Run(() => Lyrics.Load(song, library.Options.AutoMatchLyrics), ct);
             if (ct.IsCancellationRequested) return;
-            Captions = result;
+            Captions = Preferred(result);
             SeekGeneration++;
         }
         catch (OperationCanceledException) { }
@@ -85,10 +87,53 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
             // A cancelled request must never finish the next track's load.
             if (!ct.IsCancellationRequested)
             {
+                if (Captions.Lines.Length == 0) Captions = Preferred(Captions);
                 CaptionsLoading = false;
                 Changed?.Invoke();
             }
         }
+    }
+
+    private Captions Preferred(Captions external)
+    {
+        if (library.Current?.CaptionFile != null || embedded.Lines.Length == 0) return external;
+        if (external.Lines.Length == 0 || (external.Lines[0].Estimated && !embedded.Lines[0].Estimated) ||
+            (!external.Lines.Any(l => l.Words.Length > 0) && embedded.Lines.Any(l => l.Words.Length > 0)))
+            return embedded;
+        return external;
+    }
+
+    private async Task InspectRemote(Task<M4AMetadata?> probe, CancellationToken ct)
+    {
+        try
+        {
+            if (await probe is not { } result || ct.IsCancellationRequested || library.Current is not { } current) return;
+            string? cover = current.Cover;
+            if (cover == null && current.Remote?.Art == null && result.Cover is { } image)
+            {
+                try { cover = await Task.Run(() => Metadata.Artwork(image), ct); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                { Paths.Log("remote artwork", ex); }
+            }
+            if (ct.IsCancellationRequested || library.Current is not { } song) return;
+            var fields = result.Audio.Tags;
+            bool cloud = song.Source is Origin.WebDav or Origin.Drive;
+            library.Update(song with
+            {
+                Audio = result.Audio, Cover = song.Cover ?? cover,
+                Title = cloud || song.Title.Length == 0 ? fields.GetValueOrDefault("TITLE", song.Title) : song.Title,
+                Artist = song.Artist.Length == 0 ? fields.GetValueOrDefault("ARTIST", fields.GetValueOrDefault("ALBUMARTIST", "")) : song.Artist,
+                Album = song.Album.Length == 0 ? fields.GetValueOrDefault("ALBUM", "") : song.Album
+            });
+            embedded = result.Captions;
+            var best = Preferred(Captions);
+            if (!ReferenceEquals(best, Captions)) { Captions = best; SeekGeneration++; }
+            MetadataChanged?.Invoke();
+            Changed?.Invoke();
+            if (media?.Source is MediaPlaybackItem item && library.Current is { } updated) SetDisplay(item, updated);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (!ct.IsCancellationRequested) Paths.Log("remote M4A", ex); }
     }
 
     public void Toggle()
@@ -123,6 +168,8 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
         Tick();
         Release(autoplay && ready && library.Current?.Source == Origin.Local && song.Source == Origin.Local);
         library.Select(shelf, song, queue);
+        // A provider may resolve a different encoding for the same track ID.
+        if (song.Source != Origin.Local && song.Audio != null) library.Update(song with { Audio = null });
         RefreshLyrics();
         if (autoplay) Resume();
     }
@@ -163,6 +210,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
     }
     private void Release(bool reuse = false)
     {
+        embedded = Captions.Empty;
         TransportRevision++;
         epoch++;
         loading?.Cancel();
@@ -241,6 +289,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
             {
                 if (OpenRemote == null) throw new InvalidOperationException();
                 var result = await OpenRemote(track, ct);
+                if (result.Metadata != null) _ = InspectRemote(result.Metadata, ct);
                 if (ct.IsCancellationRequested) { result.Stream.Dispose(); return; }
                 stream = result.Stream;
                 source = MediaSource.CreateFromStream(stream, result.Mime);
@@ -290,16 +339,21 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
                 commands.PauseReceived -= Stop;
             };
             var item = new MediaPlaybackItem(source);
-            var props = item.GetDisplayProperties();
-            props.Type = MediaPlaybackType.Music;
-            props.MusicProperties.Title = track.Title;
-            props.MusicProperties.Artist = track.Artist;
-            props.MusicProperties.AlbumTitle = track.Album;
-            if (File.Exists(track.Cover)) props.Thumbnail = RandomAccessStreamReference.CreateFromUri(new Uri(track.Cover));
-            item.ApplyDisplayProperties(props);
+            SetDisplay(item, library.Current ?? track);
             m.Source = item;
         }
         catch (Exception ex) { if (gen == epoch) OpenFailed(ex); }
+    }
+
+    private static void SetDisplay(MediaPlaybackItem item, Song track)
+    {
+        var props = item.GetDisplayProperties();
+        props.Type = MediaPlaybackType.Music;
+        props.MusicProperties.Title = track.Title;
+        props.MusicProperties.Artist = track.Artist;
+        props.MusicProperties.AlbumTitle = track.Album;
+        if (File.Exists(track.Cover)) props.Thumbnail = RandomAccessStreamReference.CreateFromUri(new Uri(track.Cover));
+        item.ApplyDisplayProperties(props);
     }
 
     public void Dispose()

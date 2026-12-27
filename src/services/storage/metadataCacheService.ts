@@ -51,9 +51,7 @@ class MetadataCacheService {
     // Load metadata from IndexedDB (works in both Web and Desktop now!)
     try {
       logger.debug('[MetadataCache] Loading metadata from IndexedDB...');
-      const entries = await indexedDBStorage.getAllMetadata();
-      this.cache = new Map(Object.entries(entries));
-      this.enforceCacheLimit();
+      this.cache = await indexedDBStorage.loadMetadataTail(MAX_CACHE_SIZE);
       logger.debug(`[MetadataCache] ✓ Loaded ${this.cache.size} entries from IndexedDB`);
     } catch (error) {
       logger.warn('[MetadataCache] ⚠️ Failed to load from IndexedDB:', error);
@@ -68,12 +66,10 @@ class MetadataCacheService {
         logger.debug('[MetadataCache] IndexedDB empty, loading from Desktop API for migration...');
         const result = await desktopAPI.loadMetadataCache();
 
-        // Convert object to Map and migrate to IndexedDB
-        const entries = result.entries || {};
-        this.cache = new Map(Object.entries(entries) as [string, CachedMetadata][]);
-
-        // Save to IndexedDB for next time
-        for (const [songId, metadata] of Object.entries(entries)) {
+        // Migrate every record, but keep only the same bounded tail in memory.
+        const entries = Object.entries(result.entries || {});
+        this.cache = new Map(entries.slice(-MAX_CACHE_SIZE) as [string, CachedMetadata][]);
+        for (const [songId, metadata] of entries) {
           try {
             await indexedDBStorage.setMetadata(songId, metadata);
           } catch (error) {
@@ -81,7 +77,7 @@ class MetadataCacheService {
           }
         }
 
-        logger.debug(`[MetadataCache] ✓ Migrated ${this.cache.size} entries from Desktop API to IndexedDB`);
+        logger.debug(`[MetadataCache] ✓ Migrated ${entries.length} entries from Desktop API to IndexedDB`);
       } catch (error) {
         logger.warn('[MetadataCache] ⚠️ Failed to load from Desktop API (non-critical):', error);
       }

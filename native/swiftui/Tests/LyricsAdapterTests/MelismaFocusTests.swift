@@ -90,7 +90,7 @@ final class MelismaFocusTests: XCTestCase {
         clock.captionTime += 0.016
         let tick = MelismaSample(clock: clock, playing: true, advanceMS: 180)
         XCTAssertFalse(tick.needsSeek(from: start))
-        clock.seekGeneration += 1
+        clock.markSeek()
         let seek = MelismaSample(clock: clock, playing: true, advanceMS: 180)
         XCTAssertTrue(seek.needsSeek(from: tick))
         XCTAssertFalse(MelismaSample(clock: clock, playing: false, advanceMS: 180).needsSeek(from: seek))
@@ -99,6 +99,28 @@ final class MelismaFocusTests: XCTestCase {
         let intro = MelismaSample(clock: clock, playing: true, advanceMS: -250)
         XCTAssertFalse(intro.playing)
         XCTAssertEqual(intro.time, 0)
+    }
+
+    func testOnlyFreshLyricTapsCascade() {
+        let clock = PlaybackClock()
+        func sample(_ advance: Int = 0) -> MelismaSample {
+            MelismaSample(clock: clock, playing: true, advanceMS: advance)
+        }
+        let before = sample()
+        clock.captionTime = 20
+        clock.markSeek(lyricTap: true)
+        let tap = sample()
+        XCTAssertEqual(tap.seekMotion(from: before, reduceMotion: false), .cascade)
+        XCTAssertEqual(tap.seekMotion(from: before, reduceMotion: true), .immediate)
+        XCTAssertEqual(tap.seekMotion(from: nil, reduceMotion: false), .immediate)
+        XCTAssertEqual(sample().seekMotion(from: tap, reduceMotion: false), .immediate)
+        XCTAssertEqual(sample(100).seekMotion(from: tap, reduceMotion: false), .immediate)
+        clock.captionTime = 2
+        clock.markSeek(lyricTap: true)
+        let back = sample()
+        XCTAssertEqual(back.seekMotion(from: tap, reduceMotion: false), .cascade)
+        clock.markSeek()
+        XCTAssertEqual(sample().seekMotion(from: back, reduceMotion: false), .immediate)
     }
 
     func testLyricMaskCoversOnlyThePortraitFooterThroughTheBottomEdge() {

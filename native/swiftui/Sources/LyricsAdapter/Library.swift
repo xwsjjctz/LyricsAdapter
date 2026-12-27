@@ -13,6 +13,8 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
     let duration: TimeInterval
     // Transient online artwork must never be part of a persisted track.
     var artworkURL: URL? = nil
+    var embeddedCover: UUID? = nil
+    var artworkID: String { embeddedCover?.uuidString ?? id }
     private enum CodingKeys: String, CodingKey { case url, title, artist, album, duration }
 
     // Remote identities are opaque locators, never stream URLs, headers or
@@ -139,7 +141,7 @@ enum Importer {
         // fallback for missing fields just because a title was present.
         let fields = await AudioTagEditor.fields(at: url, includeLyrics: false)
         var title = missingTitle ? fields["TITLE"] : track.title
-        var artist = missingArtist ? fields["ARTIST"] : track.artist
+        var artist = missingArtist ? (fields["ARTIST"] ?? fields["ALBUMARTIST"]) : track.artist
         var album = missingAlbum ? fields["ALBUM"] : track.album
         var duration = track.duration
         if !Task.isCancelled, title == nil || artist == nil || album == nil || missingDuration {
@@ -174,13 +176,22 @@ actor Artwork {
     // rendering thread: all file access and decoding stays on the actor.
     private final class Thumbnails: NSCache<NSString, CGImage>, @unchecked Sendable {}
     private nonisolated let cache = Thumbnails()
+    private final class Covers: NSCache<NSUUID, NSData>, @unchecked Sendable {}
+    private nonisolated let covers = Covers()
+
+    nonisolated func remember(_ data: Data) -> UUID {
+        let id = UUID()
+        covers.setObject(data as NSData, forKey: id as NSUUID, cost: data.count)
+        return id
+    }
 
     init() {
         cache.totalCostLimit = 40 * 1024 * 1024
+        covers.totalCostLimit = 24 * 1024 * 1024
     }
 
     private nonisolated func cacheKey(_ track: Track, _ pixels: Int) -> NSString {
-        let key = track.url.isFileURL || track.artworkURL != nil ? track.id : "placeholder"
+        let key = track.embeddedCover?.uuidString ?? (track.url.isFileURL || track.artworkURL != nil ? track.id : "placeholder")
         return "\(pixels):\(key)" as NSString
     }
 
@@ -227,6 +238,9 @@ actor Artwork {
             guard !Task.isCancelled else { return nil }
             result = thumbnail(CGImageSourceCreateWithData(data as CFData, nil), pixels: pixels)
         }
+        if result == nil, let id = track.embeddedCover, let data = covers.object(forKey: id as NSUUID) {
+            result = thumbnail(CGImageSourceCreateWithData(data as CFData, nil), pixels: pixels)
+        }
         if url.isFileURL, url.pathExtension.lowercased() == "flac", let data = FLACTags.picture(at: url) {
             result = thumbnail(CGImageSourceCreateWithData(data as CFData, nil), pixels: pixels)
         }
@@ -270,7 +284,7 @@ struct Cover: View {
             }
         }
         .clipped()
-        .task(id: "\(pixels):\(track.id)") {
+        .task(id: "\(pixels):\(track.artworkID)") {
             guard let next = await Artwork.shared.image(for: track, pixels: pixels), !Task.isCancelled else { return }
             painted = (track.id, next)
         }

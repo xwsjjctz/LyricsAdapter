@@ -22,7 +22,7 @@
         <string>en</string>
     </array>
     <key>SUFeedURL</key>
-    <string>https://github.com/xwsjjctz/LyricsAdapter/releases/latest/download/appcast.xml</string>
+    <string>https://raw.githubusercontent.com/xwsjjctz/LyricsAdapter/sparkle-feed/appcast.xml</string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
     <key>NSHumanReadableCopyright</key>

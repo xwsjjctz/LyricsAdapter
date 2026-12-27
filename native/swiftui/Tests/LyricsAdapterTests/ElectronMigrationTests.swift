@@ -58,6 +58,20 @@ final class ElectronMigrationTests: XCTestCase {
         return dbURL
     }
 
+    func testOfferSkipsLocalOnlyProfilesAndOrphanCredentials() throws {
+        let db = try createElectronDB(settings: ["qq_music_cookie": "enc:orphan"])
+        XCTAssertFalse(ElectronMigration.hasAccountData(at: db))
+        let folder = root.appending(path: "music-plugins/qq")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: folder.appending(path: "manifest.json"))
+        XCTAssertTrue(ElectronMigration.hasAccountData(at: db))
+    }
+
+    func testOfferRecognizesCloudConfigWithoutDecodingIt() throws {
+        let db = try createElectronDB(settings: ["webdav-config": "enc:fixture"])
+        XCTAssertTrue(ElectronMigration.hasAccountData(at: db))
+    }
+
     func testMigratesLocalTracksSettingsAndPlaybackReadOnly() throws {
         let songA = root.appending(path: "Alpha.flac").path
         let songB = root.appending(path: "Beta.mp3").path
@@ -131,24 +145,96 @@ final class ElectronMigrationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: dbURL), beforeBytes)
     }
 
-    func testExistingSwiftUIDatabaseNeverReimportsElectron() throws {
-        let song = root.appending(path: "ElectronOnly.mp3").path
-        let dbURL = try createElectronDB(tracks: [
-            ("local", 0, "e-1", #"{"id":"e-1","filePath":"\#(song)","duration":120}"#)
-        ])
-        let swiftDB = root.appending(path: "swiftui/library.sqlite")
-        let swiftSession = root.appending(path: "swiftui/session.json")
+    func testWrappedSlotUsesOriginalPositionsAndPersistsRepairedDuration() throws {
+        let playback = #"{"localSlot":{"currentTrackIndex":2,"currentTime":5,"volume":0.65,"playbackMode":"shuffle"}}"#
+        let json = try JSONEncoder().encode(["_json": playback])
+        let db = try createElectronDB(tracks: [
+            ("local", 0, "a", #"{"filePath":"/a.mp3"}"#),
+            ("local", 1, "skip", #"{"filePath":"/a.txt"}"#),
+            ("local", 2, "b", #"{"filePath":"/b.m4a"}"#)
+        ], playbackJSON: String(decoding: json, as: UTF8.self))
+        let store = try LibraryStore(databaseURL: root.appending(path: "native.sqlite"),
+                                     sessionURL: root.appending(path: "session.json"), previousURL: nil,
+                                     electronDatabaseURL: db)
+        let saved = try store.read()
+        XCTAssertEqual(saved.activeID, "/b.m4a")
+        XCTAssertEqual(saved.time, 5)
+        XCTAssertEqual(saved.preferences.volume, 0.65)
+        XCTAssertEqual(saved.preferences.mode, .shuffle)
+        let repair = Track(url: saved.local[1].url, title: "B", artist: "artist", album: "", duration: 42)
+        try store.save(saved, catalogChanged: false, metadataUpdates: [repair])
+        XCTAssertEqual(try store.read().local.last, repair)
+    }
 
-        // Create an intentionally empty SwiftUI database first.
-        _ = try LibraryStore(databaseURL: swiftDB, sessionURL: swiftSession, previousURL: nil)
-        // Reopening with an Electron DB present must keep the existing SwiftUI DB authoritative.
-        let reopened = try LibraryStore(
-            databaseURL: swiftDB,
-            sessionURL: swiftSession,
-            previousURL: nil,
-            electronDatabaseURL: dbURL
-        )
-        XCTAssertTrue(try reopened.read().local.isEmpty)
+    func testRemoteSlotSuppliesVolumeAndModeButNotLocalPosition() throws {
+        let playback = """
+        {"activeSlotId":"cloud","cloudSlot":{"currentTrackIndex":0,"currentTime":51,"volume":0.8,"playbackMode":"repeat-one"},
+         "localSlot":{"currentTrackId":"stale","currentTrackIndex":1,"currentTime":9,"volume":0.1,"playbackMode":"order"}}
+        """
+        let db = try createElectronDB(tracks: [
+            ("local", 0, "a", #"{"filePath":"/a.mp3"}"#),
+            ("local", 1, "b", #"{"filePath":"/b.mp3"}"#)
+        ], playbackJSON: playback)
+        let session = try XCTUnwrap(ElectronMigration.readSession(from: db))
+        XCTAssertEqual(session.activeID, "/b.mp3")
+        XCTAssertEqual(session.time, 9)
+        XCTAssertEqual(session.preferences.volume, 0.8)
+        XCTAssertEqual(session.preferences.mode, .repeatOne)
+    }
+
+    func testExistingDatabaseAppendsMissingPathsOnceAndRetriesFailedTransaction() throws {
+        let electron = try createElectronDB(tracks: [
+            ("local", 0, "a", #"{"filePath":"/music/../keep.mp3","title":"Old"}"#),
+            ("local", 1, "b", #"{"filePath":"/first.mp3"}"#),
+            ("local", 2, "c", #"{"filePath":"/last.mp3"}"#)
+        ])
+        let original = try Data(contentsOf: electron)
+        let database = root.appending(path: "native.sqlite")
+        let legacy = root.appending(path: "session.json")
+        func openStore(_ source: URL?) throws -> LibraryStore {
+            try LibraryStore(databaseURL: database, sessionURL: legacy, previousURL: nil, electronDatabaseURL: source)
+        }
+        let keep = Track(url: URL(fileURLWithPath: "/keep.mp3"), title: "Edited", artist: "A", album: "B", duration: 60)
+        let list = Playlist(id: UUID(), name: "Native", ids: [keep.id])
+        var native = Session(local: [keep], library: .local, activeID: keep.id, time: 11,
+                             preferences: Preferences(), playlists: [list])
+        native.preferences.volume = 0.21
+        try openStore(nil).save(native, catalogChanged: true)
+        let admin = try DatabaseQueue(path: database.path)
+        try admin.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER failImport BEFORE INSERT ON track WHEN NEW.id = '/last.mp3'
+                BEGIN SELECT RAISE(ABORT, 'simulate interrupted import'); END;
+                """)
+        }
+        let failed = try openStore(electron)
+        XCTAssertTrue(failed.mergeFailed)
+        XCTAssertEqual(try failed.read().local, [keep])
+        try admin.write { try $0.execute(sql: "DROP TRIGGER failImport") }
+        let store = try openStore(electron)
+        let merged = try store.read()
+        XCTAssertEqual(merged.local.map(\.id), [keep.id, "/first.mp3", "/last.mp3"])
+        XCTAssertEqual(merged.local.first, keep)
+        XCTAssertEqual(merged.playlists?.first?.id, list.id)
+        XCTAssertEqual(merged.playlists?.first?.ids, list.ids)
+        XCTAssertEqual(merged.activeID, keep.id)
+        XCTAssertEqual(merged.time, 11)
+        XCTAssertEqual(merged.preferences.volume, 0.21)
+        try store.save(native, catalogChanged: true)
+        XCTAssertEqual(try openStore(electron).read().local, [keep])
+        XCTAssertEqual(try Data(contentsOf: electron), original)
+    }
+
+    @MainActor
+    func testCorruptSourceRejectsHandoffAndDoesNotPublishEmptyLibrary() throws {
+        let electron = root.appending(path: "state.sqlite3")
+        let native = root.appending(path: "library.sqlite")
+        try Data("corrupt".utf8).write(to: electron)
+        let player = Player(databaseURL: native, electronDatabaseURL: electron)
+        player.terminate()
+        XCTAssertFalse(player.profileReady)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: native.path))
+        XCTAssertEqual(try Data(contentsOf: electron), Data("corrupt".utf8))
     }
 
     func testMissingOrCorruptElectronDatabaseFallsBackCleanly() throws {

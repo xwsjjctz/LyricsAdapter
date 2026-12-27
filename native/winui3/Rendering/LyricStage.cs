@@ -67,6 +67,7 @@ internal sealed partial class LyricStage : IDisposable
     private Captions? captions;
     private (int Size, int Gap, int Width, int Dpi, bool Enhanced) key;
     private int index = -1, generation = -1, firstRow;
+    private int? animatedSeek;
     private LyricTimeline timeline = new([]);
     private int lead = -1, focusEnd, latestGroup;
     private Layout previousLayout;
@@ -78,6 +79,7 @@ internal sealed partial class LyricStage : IDisposable
     private double? revealAt;
     private float scroll, anchor;
     public bool Animating { get; private set; }
+    public bool ResizingWindow { get; set; }
     public bool Browsing => followAt > 0;
     public bool AutoFollowDue(double time) => Browsing && time >= followAt;
     public bool IsVisible(Captions doc) => ReferenceEquals(captions, doc) && hits.Count > 0;
@@ -99,8 +101,10 @@ internal sealed partial class LyricStage : IDisposable
         followAt = now + 3;
     }
     private void Follow() { followAt = 0; scroll = 0; }
+    public void AnimateSeek(int seek) => animatedSeek = seek;
     public void Synchronize()
     {
+        animatedSeek = null;
         hits.Clear();
         generation = -1;
         Follow();
@@ -136,13 +140,12 @@ internal sealed partial class LyricStage : IDisposable
         return layout;
     }
 
-    private void LayoutRows(ICanvasResourceCreator ds, Captions doc, float width, Preferences prefs, int active)
+    private void LayoutRows(ICanvasResourceCreator ds, Captions doc, float width, Preferences prefs, int active, int count)
     {
         foreach (var row in rows) row.Dispose();
         captions = doc;
         // Limit the lifetime and number of DirectWrite layouts, not the
         // timestamp range that can be followed or reached by seeking.
-        int count = Min(480, doc.Lines.Length);
         firstRow = Clamp(active - count / 2, 0, doc.Lines.Length - count);
         rows = new Row[count];
         for (int i = 0; i < count; i++)
@@ -248,11 +251,15 @@ internal sealed partial class LyricStage : IDisposable
             revealAt = null;
         }
         int at = timeline.Index(position);
-        if (installing || newKey != key || firstRow > 0 && at < firstRow + 48 ||
-            firstRow + rows.Length < doc.Lines.Length && at >= firstRow + rows.Length - 48)
+        // Width changes every frame during a preset transition. Shape only
+        // nearby lines until the window settles, then restore the normal cache.
+        int count = Min(ResizingWindow ? 48 : 480, doc.Lines.Length);
+        int margin = count / 10;
+        if (installing || newKey != key || rows.Length != count || firstRow > 0 && at < firstRow + margin ||
+            firstRow + rows.Length < doc.Lines.Length && at >= firstRow + rows.Length - margin)
         {
             key = newKey;
-            LayoutRows(ds, doc, width, prefs, at);
+            LayoutRows(ds, doc, width, prefs, at, count);
         }
         int active = at - firstRow;
         // Install at zero opacity, using the player's clock. An opening
@@ -267,7 +274,13 @@ internal sealed partial class LyricStage : IDisposable
         bool returning = AutoFollowDue(now);
         bool reset = generation != seek || lead < 0;
         bool resized = previousLayout != layout;
-        bool jump = reset || waiting || reduced || resized || !retained && Abs(position - previousPosition) >= 350;
+        // A line click resets the timeline immediately, but the rows should
+        // continue from their on-screen positions. Only this seek may glide.
+        bool clicked = animatedSeek == seek && generation >= 0 && lead >= 0;
+        animatedSeek = null;
+        bool jump = waiting || reduced || resized ||
+            !clicked && (reset || !retained && Abs(position - previousPosition) >= 350);
+        if (clicked) elapsed = 0;
         if (reset || returning) Follow();
         bool changed = reset || active != index || position < previousPosition;
         if (changed)
@@ -283,7 +296,8 @@ internal sealed partial class LyricStage : IDisposable
             playing != wasPlaying || singing != wasSinging || Browsing != wasBrowsing)
         {
             changedAt = now;
-            followMotion = returning || gap != default ? LyricMotion.Return : timeline.Follow(firstRow + lead);
+            followMotion = clicked ? LyricMotion.Seek :
+                returning || gap != default ? LyricMotion.Return : timeline.Follow(firstRow + lead);
             Reflow(active, playing, singing, layout, gap);
             wasPlaying = playing;
             wasSinging = singing;

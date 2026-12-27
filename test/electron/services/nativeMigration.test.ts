@@ -13,7 +13,7 @@ const crypto = vi.hoisted(() => ({
 }));
 vi.mock('electron', () => ({ safeStorage: crypto }));
 
-import { collectNativeAccountsFromSource, enablePreviouslyTrusted } from '../../../electron/services/nativeMigration';
+import { collectMacAccountsFromSource, collectNativeAccountsFromSource, enablePreviouslyTrusted } from '../../../electron/services/nativeMigration';
 import { MusicPluginRegistry } from '../../../electron/services/plugins/musicPluginRegistry';
 
 const temporary: string[] = [];
@@ -143,5 +143,92 @@ describe('isolated native account export', () => {
     fs.writeFileSync(path.join(dir, 'main.cjs'), code);
     fs.renameSync(dir, path.join(root, 'plugin', 'other'));
     expect(() => collectNativeAccountsFromSource(root)).toThrow(/Unable to migrate/);
+  });
+});
+
+describe('macOS migration assistant', () => {
+  it('sends only validated packages and permanent cloud references to the native app', () => {
+    const root = fixture({
+      qq_music_cookie: encrypted('cookie'), qq_music_credential: encrypted('credential'),
+      netease_cookie: encrypted('uninstalled'), 'music-plugin:qq:enabled': 'false',
+      'plugin:qq:storage:page': '3',
+      'webdav-config': encrypted(JSON.stringify({ serverUrl: 'https://dav.invalid', username: 'test', password: 'test' })),
+    });
+    plugin(root, 'qq');
+    const broken = plugin(root, 'broken');
+    fs.unlinkSync(path.join(broken, 'main.cjs'));
+    const db = new DatabaseSync(path.join(root, 'state.sqlite3'));
+    db.exec('CREATE TABLE tracks (slot_id TEXT, position INTEGER, record_json TEXT)');
+    const write = db.prepare("INSERT INTO tracks VALUES('cloud',?,?)");
+    write.run(2, JSON.stringify({ source: 'gdrive', gdriveFileId: 'abc123', fileName: 'sample.flac', audioUrl: 'temporary' }));
+    write.run(1, JSON.stringify({ source: 'webdav', webdavPath: '/dir/song.mp3', headers: { Authorization: 'private' } }));
+    db.close();
+    const data = collectMacAccountsFromSource(root);
+    expect(data.cloud).toEqual([{ webdavPath: '/dir/song.mp3' }, { gdriveFileId: 'abc123', fileName: 'sample.flac' }]);
+    expect(data.plugins).toHaveLength(1);
+    expect(data.plugins[0]).toMatchObject({
+      id: 'qq', wasEnabled: false, secrets: { cookie: 'cookie', credential: 'credential' },
+      settings: { 'plugin:qq:storage:page': '3' },
+    });
+    expect(JSON.parse(Buffer.from(data.plugins[0]!.manifestData, 'base64').toString()).id).toBe('qq');
+    expect(JSON.stringify(data)).not.toContain('uninstalled');
+    expect(data.skipped).toBe(2);
+    expect(() => collectNativeAccountsFromSource(root)).toThrow();
+  });
+
+  it('preserves queue positions and playlist edits only for installed plugins', () => {
+    const root = fixture({ 'playlist-overrides': JSON.stringify({
+      'qq:123': { hidden: true, name: 'Mine', coverUrl: 'data:image/png;base64,YQ==' },
+      'qq:456': { name: 'Other', coverUrl: 'https://private.invalid/art' },
+      'orphan:42': { name: 'uninstalled' },
+    }) });
+    plugin(root, 'qq');
+    const db = new DatabaseSync(path.join(root, 'state.sqlite3'));
+    db.exec('CREATE TABLE workspace_state(singleton INTEGER,playback_json TEXT); CREATE TABLE tracks(slot_id TEXT,position INTEGER,record_json TEXT)');
+    db.prepare('INSERT INTO workspace_state VALUES(1,?)').run(JSON.stringify({ _json: JSON.stringify({
+      activeSlotId: 'playlist', playlistSlot: { currentTrackIndex: 2, currentTime: 8.5 },
+    }) }));
+    const insert = db.prepare('INSERT INTO tracks VALUES(?,?,?)');
+    insert.run('playlist', 0, JSON.stringify({ source: 'qq', songmid: 'https://private.invalid/a' }));
+    insert.run('playlist', 2, JSON.stringify({ source: 'qq', songmid: 'two', title: 'Second', headers: { Cookie: 'private' } }));
+    insert.run('online', 1, JSON.stringify({ source: 'qq', songmid: 'one', audioUrl: 'private' }));
+    insert.run('online', 2, JSON.stringify({ source: 'orphan', songmid: 'uninstalled' }));
+    db.close();
+    const data = collectMacAccountsFromSource(root);
+    expect(data.plugins[0]?.library?.tracks).toMatchObject([
+      { slot: 'online', position: 1, mid: 'one' },
+      { slot: 'playlist', position: 2, mid: 'two', resume: 8.5 },
+    ]);
+    expect(data.plugins[0]?.library?.edits).toEqual([
+      { id: '123', hidden: true, name: 'Mine', cover: 'YQ==' },
+      { id: '456', hidden: false, name: 'Other' },
+    ]);
+    expect(JSON.stringify(data)).not.toMatch(/private|uninstalled/);
+  });
+
+  it('isolates malformed account fields and never forwards unrelated settings', () => {
+    const root = fixture({
+      'webdav-config': encrypted(JSON.stringify({ serverUrl: 'https://dav.invalid', username: {}, password: 'bad' })),
+      'gdrive-config': encrypted(JSON.stringify({ clientId: 'fixture', extra: 'unrelated' })),
+    });
+    const data = collectMacAccountsFromSource(root);
+    expect(data.dav).toBeNull();
+    expect(JSON.parse(JSON.stringify(data.drive))).toEqual({ clientId: 'fixture' });
+    expect(data.skipped).toBe(1);
+  });
+
+  it('does not pair tokens or plugin credentials with incomplete account data', () => {
+    const root = fixture({
+      'gdrive-config': 'enc:malformed',
+      'gdrive-oauth-tokens': encrypted(JSON.stringify({ refreshToken: 'orphan' })),
+      qq_music_cookie: 'enc:invalid', qq_music_credential: encrypted('orphan'),
+    });
+    plugin(root, 'qq');
+    const data = collectMacAccountsFromSource(root);
+    expect(data.drive).toBeNull();
+    expect(data.tokens).toBeNull();
+    expect(data.plugins).toEqual([]);
+    expect(JSON.stringify(data)).not.toContain('orphan');
+    expect(data.skipped).toBe(2);
   });
 });

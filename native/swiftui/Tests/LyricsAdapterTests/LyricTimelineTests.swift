@@ -80,6 +80,9 @@ final class LyricTimelineTests: XCTestCase {
         let line = Lyrics.timeline(TTML.parse(xml), duration: 6).first
         XCTAssertEqual(line?.text, "Hello there")
         XCTAssertEqual(line?.words.compactMap(\.end), [1.5, 3])
+        let nested = xml.replacingOccurrences(of: "<span begin=\"1s\"", with: "<span><span begin=\"1s\"")
+            .replacingOccurrences(of: "</p>", with: "</span></p>")
+        XCTAssertEqual(TTML.parse(nested).first?.words.map(\.time), [1, 2])
         XCTAssertTrue(TTML.parse("<!DOCTYPE tt>" + xml).isEmpty)
     }
 }

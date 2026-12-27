@@ -28,7 +28,7 @@ struct MelismaBackdrop: View {
                 Color(white: 0.12)
             }
         }
-        .task(id: track.id) {
+        .task(id: track.artworkID) {
             let next = await Artwork.shared.image(for: track, pixels: 256)
             guard !Task.isCancelled else { return }
             artwork = next

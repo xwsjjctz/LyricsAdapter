@@ -118,7 +118,7 @@ private struct ClassicBackdrop: View {
         .clipped()
         .overlay(.black.opacity(0.45))
         .compositingGroup()
-        .task(id: "\(plan.width):\(plan.height):\(radius):\(track.id)") {
+        .task(id: "\(plan.width):\(plan.height):\(radius):\(track.artworkID)") {
             if paintedID == track.id { try? await Task.sleep(for: .milliseconds(50)) }
             guard !Task.isCancelled,
                   let next = await BackdropRenderer.shared.render(track, plan: plan, blur: radius),
@@ -262,7 +262,7 @@ private struct FlowingArtwork: View {
         let colors = activeColors
         return MeshGradient(width: 3, height: 3, points: points, colors: colors)
             .saturation(1.6)
-            .task(id: track.id) {
+            .task(id: track.artworkID) {
                 if let cached = Artwork.shared.cached(track, pixels: 256)
                     ?? Artwork.shared.cached(track, pixels: 512)
                     ?? Artwork.shared.cached(track, pixels: 128),

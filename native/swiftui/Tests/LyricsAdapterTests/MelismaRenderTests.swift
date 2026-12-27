@@ -8,6 +8,46 @@ import XCTest
 
 final class MelismaRenderTests: XCTestCase {
     @MainActor
+    func testLyricTapMovesRowsGraduallyButSeeksTheClockImmediately() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("Metal required") }
+        let layout = FocusLayout(size: CGSize(width: 1200, height: 800))
+        let view = LyricsView(frame: CGRect(origin: .zero, size: layout.lyricFrame.size))
+        view.automaticDisplayUpdates = false
+        view.reduceMotionOverride = false
+        view.configuration = MelismaFocus.configuration(layout: layout, preferences: Preferences(), reduceMotion: false)
+        let controller = LyricsController()
+        view.attach(controller: controller)
+        defer {
+            view.detach(controller: controller)
+            view.releaseRenderingResources()
+        }
+        let text = (1...10).map { "第 \($0) 行" }.joined(separator: "\n")
+        let lines = Lyrics.timeline([], plain: text, duration: 40)
+        controller.install(document: MelismaFocus.document(lines, duration: 40), time: 0, hostTime: 0)
+        let clock = PlaybackClock()
+        let initial = MelismaSample(clock: clock, playing: false, advanceMS: 0)
+        for i in 0...120 { view.render(at: Double(i) / 60) }
+        func targetY(_ frame: LyricsFrame) throws -> Double {
+            try XCTUnwrap(frame.groups.first { $0.index == 3 }).y
+        }
+        let start = try targetY(view.render(at: 2.1))
+        clock.captionTime = lines[3].time
+        clock.markSeek(lyricTap: true)
+        let next = MelismaSample(clock: clock, playing: true, advanceMS: 0)
+        controller.synchronize(time: next.time, playing: next.playing, seek: next.needsSeek(from: initial),
+                               motion: next.seekMotion(from: initial, reduceMotion: false), hostTime: 3)
+        let first = view.render(at: 3)
+        XCTAssertEqual(first.timeline.time, lines[3].time, accuracy: 0.001)
+        var positions: [Double] = []
+        for i in 1...90 {
+            positions.append(try targetY(view.render(at: 3 + Double(i) / 60)))
+        }
+        let end = try XCTUnwrap(positions.last)
+        XCTAssertLessThan(end, start - 50)
+        XCTAssertTrue(positions.contains { $0 < start - 5 && $0 > end + 5 })
+    }
+
+    @MainActor
     func testPausedControllerSweepAndResizeWithRealRenderer() throws {
         guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("Metal required") }
         let raw = "[1000,900]微(1100,300)光(1600,300)\n[2350,900]沿着海岸线(2350,900)\n[4000,1200]Listening(4000,1200)"

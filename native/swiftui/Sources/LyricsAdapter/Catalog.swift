@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Native catalog; interaction references and differences are listed in NOTICES.md.
 import Foundation
+import CoreGraphics
 
 /// A playlist owns references, not copies of tracks, artwork or lyrics.
 struct Playlist: Identifiable, Codable {
@@ -25,10 +26,11 @@ enum Shelf: Hashable, Codable {
     case playlist(UUID)
     case cloud(CloudProviderChoice)
     case provider(ProviderPlaylistID)
+    case electronPlaylist
 
     var isRemote: Bool {
         switch self {
-        case .cloud, .provider, .source(.cloud), .source(.online): true
+        case .electronPlaylist, .cloud, .provider, .source(.cloud), .source(.online): true
         default: false
         }
     }
@@ -78,6 +80,26 @@ struct Catalog {
     private var remoteLists: [Shelf: RemotePlaylist] = [:]
     private var providerOrder: [ProviderPlaylistID] = []
     private(set) var providers: [ProviderPlaylistID: ProviderPlaylist] = [:]
+    private var importedNames: [ProviderPlaylistID: String] = [:]
+    private var importedCovers: [ProviderPlaylistID: CGImage] = [:]
+
+    mutating func setImportedEdits(_ libraries: [String: ElectronQueues]) {
+        importedNames.removeAll()
+        importedCovers.removeAll()
+        for (plugin, library) in libraries {
+            for edit in library.edits {
+                let id = ProviderPlaylistID(pluginID: plugin, playlistID: edit.id)
+                importedNames[id] = edit.name
+                importedCovers[id] = edit.thumbnail()
+            }
+        }
+    }
+
+    func importedCover(_ shelf: Shelf) -> CGImage? {
+        guard case let .provider(id) = shelf else { return nil }
+        return importedCovers[id]
+    }
+
     var online: RemotePlaylist { remoteLists[.source(.online)] ?? RemotePlaylist() }
 
     mutating func replace(_ list: RemotePlaylist?, for shelf: Shelf) {
@@ -109,7 +131,7 @@ struct Catalog {
     }
     var cloudShelves: [Shelf] { CloudProviderChoice.allCases.map(Shelf.cloud).filter { remoteLists[$0] != nil } }
     var playlistShelves: [Shelf] {
-        playlists.map { .playlist($0.id) } + cloudShelves + providerOrder.map(Shelf.provider)
+        playlists.map { .playlist($0.id) } + cloudShelves + (remoteLists[.electronPlaylist] == nil ? [] : [.electronPlaylist]) + providerOrder.map(Shelf.provider)
     }
     var shelves: [Shelf] { libraryShelves + playlistShelves }
 
@@ -130,7 +152,8 @@ struct Catalog {
     func title(_ shelf: Shelf) -> String {
         switch shelf {
         case .cloud(let provider): return provider.displayName(for: L10n.currentLanguageSnapshot())
-        case .provider(let id): return providers[id]?.info.name ?? "歌单"
+        case .electronPlaylist: return L10n.resolvedLanguage() == .en ? "Electron playlist queue" : "Electron 歌单队列"
+        case .provider(let id): return importedNames[id] ?? providers[id]?.info.name ?? "歌单"
         case .source(let library): return library.rawValue
         case .playlist(let id): return playlists.first { $0.id == id }?.name ?? "歌单"
         }
@@ -140,7 +163,7 @@ struct Catalog {
         switch shelf {
         case .source(.retired): return []
         case .source(.local): return local
-        case .cloud, .provider, .source(.cloud), .source(.online): return remoteLists[shelf]?.tracks ?? []
+        case .electronPlaylist, .cloud, .provider, .source(.cloud), .source(.online): return remoteLists[shelf]?.tracks ?? []
         case .playlist(let id): return playlists.first { $0.id == id }?.ids.compactMap { lookup[$0] } ?? []
         }
     }

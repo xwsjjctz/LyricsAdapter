@@ -61,6 +61,7 @@ struct MelismaSample: Equatable {
     let time: TimeInterval
     let playing: Bool
     let generation: Int
+    let lyricTap: Bool
     let advanceMS: Int
 
     init(clock: PlaybackClock, playing: Bool, advanceMS: Int) {
@@ -69,6 +70,7 @@ struct MelismaSample: Equatable {
         // run ahead while a negative caption advance is still counting down.
         self.playing = playing && clock.captionTime >= 0
         generation = clock.seekGeneration
+        lyricTap = clock.lastSeekWasLyricTap
         self.advanceMS = advanceMS
     }
 
@@ -76,12 +78,19 @@ struct MelismaSample: Equatable {
         guard let previous else { return true }
         return generation != previous.generation || advanceMS != previous.advanceMS
     }
+
+    func seekMotion(from previous: Self?, reduceMotion: Bool) -> LyricsSeekMotion {
+        guard !reduceMotion, lyricTap, let previous, previous.generation != generation,
+              previous.advanceMS == advanceMS else { return .immediate }
+        return .cascade
+    }
 }
 
 /// Only this leaf subscribes to the high-frequency clock. A hidden window
 /// drops the observation entirely; the first visible sample snaps to audio.
 private struct MelismaClockBridge: View {
     @Environment(Player.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: LyricsController
     let visible: Bool
 
@@ -90,7 +99,8 @@ private struct MelismaClockBridge: View {
                                              advanceMS: player.captionChoice.advanceMS) : nil
         Color.clear.onChange(of: sample, initial: true) { previous, next in
             if let next {
-                controller.synchronize(time: next.time, playing: next.playing, seek: next.needsSeek(from: previous))
+                controller.synchronize(time: next.time, playing: next.playing, seek: next.needsSeek(from: previous),
+                                       motion: next.seekMotion(from: previous, reduceMotion: reduceMotion))
             } else if let previous {
                 controller.synchronize(time: previous.time, playing: false)
             }

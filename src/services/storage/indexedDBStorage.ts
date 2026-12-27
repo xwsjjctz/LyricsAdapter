@@ -10,7 +10,6 @@ import type { SyncedLyricLine } from '../../types';
 import type { GDriveCachedMetadata, GDriveFileSnapshotEntry, GDriveSyncCursor } from '../gdrive/types';
 import {
   validateMetadata,
-  validateMetadataMap,
   validateSongId,
   type ValidatedMetadata
 } from './dataValidator';
@@ -330,43 +329,32 @@ class IndexedDBStorageService {
   }
 
   /**
-   * Get all metadata
-   * Returns validated metadata map, filtering out invalid entries
+   * Warm the in-memory cache without cloning every song's lyrics into the
+   * renderer. The old forward scan evicted from the front, so read the tail
+   * in reverse key order, then restore insertion order for subsequent eviction.
+   * Keys are song IDs, not timestamps.
    */
-  async getAllMetadata(): Promise<Record<string, ValidatedMetadata>> {
+  async loadMetadataTail(limit: number): Promise<Map<string, ValidatedMetadata>> {
+    if (!Number.isSafeInteger(limit) || limit <= 0) return new Map();
     await this.ensureInitialized();
-    if (!this.db) {
-      logger.error('[IndexedDB] Database not initialized!');
-      return {};
-    }
+    if (!this.db) return new Map();
 
     try {
-      const results = await this.db.getAll('metadata');
-      const rawEntries: Record<string, any> = {};
-
-      for (const result of results) {
-        // Extract key and metadata from result
-        const { key, ...metadata } = result;
-        rawEntries[key] = metadata;
+      const entries: [string, ValidatedMetadata][] = [];
+      const transaction = this.db.transaction('metadata', 'readonly');
+      let cursor = await transaction.store.openCursor(null, 'prev');
+      while (cursor) {
+        const key = validateSongId(cursor.key);
+        const metadata = key && validateMetadata(cursor.value);
+        if (key && metadata) entries.push([key, metadata]);
+        if (entries.length === limit) break;
+        cursor = await cursor.continue();
       }
-
-      // Validate all entries
-      const validatedEntries = validateMetadataMap(rawEntries);
-
-      // If some entries were invalid, log a warning
-      const filteredCount = Object.keys(rawEntries).length - Object.keys(validatedEntries).length;
-      if (filteredCount > 0) {
-        logger.warn(`[IndexedDB] Filtered out ${filteredCount} invalid metadata entries`);
-      }
-
-      logger.debug(`[IndexedDB] ✓ Loaded ${Object.keys(validatedEntries).length} valid metadata entries`);
-      if (Object.keys(validatedEntries).length > 0) {
-        logger.debug('[IndexedDB] Sample entries:', Object.keys(validatedEntries).slice(0, 3));
-      }
-      return validatedEntries;
+      await transaction.done;
+      return new Map(entries.reverse());
     } catch (error) {
-      logger.error('[IndexedDB] Failed to get all metadata:', error);
-      return {};
+      logger.error('[IndexedDB] Failed to warm metadata cache:', error);
+      return new Map();
     }
   }
 

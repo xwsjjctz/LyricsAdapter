@@ -42,6 +42,7 @@ struct Preferences: Codable {
     var lightAppearance: Bool?
     var shortcuts: ShortcutPreferences?
     var language: AppLanguage?
+    var onlineQuality: PluginQuality?
     var hiddenPlaylists: Set<Shelf>?
 }
 
@@ -84,7 +85,13 @@ struct Session: Codable {
     var captionTime: TimeInterval = 0
     var level = 0.0
     var line = -1
-    var seekGeneration = 0
+    private(set) var seekGeneration = 0
+    private(set) var lastSeekWasLyricTap = false
+
+    func markSeek(lyricTap: Bool = false) {
+        lastSeekWasLyricTap = lyricTap
+        seekGeneration &+= 1
+    }
     private(set) var continuing: Set<Int> = []
     @ObservationIgnored private var overlapEnds: [Int: Double] = [:]
     @ObservationIgnored private var nextEnd = Double.infinity
@@ -131,6 +138,14 @@ enum Panel {
     private var filters: [Shelf: GroupFilter] = [:]
     private var captionChoices: [Track.ID: CaptionChoice] = [:]
     private(set) var captionSource = ""
+    private(set) var m4aAudio: M4AAudio?
+    var audioQuality: String {
+        guard let audio = m4aAudio else { return "" }
+        if audio.codec == "ALAC", L10n.resolvedLanguage(for: language) == .zhHans {
+            return audio.rate > 48_000 ? "高解析度无损" : "无损"
+        }
+        return audio.quality
+    }
     var selecting = false
     var selection: Set<Track.ID> = []
     var pendingRemoval: Set<Track.ID> = []
@@ -144,11 +159,13 @@ enum Panel {
     @ObservationIgnored private var menuBarLyrics: MenuBarLyrics?
     @ObservationIgnored private var store: LibraryStore?
     @ObservationIgnored private var snapshotURL: URL?
+    var profileReady: Bool { store?.mergeFailed == false }
     private(set) var current: Track?
     private(set) var playing = false
     private(set) var preparing = false
     private(set) var lyrics: [LyricLine] = []
     private(set) var importStatus: String?
+    var accountImportStatus: String?
     var preferences = Preferences() {
         didSet {
             if preferences.volume != oldValue.volume || preferences.muted != oldValue.muted {
@@ -227,6 +244,11 @@ enum Panel {
                 )
                 saved = try library.read()
                 store = library
+                if library.mergeFailed {
+                    message = "未能合并 Electron 曲库，已保留原曲库，下次启动会重试。"
+                } else if databaseURL == nil, electronDatabaseURL == nil {
+                    ElectronUpdateCache.cleanAfterUpgrade()
+                }
             }
             if let saved {
                 catalog = Catalog(local: saved.local, playlists: saved.playlists ?? [])
@@ -245,7 +267,8 @@ enum Panel {
                 if let track = local.first(where: { $0.id == saved.activeID }) {
                     current = track
                     active = saved.active ?? Route(shelf: .source(.local))
-                    clock.time = max(0, min(saved.time, track.duration))
+                    clock.time = max(0, track.duration == ElectronMigration.placeholderDuration
+                                     ? saved.time : min(saved.time, track.duration))
                 } else {
                     current = local.first
                 }
@@ -337,6 +360,8 @@ enum Panel {
         save()
     }
 
+    @ObservationIgnored private var importedQueues = Set<Shelf>()
+    @ObservationIgnored private var loadedPluginIDs = Set<String>()
     private(set) var playlistRevision = 0
     func retryPlaylistSongs() { playlistRevision += 1 }
     private(set) var playlistFailures: [String] = []
@@ -348,6 +373,11 @@ enum Panel {
         var failures: [String] = []
         do {
             let plugins = try await service.list()
+            let libraries = try await service.importedLibraries()
+            guard !Task.isCancelled else { return }
+            if Set(libraries.keys) != loadedPluginIDs {
+                _ = installQueues(libraries, service: service, resume: false)
+            }
             for plugin in plugins where plugin.canLoadPlaylists {
                 guard !Task.isCancelled else { return }
                 do {
@@ -397,6 +427,7 @@ enum Panel {
             showRemote(list, library: .online)
             play(entry.track)
         } else {
+            importedQueues.remove(.source(.online))
             catalog.replace(list, for: .source(.online))
         }
     }
@@ -404,6 +435,7 @@ enum Panel {
     func showRemote(_ list: RemotePlaylist, library: Library) {
         guard library == .cloud || library == .online else { return }
         if library == .cloud { connectCloud(list, .pan123); return }
+        importedQueues.remove(.source(.online))
         if list.tracks.isEmpty {
             catalog.replace(nil, for: .source(.online))
             if cycleChoice == .source(.online) { cycleChoice = nil }
@@ -413,6 +445,102 @@ enum Panel {
         catalog.replace(list, for: .source(library))
         browse(.source(library))
         setFilter(GroupFilter())
+    }
+
+    // Rebuild resolvers, never streams. Only an untouched first-run player can
+    // switch to the imported selection. Manual import must not interrupt audio.
+    func restoreElectronLibrary(_ result: ElectronAccounts.Result, service: PluginService = .shared,
+                                automatic: Bool = false) async throws -> Int {
+        let libraries = try await service.importedLibraries()
+        let resume = automatic && store?.startedFromElectron == true && !playing && !playWhenReady
+            && current?.url.isFileURL != false && shelf == .source(.local)
+        var hidden = preferences.hiddenPlaylists ?? []
+        for (plugin, library) in result.libraries {
+            for edit in library.edits where edit.hidden {
+                hidden.insert(.provider(ProviderPlaylistID(pluginID: plugin, playlistID: edit.id)))
+            }
+        }
+        preferences.hiddenPlaylists = hidden.isEmpty ? nil : hidden
+        let count = restoreElectronCloud(result, resume: resume)
+        let restored = installQueues(libraries, service: service, resume: resume)
+        save()
+        return count + restored
+    }
+
+    @discardableResult
+    private func installQueues(_ libraries: [String: ElectronQueues], service: PluginService, resume: Bool) -> Int {
+        loadedPluginIDs = Set(libraries.keys)
+        catalog.setImportedEdits(libraries)
+        var count = 0
+        for (slot, destination) in [("online", Shelf.source(.online)), ("playlist", .electronPlaylist)] {
+            guard importedQueues.contains(destination) || catalog.remoteList(for: destination) == nil else { continue }
+            var rows: [(String, ElectronQueues.Entry)] = []
+            for (plugin, library) in libraries {
+                for item in library.tracks where item.slot == slot { rows.append((plugin, item)) }
+            }
+            var list = RemotePlaylist()
+            var selected: (Track, Double)?
+            for (plugin, entry) in rows.sorted(by: { $0.1.position < $1.1.position }) {
+                guard let song = entry.song(plugin: plugin, service: service) else { continue }
+                list.append(song)
+                if let time = entry.resume { selected = (song.track, time) }
+            }
+            if list.tracks.isEmpty {
+                importedQueues.remove(destination)
+                catalog.replace(nil, for: destination)
+                if shelf == destination { browse(.source(.local)) }
+                continue
+            }
+            importedQueues.insert(destination)
+            catalog.replace(list, for: destination)
+            count += list.tracks.count
+            if resume, let (track, time) = selected {
+                selectImported(track, in: list, on: destination, time: time)
+            }
+        }
+        return count
+    }
+
+    private func selectImported(_ track: Track, in list: RemotePlaylist, on destination: Shelf, time: Double) {
+        if let current, current.url.isFileURL { localResume = (current, clock.time, active) }
+        streamQueue = list
+        active = Route(shelf: destination)
+        load(track, at: time, autoplay: false)
+    }
+
+    func restoreElectronCloud(_ result: ElectronAccounts.Result, resume: Bool = false) -> Int {
+        var count = 0
+        if let account = result.webdav, catalog.remoteList(for: .cloud(.pan123)) == nil {
+            let songs = result.cloud.compactMap { item in
+                item.webdavPath.flatMap { WebDAVSong.imported(path: $0, account: account) }
+            }
+            let list = CloudSettingsState.remotePlaylist(from: songs)
+            if !list.tracks.isEmpty { catalog.replace(list, for: .cloud(.pan123)) }
+            if resume, let selected = result.cloud.first(where: { $0.resume != nil }),
+               let time = selected.resume, let path = selected.webdavPath,
+               let song = WebDAVSong.imported(path: path, account: account),
+               let track = CloudSettingsState.remotePlaylist(from: [song]).tracks.first {
+                selectImported(track, in: list, on: .cloud(.pan123), time: time)
+            }
+            count += list.tracks.count
+        }
+        if result.driveFolder != nil, catalog.remoteList(for: .cloud(.gdrive)) == nil {
+            let files = result.cloud.compactMap { item -> GDriveAudioFile? in
+                guard let id = item.gdriveFileId, GDriveClient.isValidFileId(id),
+                      let name = item.fileName, GDriveClient.isAudioFileName(name) else { return nil }
+                return GDriveAudioFile(id: id, name: name, size: 0, modifiedTime: nil,
+                                       lyricsFileId: item.gdriveLrcFileId, lyricsExtension: "lrc")
+            }
+            let list = GDriveClient().remotePlaylist(from: files)
+            if !list.tracks.isEmpty { catalog.replace(list, for: .cloud(.gdrive)) }
+            if resume, let selected = result.cloud.first(where: { $0.resume != nil }),
+               let time = selected.resume, let file = files.first(where: { $0.id == selected.gdriveFileId }),
+               let track = GDriveClient().remotePlaylist(from: [file]).tracks.first {
+                selectImported(track, in: list, on: .cloud(.gdrive), time: time)
+            }
+            count += list.tracks.count
+        }
+        return count
     }
 
     func connectCloud(_ songs: [WebDAVSong]) {
@@ -487,6 +615,10 @@ enum Panel {
     // Like streamProtocol.ts, retry missing 320kbps links at 128kbps then M4A.
     // Never fall back on cancellation, denied access or an invalid response.
     private func playbackRequest(_ resolve: RemoteSong.Resolver) async throws -> StreamRequest {
+        if let quality = preferences.onlineQuality, quality != .k320, current?.library == .online {
+            try Task.checkCancellation()
+            return try await resolve(quality)
+        }
         for quality: PluginQuality in [.k320, .k128] {
             try Task.checkCancellation()
             do { return try await resolve(quality) }
@@ -517,6 +649,16 @@ enum Panel {
         }
     }
 
+    private func updateStreamTrack(_ track: Track) {
+        current = track
+        streamQueue.update(track)
+        if var list = catalog.remoteList(for: active.shelf), list.resolver(for: track) != nil {
+            list.update(track)
+            catalog.replace(list, for: active.shelf)
+        }
+        syncSystem()
+    }
+
     private func handle(_ event: StreamPlayback.Event, from transport: StreamPlayback) {
         switch event {
         case .ready:
@@ -534,15 +676,26 @@ enum Panel {
             }
         case .duration(let seconds):
             guard let item = current, abs(item.duration - seconds) > 0.001 else { return }
-            let timed = Track(url: item.url, title: item.title, artist: item.artist, album: item.album,
-                              duration: seconds, artworkURL: item.artworkURL)
-            current = timed
-            streamQueue.update(timed)
-            if var list = catalog.remoteList(for: active.shelf), list.resolver(for: timed) != nil {
-                list.update(timed)
-                catalog.replace(list, for: active.shelf)
+            updateStreamTrack(Track(url: item.url, title: item.title, artist: item.artist, album: item.album,
+                                    duration: seconds, artworkURL: item.artworkURL, embeddedCover: item.embeddedCover))
+        case .metadata(let movie):
+            guard let item = current else { return }
+            m4aAudio = movie.audio
+            let tags = movie.audio.tags
+            let cover = movie.cover.map { Artwork.shared.remember($0) } ?? item.embeddedCover
+            let enriched = Track(url: item.url,
+                title: item.library == .cloud || item.title.isEmpty ? (tags["TITLE"] ?? item.title) : item.title,
+                artist: item.artist.isEmpty ? (tags["ARTIST"] ?? tags["ALBUMARTIST"] ?? "") : item.artist,
+                album: item.album.isEmpty ? (tags["ALBUM"] ?? "") : item.album,
+                duration: item.duration, artworkURL: item.artworkURL, embeddedCover: cover)
+            if enriched != item { updateStreamTrack(enriched) }
+            if !movie.lyrics.isEmpty {
+                Task { [weak self, weak transport, fields = movie.lyrics] in
+                    let result = await CaptionFile.online(fields, duration: item.duration)
+                    guard let self, let transport, self.stream === transport else { return }
+                    self.publishCaptions(result, embedded: true)
+                }
             }
-            syncSystem()
         case .finished:
             guard playWhenReady else { return }
             stopClock()
@@ -715,10 +868,10 @@ enum Panel {
         start(items[(index + offset + items.count) % items.count])
     }
 
-    func seek(_ seconds: Double, start: Bool = false) {
+    func seek(_ seconds: Double, start: Bool = false, lyricTap: Bool = false) {
         guard let current, seconds.isFinite else { return }
         let time = min(max(0, seconds), max(0, current.duration - 0.01))
-        clock.seekGeneration &+= 1
+        clock.markSeek(lyricTap: lyricTap)
         audio?.currentTime = time
         stream?.seek(time)
         updateTime(time, discontinuity: true)
@@ -827,7 +980,7 @@ enum Panel {
     }
 
     func seekLyric(_ line: LyricLine) {
-        seek(line.time - Double(captionChoice.advanceMS) / 1000, start: true)
+        seek(line.time - Double(captionChoice.advanceMS) / 1000, start: true, lyricTap: true)
     }
 
     private func refreshLyrics(_ fetch: (@Sendable () async throws -> [String: String])? = nil) {
@@ -841,13 +994,25 @@ enum Panel {
                 guard !Task.isCancelled else { return }
                 result = await CaptionFile.online(fields, duration: current?.duration ?? 0)
             } else {
-                result = await CaptionFile.prepared(for: track, preferred: preferred)
+                let local = await CaptionFile.prepared(for: track, preferred: preferred)
+                guard !Task.isCancelled, current?.id == track.id else { return }
+                m4aAudio = local.audio
+                result = (local.source, local.lines)
             }
             guard !Task.isCancelled, current?.id == track.id else { return }
-            lyrics = result.lines
-            captionSource = result.source
-            updateTime(clock.time, discontinuity: true)
+            publishCaptions(result, embedded: false)
         }
+    }
+
+    // Either request can finish first. On ties prefer the provider / sidecar.
+    private func publishCaptions(_ result: (source: String, lines: [LyricLine]), embedded: Bool) {
+        if current?.url.isFileURL == false {
+            let next = CaptionFile.rank(result.lines), previous = CaptionFile.rank(lyrics)
+            guard next > previous || (next == previous && !embedded) else { return }
+        }
+        lyrics = result.lines
+        captionSource = embedded && result.source == "在线歌词" ? "内嵌歌词" : result.source
+        updateTime(clock.time, discontinuity: true)
     }
 
     private func load(_ track: Track?, at time: Double, autoplay: Bool) {
@@ -863,6 +1028,7 @@ enum Panel {
         }
         stopClock()
         current = track
+        m4aAudio = nil
         lyrics = []
         captionSource = ""
         updateTime(time, discontinuity: true)
@@ -876,7 +1042,9 @@ enum Panel {
         if track.url.isFileURL { refreshLyrics() } else { captionSource = "暂无歌词" }
         syncSystem()
         if !track.url.isFileURL {
-            prepareStream(track)
+            // A paused migration must not execute plugin code, resolve a URL
+            // or read credentials until the user explicitly presses play.
+            if autoplay { prepareStream(track) } else { preparing = false }
             return
         }
         loading = Task {
@@ -948,7 +1116,7 @@ enum Panel {
     @objc private func tick() {
         guard let currentTime = audio?.currentTime ?? stream?.elapsed else { return }
         let jumped = abs(currentTime - clock.time) >= 0.35
-        if jumped { clock.seekGeneration &+= 1 }
+        if jumped { clock.markSeek() }
         updateTime(currentTime, discontinuity: jumped)
         guard let audio else { return }
         audio.updateMeters()

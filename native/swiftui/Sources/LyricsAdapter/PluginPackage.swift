@@ -597,6 +597,20 @@ struct PluginPackage: Sendable {
     let manifestData, code: Data
     let packageDigest, codeDigest: String
 
+    init(importing item: ElectronAccounts.Plugin) throws {
+        manifestData = item.manifestData
+        manifest = try PluginManifest.parse(manifestData)
+        guard manifest.id == item.id, !["local", "webdav", "gdrive"].contains(item.id),
+              manifest.blocked == nil, !item.source.isEmpty, item.source.count <= Self.codeLimit,
+              !item.source.contains(0), String(data: item.source, encoding: .utf8) != nil else {
+            throw PluginError.invalidPackage
+        }
+        code = item.source
+        codeDigest = Self.digest(code)
+        guard codeDigest == item.digest else { throw PluginError.checksum }
+        packageDigest = Self.digest(manifestData + code)
+    }
+
     init(url: URL) throws {
         guard url.isFileURL, url.pathExtension.lowercased() == "laplugin" else { throw PluginError.invalidPackage }
         let bytes = try Self.read(url, limit: Self.packageLimit)

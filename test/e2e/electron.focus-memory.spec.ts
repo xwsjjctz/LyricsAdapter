@@ -3,27 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
+import { silentWav } from './memoryFixture';
 
 const repoRoot = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
-
-function silentWav(seconds: number): Buffer {
-  const sampleRate = 8_000;
-  const dataBytes = seconds * sampleRate * 2;
-  const result = Buffer.alloc(44 + dataBytes);
-  result.write('RIFF', 0);
-  result.writeUInt32LE(36 + dataBytes, 4);
-  result.write('WAVEfmt ', 8);
-  result.writeUInt32LE(16, 16);
-  result.writeUInt16LE(1, 20);
-  result.writeUInt16LE(1, 22);
-  result.writeUInt32LE(sampleRate, 24);
-  result.writeUInt32LE(sampleRate * 2, 28);
-  result.writeUInt16LE(2, 32);
-  result.writeUInt16LE(16, 34);
-  result.write('data', 36);
-  result.writeUInt32LE(dataBytes, 40);
-  return result;
-}
 
 test('AMLL uses the animation budget by default and ignores the retired setting', async ({}, testInfo) => {
   test.setTimeout(100_000);

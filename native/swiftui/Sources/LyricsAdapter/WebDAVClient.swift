@@ -34,6 +34,21 @@ struct WebDAVSong: Identifiable, Sendable, CustomReflectable {
     var headers: [String: String] { ["Authorization": authorization] }
     private let authorization: String
 
+    static func imported(path: String, account: WebDAVAccount) -> Self? {
+        guard path.utf8.count <= 8192, !path.hasPrefix("//"), !path.contains("://"),
+              !path.contains("?"), !path.contains("#") else { return nil }
+        let parts = path.split(separator: "/")
+        guard !parts.isEmpty, parts.count <= 128 else { return nil }
+        var url = account.root
+        for (index, part) in parts.enumerated() {
+            guard let child = WebDAVAddress.child(String(part), in: url, collection: index < parts.count - 1)
+            else { return nil }
+            url = child
+        }
+        guard Importer.formats.contains(url.pathExtension.lowercased()) else { return nil }
+        return Self(url: url, authorization: account.authorization)
+    }
+
     fileprivate init(url: URL, authorization: String) {
         self.url = url
         self.title = url.deletingPathExtension().lastPathComponent

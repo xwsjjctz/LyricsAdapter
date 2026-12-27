@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { transitionToWindows } from '../../../electron/services/windowsTransition';
+import { runTransitionStep, transitionToWindows } from '../../../electron/services/windowsTransition';
 
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), dialog: vi.fn(), collect: vi.fn(() => ({ plugins: [] })) }));
 vi.mock('electron', () => ({
@@ -68,6 +68,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -76,7 +77,9 @@ afterEach(() => {
 });
 
 it('backs up before setup, imports once and lets a newer native player own subsequent launches', async () => {
-  expect(await transitionToWindows(source, initialize)).toBe(true);
+  const progress = vi.fn(async () => {});
+  expect(await transitionToWindows(source, initialize, progress)).toBe(true);
+  expect(progress.mock.calls.flat()).toEqual(['backup', 'accounts', 'install', 'verify', 'import', 'launch']);
   expect(mocks.collect.mock.invocationCallOrder[0]).toBeLessThan(mocks.spawn.mock.invocationCallOrder[0]!);
   const receipt = JSON.parse(fs.readFileSync(path.join(profile, 'electron-v1.json'), 'utf8'));
   const backup = path.join(root, 'LyricsAdapter.Backups', 'transition-' + receipt.backup, 'Electron', 'state.sqlite3');
@@ -90,6 +93,48 @@ it('backs up before setup, imports once and lets a newer native player own subse
   expect(initialize).not.toHaveBeenCalled();
 });
 
+it('repairs a mismatched preview before importing and never downgrades a newer install', async () => {
+  install('0.8.1');
+  expect(await transitionToWindows(source, initialize)).toBe(false);
+  expect(mocks.spawn).not.toHaveBeenCalled();
+  install('0.8.0');
+  fs.appendFileSync(path.join(current, files[1]!), 'preview');
+  expect(await transitionToWindows(source, initialize)).toBe(true);
+  expect(mocks.spawn.mock.calls.map(c => c[1][0])).toEqual(['--silent', '--migrate-electron', '--handoff']);
+});
+
+it.each(['--silent', '--migrate-electron'])('bounds a stalled %s child', async arg => {
+  vi.useFakeTimers();
+  const kill = vi.fn();
+  mocks.spawn.mockReturnValueOnce(Object.assign(new EventEmitter(), {
+    stdin: Object.assign(new EventEmitter(), { end() {} }), kill,
+  }));
+  const step = runTransitionStep('fixture.exe', [arg], arg === '--silent' ? undefined : Buffer.from('{}'));
+  const failed = expect(step).rejects.toThrow('timed out');
+  await vi.advanceTimersByTimeAsync(600_000);
+  await failed;
+  expect(kill).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps the snapshot and offers Electron on import failure, then retries cleanly', async () => {
+  install('0.8.0');
+  mocks.spawn.mockImplementationOnce(() => {
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit('close', 20));
+    return Object.assign(child, { stdin: Object.assign(new EventEmitter(), { end() {} }) });
+  });
+  const db = path.join(source, 'state.sqlite3');
+  const before = fs.readFileSync(db);
+  expect(await transitionToWindows(source, initialize)).toBe(false);
+  expect(fs.readFileSync(db)).toEqual(before);
+  expect(fs.existsSync(path.join(profile, 'electron-v1.json'))).toBe(false);
+  expect(fs.readdirSync(path.join(root, 'LyricsAdapter.Backups'))).toHaveLength(1);
+  expect(mocks.dialog).toHaveBeenCalledOnce();
+  expect(await transitionToWindows(source, initialize)).toBe(true);
+  expect(fs.readdirSync(path.join(root, 'LyricsAdapter.Backups'))).toHaveLength(2);
+});
+
 it('keeps the original player on unsupported Windows or an explicit rollback', async () => {
   vi.mocked(os.release).mockReturnValue('10.0.18363');
   expect(await transitionToWindows(source, initialize)).toBe(false);
@@ -98,6 +143,24 @@ it('keeps the original player on unsupported Windows or an explicit rollback', a
   expect(await transitionToWindows(source, initialize)).toBe(false);
   expect(mocks.spawn).not.toHaveBeenCalled();
   expect(mocks.collect).not.toHaveBeenCalled();
+});
+
+it('waits out a Velopack swap and retries an early exit without rerunning migration', async () => {
+  install('0.8.1');
+  const folder = path.dirname(current);
+  fs.writeFileSync(path.join(folder, 'Update.exe'), '');
+  fs.writeFileSync(path.join(profile, 'electron-v1.json'), JSON.stringify({ version: 1, backup: 'a'.repeat(32) }));
+  fs.renameSync(current, current + '.new');
+  mocks.spawn.mockImplementationOnce(() => {
+    const child = Object.assign(new EventEmitter(), { unref() {} });
+    queueMicrotask(() => child.emit('exit', 1));
+    return child;
+  });
+  setTimeout(() => fs.renameSync(current + '.new', current), 50);
+  expect(await transitionToWindows(source, initialize)).toBe(true);
+  expect(mocks.spawn.mock.calls.map(c => c[1][0])).toEqual(['--handoff', '--handoff']);
+  expect(mocks.collect).not.toHaveBeenCalled();
+  expect(mocks.dialog).not.toHaveBeenCalled();
 });
 
 it('rejects a damaged installer before copying any account data', async () => {

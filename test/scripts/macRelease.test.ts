@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const require = createRequire(import.meta.url);
 const beforePack = require('../../scripts/checkMacRelease.cjs');
 const { verifyReleaseArtifacts } = require('../../scripts/verifyReleaseArtifacts.cjs');
-const { generateMacUpdateMetadata } = require('../../scripts/generateMacUpdateMetadata.cjs');
+const { generateMacUpdateMetadata, buildAppcastXml } = require('../../scripts/generateMacUpdateMetadata.cjs');
 const { version } = require('../../package.json');
 const credentials = { CSC_LINK: 'certificate', CSC_KEY_PASSWORD: 'password', APPLE_ID: 'developer@example.test',
   APPLE_APP_SPECIFIC_PASSWORD: 'app-password', APPLE_TEAM_ID: 'TEAM123456' };
@@ -37,7 +38,7 @@ describe('macOS release prerequisites', () => {
     }
   });
 
-  it('never substitutes a keychain for incomplete GitHub secrets or partial local credentials', () => {
+  it('never substitutes a keychain for incomplete hosted secrets or partial local credentials', () => {
     const github = { GITHUB_ACTIONS: 'true', APPLE_KEYCHAIN_PROFILE: 'local' };
     expect(() => beforePack.checkMacReleaseCredentials(github)).toThrow('CSC_LINK');
     expect(() => beforePack.checkMacReleaseCredentials({ ...github, ...credentials, APPLE_ID: '' })).toThrow('APPLE_ID');
@@ -120,6 +121,30 @@ describe('macOS release prerequisites', () => {
     expect(() => verifyReleaseArtifacts(directory, 'mac')).toThrow();
   });
 
+  it('keeps stable and preview releases in one feed without duplicating versions or accepting a mislabeled preview', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'la-feed-'));
+    roots.push(directory);
+    const feed = path.join(directory, 'feed.xml');
+    const fresh = path.join(directory, 'appcast.xml');
+    fs.writeFileSync(feed, '');
+    function merge(tag: string, stripChannel = false) {
+      const xml: string = buildAppcastXml({
+        version: tag, buildVersion: tag, zipFileName: `LyricsAdapter-${tag}-mac-arm64.zip`,
+        zipSize: 42, releaseDate: '2026-01-01', edSignature: Buffer.alloc(64, 1).toString('base64'),
+      });
+      fs.writeFileSync(fresh, stripChannel ? xml.replace('<sparkle:channel>prerelease</sparkle:channel>', '') : xml);
+      execFileSync(process.platform === 'win32' ? 'python' : 'python3',
+        ['scripts/mergeSparkleFeed.py', fresh, feed, feed, 'v' + tag], { stdio: 'pipe' });
+    }
+    for (const tag of ['0.8.0', '1.0.0+build-arm64', '1.1.0-beta.1', '1.1.0-beta.1']) merge(tag);
+    const xml = fs.readFileSync(feed, 'utf8');
+    expect(xml.match(/<item>/g)).toHaveLength(3);
+    expect(xml.match(/<sparkle:channel>prerelease/g)).toHaveLength(2);
+    expect(xml).toContain('1.0.0%2Bbuild-arm64');
+    expect(() => merge('0.9.0', true)).toThrow();
+    expect(fs.readFileSync(feed, 'utf8')).toBe(xml);
+  });
+
   it('generates Electron-compatible latest-mac.yml, blockmap and Ed25519-signed Sparkle appcast.xml', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'la-mac-meta-'));
     roots.push(directory);
@@ -132,13 +157,22 @@ describe('macOS release prerequisites', () => {
 
     const { publicKey, privateKey } = generateKeyPairSync('ed25519');
     const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const edPublicKey = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
+    const request = { directory, version, zipName, dmgName, edPublicKey };
+    await expect(generateMacUpdateMetadata({ ...request, edPrivateKey: '' })).rejects.toThrow('PRIVATE_KEY');
+    await expect(generateMacUpdateMetadata({ ...request, edPrivateKey: pem, edPublicKey: '' })).rejects.toThrow('PUBLIC_ED_KEY');
+    const other = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'der' });
+    await expect(generateMacUpdateMetadata({
+      ...request, edPrivateKey: other.subarray(-32).toString('base64'),
+    })).rejects.toThrow('do not match');
     const result = await generateMacUpdateMetadata({
       directory,
       version,
       buildVersion: version,
       zipName,
       dmgName,
-      edPrivateKey: pem,
+      edPrivateKey: privateKey.export({ type: 'pkcs8', format: 'der' }).subarray(-32).toString('base64'),
+      edPublicKey,
     });
 
     expect(result.edSigned).toBe(true);
@@ -152,5 +186,10 @@ describe('macOS release prerequisites', () => {
     const sigMatch = /sparkle:edSignature="([^"]+)"/.exec(appcast);
     expect(sigMatch?.[1]).toBeTruthy();
     expect(verify(null, zipBytes, publicKey, Buffer.from(sigMatch![1]!, 'base64'))).toBe(true);
+    // The local SDK signs via Keychain and supplies only the resulting signature.
+    const keychainRequest = { ...request, edPrivateKey: '', archiveSignature: sigMatch![1]! };
+    await expect(generateMacUpdateMetadata(keychainRequest)).resolves.toMatchObject({ edSigned: true });
+    fs.appendFileSync(path.join(directory, zipName), 'tampered');
+    await expect(generateMacUpdateMetadata(keychainRequest)).rejects.toThrow('do not match');
   });
 });

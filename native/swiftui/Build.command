@@ -8,6 +8,8 @@
 #   ./Build.command --release --output-dir <dir>      # Build, Developer ID sign, notarize, DMG + ZIP + latest-mac.yml + appcast.xml
 #   ./Build.command --release --unsigned --output-dir <dir>  # Build ad-hoc DMG only (no auto-update metadata)
 set -euo pipefail
+# Only the metadata signer needs this key. Keep it out of build tools and the assistant.
+export -n SPARKLE_ED_PRIVATE_KEY
 cd "$(dirname "$0")"
 
 package_only=false
@@ -57,6 +59,13 @@ if [[ -z "$app_version" ]]; then
 fi
 build_version="${LA_BUILD_VERSION:-$app_version}"
 
+if [[ "$release_mode" == true && "$unsigned_mode" == false ]]; then
+    : "${SPARKLE_PUBLIC_ED_KEY:?Signed releases require a Sparkle public key}"
+    if [[ -z "${SPARKLE_KEYCHAIN_ACCOUNT:-}" || "${GITHUB_ACTIONS:-}" == true ]]; then
+        : "${SPARKLE_ED_PRIVATE_KEY:?Signed releases require a Sparkle signing key}"
+    fi
+fi
+
 build_flags=(-c release --arch arm64 -Xswiftc -Osize -Xlinker -dead_strip)
 if [[ -d Vendor ]]; then
     [[ -f Vendor/GRDB.swift/Package.swift && -f Vendor/melismakit/Package.swift ]]
@@ -89,7 +98,19 @@ xcrun strip -x "$staged/Contents/MacOS/LyricsAdapter"
 cp Info.plist "$staged/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$app_version" "$staged/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$build_version" "$staged/Contents/Info.plist"
-if [[ -n "${SPARKLE_PUBLIC_ED_KEY:-}" ]]; then
+if [[ "$release_mode" == true && "$unsigned_mode" == false ]]; then
+    if [[ -z "${SPARKLE_ED_PRIVATE_KEY:-}" ]]; then
+        sparkle_bin="$PWD/.build/artifacts/sparkle/Sparkle/bin"
+        public_key="$("$sparkle_bin/generate_keys" --account "$SPARKLE_KEYCHAIN_ACCOUNT" -p)"
+        [[ "$public_key" == "$SPARKLE_PUBLIC_ED_KEY" ]] || { echo 'Unexpected Sparkle public key' >&2; exit 1; }
+    fi
+    assistant="${output_dir:-$PWD/release}/LyricsAdapter-Migration-${app_version}-mac-arm64.zip"
+    test -s "$assistant" || { echo "Build the signed migration assistant first." >&2; exit 1; }
+    digest="$(shasum -a 256 "$assistant" | cut -d' ' -f1)"
+    recovery="${output_dir:-$PWD/release}/LyricsAdapter-Recovery-${app_version}-mac-arm64.zip"
+    test -s "$recovery" || { echo "Build the signed recovery player first." >&2; exit 1; }
+    plutil -insert LARecoverySHA256 -string "$(shasum -a 256 "$recovery" | cut -d' ' -f1)" "$staged/Contents/Info.plist"
+    plutil -insert LAMigrationSHA256 -string "$digest" "$staged/Contents/Info.plist"
     plutil -replace SUPublicEDKey -string "$SPARKLE_PUBLIC_ED_KEY" "$staged/Contents/Info.plist"
 fi
 cp Sources/LyricsAdapter/Covers/default.webp Sources/LyricsAdapter/Covers/wall-background.jpg Sources/LyricsAdapter/Covers/source-*.png "$resources/Covers/"
@@ -134,13 +155,15 @@ fi
 ) | tar -xf - -C "$sourceRoot/Vendor"
 cp -p Packaging/GRDB.swift "$sourceRoot/Vendor/GRDB.swift/Package.swift"
 cp -p Packaging/MelismaKit.swift "$sourceRoot/Vendor/melismakit/Package.swift"
-cp "$vendor/GRDB.swift/LICENSE" "$resources/GRDB-LICENSE"
-cp "$vendor/melismakit/LICENSE" "$resources/MelismaKit-LICENSE"
-cp "$vendor/melismakit/NOTICE" "$resources/MelismaKit-NOTICE"
+# SwiftPM checkouts are read-only. Squirrel.Mac removes quarantine from
+# every extracted file before the swap and aborts on a read-only resource.
+install -m 0644 "$vendor/GRDB.swift/LICENSE" "$resources/GRDB-LICENSE"
+install -m 0644 "$vendor/melismakit/LICENSE" "$resources/MelismaKit-LICENSE"
+install -m 0644 "$vendor/melismakit/NOTICE" "$resources/MelismaKit-NOTICE"
 
 archive="$resources/CorrespondingSource.zip"
 /usr/bin/zip -9Xq "$archive" Package.swift Build.command Info.plist LICENSE NOTICES.md README.md .gitignore \
-    Packaging/{GRDB.swift,MelismaKit.swift,LyricsAdapter.entitlements} AppAssets/{icon.png,LICENSE} \
+    Packaging/{GRDB.swift,MelismaKit.swift,LyricsAdapter.entitlements,Migration/Relaunch.swift} AppAssets/{icon.png,LICENSE} \
     Sources/LyricsAdapter/*.swift Sources/StatusLyricsAppKit/*.m Sources/StatusLyricsAppKit/include/*.h \
     Sources/LyricsAdapter/Covers/default.webp Sources/LyricsAdapter/Covers/wall-background.jpg Sources/LyricsAdapter/Covers/source-*.png \
     Sources/LyricsAdapter/Resources/*.lproj/*.strings Tests/LyricsAdapterTests/*.swift
@@ -159,6 +182,10 @@ if [[ -d "$bin/Sparkle.framework" ]]; then
     sparkle="$bin/Sparkle.framework"
 elif [[ -d "$PWD/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" ]]; then
     sparkle="$PWD/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+fi
+if [[ "$release_mode" == true && "$unsigned_mode" == false && -z "$sparkle" ]]; then
+    echo 'Missing Sparkle.framework' >&2
+    exit 1
 fi
 sparkleDst=""
 if [[ -n "$sparkle" ]]; then
@@ -183,7 +210,7 @@ if [[ -n "$sparkle" ]]; then
             mv "$macho.arm64" "$macho"
         fi
     done < <(find "$sparkleDst/Versions/B" -type f -perm -111 -print0)
-    if ! xcrun otool -l "$staged/Contents/MacOS/LyricsAdapter" | grep -q "@executable_path/../Frameworks"; then
+    if ! xcrun otool -l "$staged/Contents/MacOS/LyricsAdapter" | grep -F "@executable_path/../Frameworks" >/dev/null; then
         xcrun install_name_tool -add_rpath "@executable_path/../Frameworks" "$staged/Contents/MacOS/LyricsAdapter"
     fi
 fi
@@ -257,6 +284,15 @@ notarize_file() {
 
 if [[ "$release_mode" == true && "$unsigned_mode" == false ]]; then
     setup_release_signing
+    # The old updater invokes this exact path in the new bundle. Keep only
+    # the signed launcher, not Electron or a copy of Squirrel.framework.
+    mkdir -p "$staged/Contents/Helpers" "$resources/LegacyUpdater/Resources"
+    xcrun swiftc -parse-as-library -target arm64-apple-macos15 -Osize Packaging/Migration/Relaunch.swift \
+        Sources/LyricsAdapter/{NativeUpdateVersion,ElectronUpdateCache}.swift \
+        -o "$staged/Contents/Helpers/ShipIt"
+    /usr/bin/codesign "${sign_flags[@]}" --sign "$sign_identity" "$staged/Contents/Helpers/ShipIt"
+    ln -s ../../../Helpers/ShipIt "$resources/LegacyUpdater/Resources/ShipIt"
+    ln -s ../Resources/LegacyUpdater "$staged/Contents/Frameworks/Squirrel.framework"
 fi
 
 if [[ -n "$sparkleDst" ]]; then
@@ -291,9 +327,23 @@ if [[ "$release_mode" == true ]]; then
         xcrun stapler validate "$staged"
         /usr/sbin/spctl --assess --type execute --verbose=2 "$staged"
 
+        # The assistant must recognize this signed parent and send an empty test
+        # snapshot. No live settings or Keychain entries are read by this check.
+        "$staged/Contents/MacOS/LyricsAdapter" --verify-electron-assistant "$assistant"
+
         # Publish ZIP after stapling so Squirrel.Mac & Sparkle receive a stapled .app.
         rm -f "$out_dir/$zip_name"
         /usr/bin/ditto -c -k --keepParent "$staged" "$out_dir/$zip_name"
+        # Check the archive actually consumed by the old Electron client.
+        handoff="$work/handoff"
+        /usr/bin/ditto -x -k "$out_dir/$zip_name" "$handoff"
+        test -x "$handoff/LyricsAdapter.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt"
+        readonly_files="$(find "$handoff/LyricsAdapter.app" \( -type f -o -type d \) ! -perm -0200 -print)"
+        if [[ -n "$readonly_files" ]]; then
+            printf 'Squirrel.Mac cannot install read-only bundle entries:\n%s\n' "$readonly_files" >&2
+            exit 1
+        fi
+        /usr/bin/codesign --verify --deep --strict "$handoff/LyricsAdapter.app"
     fi
 
     dmg_root="$work/dmg-root"
@@ -314,7 +364,14 @@ if [[ "$release_mode" == true ]]; then
         xcrun stapler staple "$out_dir/$dmg_name"
         xcrun stapler validate "$out_dir/$dmg_name"
 
-        node ../../scripts/generateMacUpdateMetadata.cjs \
+        # Local release checks use Sparkle's signer without exporting the Keychain secret.
+        signature=""
+        if [[ -z "${SPARKLE_ED_PRIVATE_KEY:-}" ]]; then
+            signature="$("$sparkle_bin/sign_update" --account "$SPARKLE_KEYCHAIN_ACCOUNT" -p "$out_dir/$zip_name")"
+            test -n "$signature"
+        fi
+        SPARKLE_ED_PRIVATE_KEY="${SPARKLE_ED_PRIVATE_KEY:-}" node ../../scripts/generateMacUpdateMetadata.cjs \
+            --ed-signature "$signature" \
             --dir "$out_dir" \
             --version "$app_version" \
             --build-version "$build_version" \

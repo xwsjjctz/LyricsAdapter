@@ -2,9 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { createHash, createPrivateKey, sign } = require('node:crypto');
-const { dump } = require('js-yaml');
-const { buildBlockMap } = require('app-builder-lib/out/targets/blockmap/blockmap');
+const { createHash, createPrivateKey, createPublicKey, sign, verify } = require('node:crypto');
 
 const REPOSITORY = 'xwsjjctz/LyricsAdapter';
 const MINIMUM_MACOS_VERSION = '15.0';
@@ -32,7 +30,7 @@ function escapeXml(value) {
  */
 function signSparkleEd25519(zipBytes, rawPrivateKey) {
   const trimmed = String(rawPrivateKey || '').trim();
-  if (!trimmed) return null;
+  if (!trimmed) throw new Error('Missing SPARKLE_ED_PRIVATE_KEY');
   let keyObject;
   if (trimmed.includes('BEGIN PRIVATE KEY')) {
     keyObject = createPrivateKey(trimmed);
@@ -50,6 +48,7 @@ function signSparkleEd25519(zipBytes, rawPrivateKey) {
       type: 'pkcs8',
     });
   }
+  if (keyObject.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 signing key');
   return sign(null, zipBytes, keyObject).toString('base64');
 }
 
@@ -68,7 +67,9 @@ function buildAppcastXml({
   const downloadUrl = `https://github.com/${repository}/releases/download/${encodedTag}/${encodedZip}`;
   const releaseNotesUrl = `https://github.com/${repository}/releases/tag/${encodedTag}`;
   const pubDate = new Date(releaseDate).toUTCString();
-  const sigAttr = edSignature ? ` sparkle:edSignature="${escapeXml(edSignature)}"` : '';
+  if (!edSignature) throw new Error('Missing Sparkle signature');
+  const sigAttr = ` sparkle:edSignature="${escapeXml(edSignature)}"`;
+  const preview = version.startsWith('0.') || version.split('+')[0].includes('-');
   return [
     '<?xml version="1.0" encoding="utf-8"?>',
     '<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">',
@@ -78,6 +79,7 @@ function buildAppcastXml({
     '    <description>LyricsAdapter macOS updates</description>',
     '    <language>zh-Hans</language>',
     '    <item>',
+    ...(preview ? ['      <sparkle:channel>prerelease</sparkle:channel>'] : []),
     `      <title>Version ${escapeXml(version)}</title>`,
     `      <link>${escapeXml(releaseNotesUrl)}</link>`,
     `      <pubDate>${escapeXml(pubDate)}</pubDate>`,
@@ -100,6 +102,8 @@ async function generateMacUpdateMetadata({
   dmgName,
   releaseDate = new Date().toISOString(),
   edPrivateKey = process.env.SPARKLE_ED_PRIVATE_KEY,
+  edPublicKey = process.env.SPARKLE_PUBLIC_ED_KEY,
+  archiveSignature,
   repository = REPOSITORY,
 }) {
   const zipPath = path.join(directory, zipName);
@@ -107,6 +111,12 @@ async function generateMacUpdateMetadata({
   if (!fs.existsSync(zipPath)) throw new Error(`Missing macOS ZIP artifact: ${zipPath}`);
   if (!fs.existsSync(dmgPath)) throw new Error(`Missing macOS DMG artifact: ${dmgPath}`);
 
+  const zipBytes = fs.readFileSync(zipPath);
+  const edSignature = archiveSignature || signSparkleEd25519(zipBytes, edPrivateKey);
+  verifySparkleSignature(zipBytes, edSignature, edPublicKey);
+
+  const { dump } = require('js-yaml');
+  const { buildBlockMap } = require('app-builder-lib/out/targets/blockmap/blockmap');
   const blockMapPath = `${zipPath}.blockmap`;
   const zipMeta = await buildBlockMap(zipPath, 'gzip', blockMapPath);
   const dmgMeta = sha512Of(dmgPath);
@@ -130,7 +140,6 @@ async function generateMacUpdateMetadata({
   fs.writeFileSync(latestMacPath, dump(latestMac, { lineWidth: -1 }), 'utf8');
 
   // Sparkle 2 appcast.xml: enables future in-app updates from the SwiftUI app.
-  const edSignature = signSparkleEd25519(fs.readFileSync(zipPath), edPrivateKey);
   const appcastXml = buildAppcastXml({
     version,
     buildVersion,
@@ -153,7 +162,23 @@ async function generateMacUpdateMetadata({
   };
 }
 
+function verifySparkleSignature(bytes, signature, edPublicKey) {
+  if (!/^[A-Za-z0-9+/]{86}==$/.test(signature)) throw new Error('Invalid Sparkle signature');
+  const raw = Buffer.from((edPublicKey || '').trim(), 'base64');
+  if (raw.length !== 32 || raw.toString('base64') !== edPublicKey) {
+    throw new Error('Missing or invalid SPARKLE_PUBLIC_ED_KEY');
+  }
+  const publicKey = createPublicKey({
+    key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]),
+    format: 'der', type: 'spki',
+  });
+  if (!verify(null, bytes, publicKey, Buffer.from(signature, 'base64'))) {
+    throw new Error('Sparkle signing keys do not match');
+  }
+}
+
 module.exports = {
+  verifySparkleSignature,
   generateMacUpdateMetadata,
   signSparkleEd25519,
   buildAppcastXml,
@@ -173,7 +198,8 @@ if (require.main === module) {
   const zipName = getArg('--zip', `LyricsAdapter-${version}-mac-${arch}.zip`);
   const dmgName = getArg('--dmg', `LyricsAdapter-${version}-mac-${arch}.dmg`);
 
-  generateMacUpdateMetadata({ directory, version, buildVersion, zipName, dmgName })
+  const archiveSignature = getArg('--ed-signature', '');
+  generateMacUpdateMetadata({ directory, version, buildVersion, zipName, dmgName, archiveSignature })
     .then(result => {
       console.log(`[MacUpdateMetadata] Generated latest-mac.yml, ${path.basename(result.blockMapPath)}, and appcast.xml (edSigned=${result.edSigned}).`);
     })

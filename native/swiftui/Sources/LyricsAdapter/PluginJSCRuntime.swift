@@ -13,12 +13,38 @@ import zlib
 protocol PluginSecretStorage: Sendable {
     func readSecret(pluginID: String, name: String) -> String
     func writeSecrets(pluginID: String, entries: [String: String])
+    func importIfAbsent(pluginID: String, entries: [String: String]) throws -> Bool
 }
 
 struct KeychainPluginSecrets: PluginSecretStorage {
     private static let servicePrefix = "app.lyricsadapter.swiftui.plugin."
     private static let maxNameBytes = 256
     private static let maxValueBytes = 65_536
+
+    func importIfAbsent(pluginID: String, entries: [String: String]) throws -> Bool {
+        // Never attach stale Keychain items left by an uninstalled native plugin.
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.servicePrefix + pluginID
+        ]
+        let status = SecItemCopyMatching(base as CFDictionary, nil)
+        if status == errSecSuccess { return false }
+        guard status == errSecItemNotFound else { throw PluginError.unavailable }
+        var added: [String: String] = [:]
+        for (name, value) in entries where !value.isEmpty {
+            var item = base
+            item[kSecAttrAccount as String] = name
+            item[kSecValueData as String] = Data(value.utf8)
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            guard Self.validName(name), value.utf8.count <= Self.maxValueBytes,
+                  SecItemAdd(item as CFDictionary, nil) == errSecSuccess else {
+                writeSecrets(pluginID: pluginID, entries: added)
+                throw PluginError.unavailable
+            }
+            added[name] = ""
+        }
+        return true
+    }
 
     func readSecret(pluginID: String, name: String) -> String {
         guard PluginManifest.validID(pluginID), Self.validName(name) else { return "" }
@@ -100,6 +126,14 @@ final class InMemoryPluginSecrets: PluginSecretStorage, @unchecked Sendable {
         }
     }
 
+    func importIfAbsent(pluginID: String, entries: [String: String]) throws -> Bool {
+        lock.withLock {
+            guard storage[pluginID, default: [:]].isEmpty else { return false }
+            storage[pluginID] = entries.filter { !$0.value.isEmpty }
+            return true
+        }
+    }
+
     func snapshot(pluginID: String) -> [String: String] {
         lock.withLock { storage[pluginID] ?? [:] }
     }
@@ -116,6 +150,14 @@ struct PluginSettingsStorage: Sendable {
 
     init(pluginsDirectory: URL) {
         self.pluginsDirectory = pluginsDirectory
+    }
+
+    static func stageImportedSettings(_ settings: [String: String], in folder: URL) throws {
+        guard !settings.isEmpty else { return }
+        let data = try JSONEncoder().encode(settings)
+        guard settings.allSatisfy({ validKey($0.key) && $0.value.utf8.count <= maxValueBytes }),
+              data.count <= maxFileBytes else { throw PluginError.oversized }
+        try data.write(to: folder.appending(path: fileName), options: .withoutOverwriting)
     }
 
     func readSetting(pluginID: String, key: String) -> String? {

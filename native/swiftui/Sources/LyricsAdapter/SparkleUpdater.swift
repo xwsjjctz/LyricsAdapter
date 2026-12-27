@@ -73,9 +73,9 @@ struct SparkleConfiguration: Equatable, Sendable {
         }
     }
 
-    /// Mirrors `NativeUpdates`'s prerelease channel policy (`0.*` or `-` in version).
+    /// Both update paths follow previews for 0.x and SemVer prereleases.
     static func allowsPrerelease(for version: String) -> Bool {
-        version.hasPrefix("0.") || version.contains("-")
+        version.hasPrefix("0.") || NativeUpdateVersion(version)?.isPrerelease == true
     }
 }
 

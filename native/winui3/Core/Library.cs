@@ -9,6 +9,7 @@ public record Song(string Id, string FilePath, string Title, string Artist, stri
     string? Cover = null, Origin Source = Origin.Local)
 {
     public string? CaptionFile { get; init; }
+    public AudioInfo? Audio { get; init; }
     public int AdvanceMs { get; init; }
     public long Size { get; init; }
     public long Modified { get; init; }

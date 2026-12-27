@@ -142,13 +142,16 @@ final class PlaybackTests: XCTestCase {
         player.seek(3.75)
         XCTAssertEqual(player.clock.time, 3.75, accuracy: 0.01)
         player.seek(8.5)
+        XCTAssertFalse(player.clock.lastSeekWasLyricTap)
         XCTAssertEqual(player.clock.time, 8.5, accuracy: 0.01)
         if let first = player.lyrics.first,
            let future = player.lyrics.first(where: { $0.time > first.time + 6 && $0.time < track.duration - 1 }) {
             player.focus = true
             player.seekLyric(future)
+            XCTAssertTrue(player.clock.lastSeekWasLyricTap)
             try await waitUntil { player.clock.time > future.time + 0.05 }
             player.seekLyric(first)
+            XCTAssertTrue(player.clock.lastSeekWasLyricTap)
             XCTAssertEqual(player.clock.time, first.time, accuracy: 0.01)
             XCTAssertTrue(player.playing)
             player.focus = false

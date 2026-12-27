@@ -146,6 +146,7 @@ struct CollectionHeading: View {
                     // Warm all thumbnails so restoring a hidden playlist also restores its menu icon.
                     for shelf in player.catalog.shelves {
                         guard !Task.isCancelled else { return }
+                        if player.catalog.importedCover(shelf) != nil { continue }
                         if case let .provider(id) = shelf, let url = player.catalog.providers[id]?.info.coverURL {
                             _ = await Artwork.shared.cover(url)
                         } else if let track = player.catalog.tracks(shelf).first {
@@ -393,6 +394,7 @@ struct ShelfArtwork: View {
         ?? NSApplication.shared.applicationIconImage ?? NSImage()
 
     static func menuImage(_ shelf: Shelf, catalog: Catalog) -> NSImage {
+        if let cover = catalog.importedCover(shelf) { return NSImage(cgImage: cover, size: .zero) }
         if case let .provider(id) = shelf, let url = catalog.providers[id]?.info.coverURL,
            let image = Artwork.shared.cachedCover(url) {
             return NSImage(cgImage: image, size: .zero)
@@ -405,7 +407,9 @@ struct ShelfArtwork: View {
     }
 
     var body: some View {
-        if case let .provider(id) = shelf, let url = player.catalog.providers[id]?.info.coverURL {
+        if let cover = player.catalog.importedCover(shelf) {
+            Image(decorative: cover, scale: 1).resizable().scaledToFill()
+        } else if case let .provider(id) = shelf, let url = player.catalog.providers[id]?.info.coverURL {
             RemoteCover(url: url)
         } else if let first = player.catalog.tracks(shelf).first {
             Cover(track: first, pixels: 128)
