@@ -23,8 +23,29 @@ function Wait-UpgradeStep([string]$Description, [scriptblock]$Ready) {
         if (& $Ready) { return }
         Start-Sleep -Milliseconds 500
     } while ([datetime]::UtcNow -lt $deadline)
-    Get-Process LyricsAdapter -ErrorAction SilentlyContinue | Select-Object Id,Path,MainWindowTitle
+    Get-Process LyricsAdapter -ErrorAction SilentlyContinue | Format-Table Id,Path,MainWindowTitle | Out-Host
+    foreach ($path in "$profile/diagnostics.log","$desktop/velopack.log") {
+        if (Test-Path $path) { Get-Content $path -Tail 12 | Out-Host }
+    }
     throw "Timed out waiting for $Description"
+}
+
+# The player is the interactive subject of this test. Hiding its first window
+# prevents CloseMainWindow from delivering WM_CLOSE and flushing renderer state.
+function Open-TestPlayer([string]$Argument = '') {
+    $start = [Diagnostics.ProcessStartInfo]::new($player)
+    $start.WorkingDirectory = $legacy
+    if ($Argument) { $start.ArgumentList.Add($Argument) }
+    return [Diagnostics.Process]::Start($start)
+}
+
+function Close-TestPlayer([Diagnostics.Process]$PlayerProcess) {
+    Wait-UpgradeStep 'player window ready for normal close' {
+        $PlayerProcess.Refresh()
+        if ($PlayerProcess.HasExited) { throw "Unexpected early exit: $($PlayerProcess.ExitCode)" }
+        $PlayerProcess.MainWindowHandle -ne 0 -and $PlayerProcess.CloseMainWindow()
+    }
+    if (!$PlayerProcess.WaitForExit(30000)) { throw 'Player did not exit cleanly after WM_CLOSE.' }
 }
 
 $install = Start-Process -FilePath "$env:RUNNER_TEMP/LyricsAdapter-Setup-$Previous.exe" -ArgumentList '/S','/currentuser',"/D=$legacy" -WindowStyle Hidden -PassThru -Wait
@@ -38,14 +59,13 @@ try {
     $port = [int](Get-Content $portFile -Raw)
     @("provider: generic", "url: http://127.0.0.1:$port/", 'updaterCacheDirName: LyricsAdapter-Smoke') |
         Set-Content "$legacy/resources/app-update.yml" -Encoding ascii
-    $old = Start-Process -FilePath $player -PassThru -WindowStyle Hidden
+    $old = Open-TestPlayer
     $file = "LyricsAdapter-Setup-$version.exe"
     Wait-UpgradeStep 'Electron automatic download' { Test-Path "$cache/pending/update-info.json" }
     if ((Get-FileHash "$cache/pending/$file").Hash -ne (Get-FileHash "release/$file").Hash) {
         throw 'Electron downloaded an unexpected installer.'
     }
-    $old.Refresh()
-    if (!$old.CloseMainWindow() -or !$old.WaitForExit(30000)) { throw 'Electron did not exit cleanly.' }
+    Close-TestPlayer $old
     Wait-UpgradeStep 'NSIS update on exit' {
         (Test-Path "$legacy/resources/transition/manifest.json") -and (Test-Path $player) -and
             (Get-Item $player).VersionInfo.ProductVersion -in $version,"$version.0"
@@ -58,14 +78,14 @@ if ($LASTEXITCODE) { throw 'Unable to seed the Electron database.' }
 $original = (Get-FileHash "$HOME/.la/state.sqlite3").Hash
 $marker = "$profile/electron-v1.json"
 function Open-ThroughElectron([string]$Step) {
-    $bridge = Start-Process -FilePath $player -PassThru -WindowStyle Hidden
+    $bridge = Open-TestPlayer
     Wait-UpgradeStep "WinUI handoff $Step" { $bridge.HasExited -and (Test-Path $marker) }
     $native = @(Get-Process LyricsAdapter | Where-Object Path -EQ ([IO.Path]::GetFullPath("$desktop/current/LyricsAdapter.exe")))
     if ($bridge.ExitCode -or $native.Count -ne 1 -or !($native[0].MainWindowHandle)) { throw 'Native window did not start.' }
     return $native[0]
 }
 function Close-CheckLibrary([Diagnostics.Process]$Process) {
-    if (!$Process.CloseMainWindow() -or !$Process.WaitForExit(30000)) { throw 'WinUI did not exit cleanly.' }
+    Close-TestPlayer $Process
     if ((Get-FileHash "$HOME/.la/state.sqlite3").Hash -ne $original) { throw 'Changed the original database.' }
     if ((Get-Content $marker -Raw | ConvertFrom-Json).backup -ne $id) { throw 'Repeated migration.' }
     node "$PSScriptRoot/fixture.cjs" verify "$local/LyricsAdapter.Backups/transition-$id/Electron/state.sqlite3"
@@ -109,11 +129,7 @@ if ($Previous -eq '0.7.4') {
 
 # Explicit rollback opens the legacy profile. It must not reopen or overwrite WinUI.
 $nativeHash = (Get-FileHash "$profile/library.sqlite").Hash
-$rollback = Start-Process -FilePath $player -ArgumentList '--electron' -PassThru -WindowStyle Hidden
-Wait-UpgradeStep 'explicit Electron rollback' {
-    $rollback.Refresh()
-    !$rollback.HasExited -and $rollback.MainWindowHandle -ne 0
-}
-if (!$rollback.CloseMainWindow() -or !$rollback.WaitForExit(30000)) { throw 'Rollback did not exit cleanly.' }
+$rollback = Open-TestPlayer '--electron'
+Close-TestPlayer $rollback
 if ((Get-FileHash "$profile/library.sqlite").Hash -ne $nativeHash) { throw 'Rollback changed WinUI data.' }
 Write-Host 'Explicit Electron rollback preserved the native database.'
