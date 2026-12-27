@@ -24,6 +24,8 @@ function Wait-UpgradeStep([string]$Description, [scriptblock]$Ready) {
         Start-Sleep -Milliseconds 500
     } while ([datetime]::UtcNow -lt $deadline)
     Get-Process LyricsAdapter -ErrorAction SilentlyContinue | Format-Table Id,Path,MainWindowTitle | Out-Host
+    # Release inherited log handles if a modal warning is holding the VM open.
+    Get-Process LyricsAdapter -ErrorAction SilentlyContinue | Where-Object Path -eq $player | Stop-Process -Force
     foreach ($path in "$profile/diagnostics.log","$desktop/Velopack.log","$desktop/packages/Velopack.log") {
         if (Test-Path $path) { Get-Content $path -Tail 12 | Out-Host }
     }
@@ -39,6 +41,12 @@ function Open-TestPlayer([string]$Argument = '') {
     $start.WorkingDirectory = $legacy
     $start.ArgumentList.Add('--enable-logging=file')
     $start.ArgumentList.Add("--log-file=$env:RUNNER_TEMP\electron-smoke.log")
+    if ($Previous -eq '0.7.3') {
+        $start.ArgumentList.Add('--disable-webgl')
+        $start.ArgumentList.Add('--disable-accelerated-2d-canvas')
+    } else {
+        $start.ArgumentList.Add('--disable-audio-output')
+    }
     if ($Argument) { $start.ArgumentList.Add($Argument) }
     return [Diagnostics.Process]::Start($start)
 }
@@ -52,7 +60,6 @@ function Close-TestPlayer([Diagnostics.Process]$PlayerProcess) {
     if (!$PlayerProcess.WaitForExit(30000)) { throw 'Player did not exit cleanly after WM_CLOSE.' }
 }
 
-Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStopTrace WHERE ProcessName='LyricsAdapter.exe'" -SourceIdentifier UpgradeExit | Out-Null
 $install = Start-Process -FilePath "$env:RUNNER_TEMP/LyricsAdapter-Setup-$Previous.exe" -ArgumentList '/S','/currentuser',"/D=$legacy" -WindowStyle Hidden -PassThru -Wait
 if ($install.ExitCode) { throw "NSIS failed with $($install.ExitCode)" }
 $player = "$legacy/LyricsAdapter.exe"
@@ -67,6 +74,22 @@ try {
     node "$PSScriptRoot/fixture.cjs" seed
     if ($LASTEXITCODE) { throw 'Unable to seed the legacy library.' }
     $old = Open-TestPlayer
+    $children = @{}
+    $until = [datetime]::UtcNow.AddSeconds(3)
+    while ([datetime]::UtcNow -lt $until) {
+        foreach ($child in Get-Process LyricsAdapter -ErrorAction SilentlyContinue) {
+            if (!$children.ContainsKey($child.Id) -and !$child.HasExited) {
+                try {
+                    [void]$child.Handle
+                    $children[$child.Id] = $child
+                } catch {}
+            }
+        }
+        Start-Sleep -Milliseconds 25
+    }
+    foreach ($child in $children.Values) {
+        if ($child.HasExited) { Write-Host ('Player process {0} exited with 0x{1:X8}' -f $child.Id, $child.ExitCode) }
+    }
     $file = "LyricsAdapter-Setup-$version.exe"
     Wait-UpgradeStep 'Electron automatic download' { Test-Path "$cache/pending/update-info.json" }
     if ((Get-FileHash "$cache/pending/$file").Hash -ne (Get-FileHash "release/$file").Hash) {
@@ -75,11 +98,6 @@ try {
     node "$PSScriptRoot/fixture.cjs" legacy
     if ($LASTEXITCODE) { throw 'The old player did not load the fixture.' }
     Close-TestPlayer $old
-    Get-Event -SourceIdentifier UpgradeExit -ErrorAction SilentlyContinue | ForEach-Object {
-        $exit = $_.SourceEventArgs.NewEvent
-        if ($exit.ExitStatus) { Write-Host ('Player process {0} exited with 0x{1:X8}' -f $exit.ProcessID, $exit.ExitStatus) }
-    }
-    Unregister-Event -SourceIdentifier UpgradeExit
     Wait-UpgradeStep 'NSIS update on exit' {
         (Test-Path "$legacy/resources/transition/manifest.json") -and (Test-Path $player) -and
             (Get-Item $player).VersionInfo.ProductVersion -in $version,"$version.0"
