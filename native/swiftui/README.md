@@ -52,9 +52,15 @@ QQ 音乐和网易云音乐可从「登录 / Cookie」入口扫码或验证 Cook
 
 在「设置 → 通用」查看版本和检查更新。签名发布包通过 Sparkle 自动检查更新，也可选择自动下载。0.x 和带预发布后缀的版本接收预发布及正式更新，正式版只接收正式更新。本地临时签名构建通过 GitHub Releases 手动检查。
 
-签名发布需要 GitHub Actions 的 `SPARKLE_PUBLIC_ED_KEY` 和 `SPARKLE_ED_PRIVATE_KEY`。发布流程先构建独立的迁移助手，再把助手 ZIP 的 SHA-256 和 Sparkle 公钥写入主应用。公证后，流程用空数据检查两个签名应用能否通信，并对主应用 ZIP 签名和验签。Release 公开后才更新 `sparkle-feed` 分支上的 `appcast.xml`，首次发布自动创建该分支。清单同时保留两种通道，预发布不依赖 GitHub 的 Latest 标记。
+正式发布在 Apple Silicon Mac 上使用钥匙串中的 Developer ID、公证配置和 Sparkle 私钥。流程先构建独立的迁移助手和 Electron 恢复版，再把两个 ZIP 的 SHA-256 和 Sparkle 公钥写入主应用。公证后，流程用空数据检查迁移通信，对主应用 ZIP 和本次发版清单分别签名并验签。
 
-本机验证正式签名和公证时，可设置 `APPLE_KEYCHAIN_PROFILE`、`SPARKLE_KEYCHAIN_ACCOUNT` 和预期的 `SPARKLE_PUBLIC_ED_KEY`，保留私钥在钥匙串中。先在仓库根目录运行 `node scripts/buildMacMigration.cjs`，再运行 `bash native/swiftui/Build.command --release --output-dir ../../release`。两个命令会向 Apple 提交公证并写入本地 `release/`，不会创建 GitHub Release。验证前请另存同名旧产物。
+在干净的仓库根目录运行下列命令。它会向 Apple 提交公证并写入本地 `release/mac-<完整提交 SHA>/`，不会创建 GitHub Release。
+
+```bash
+npm run release:mac
+```
+
+同一批次的七个文件和 `mac-release.json` 一起上传到草稿。GitHub Actions 构建 Windows 并统一发布后，才更新 `sparkle-feed` 分支上的 `appcast.xml`。清单同时保留两种通道，预发布不依赖 GitHub 的 Latest 标记。钥匙串配置、上传和失败处理见[发布流程](../../docs/DEBUGGING.md#构建与发布边界)。
 
 ## 歌词和数据
 
@@ -66,13 +72,17 @@ M4A 通过 AVFoundation 读取 iTunes 标签、内嵌封面和歌词，支持 AA
 
 ### 首次迁移
 
-已有 `library.sqlite` 时直接使用该库。首次创建数据库时，按以下顺序尝试恢复数据。
+已有 `library.sqlite` 时保留该库的曲序、编辑、偏好、歌单和播放位置。首次创建数据库时，按以下顺序尝试恢复数据。
 
 1. 同目录的 `session.json`。
 2. 旧版 `~/Library/Application Support/LyricsAdapterSwiftUIDemo/session.json`。
 3. 没有上述存档时，以只读方式从 Electron 的 `~/.la/state.sqlite3` 导入本地曲目引用、部分偏好和播放进度。
 
+已有原生存档时，首次读到 Electron 曲库会按标准化文件路径去重，只在末尾补入缺失曲目。曲目和导入记录一起提交，写入失败时回滚并在下次启动重试。导入成功后，手动移除的歌曲不会再从旧库恢复。
+
 迁移不会改写 Electron 数据或复制音乐文件。两个版本之后独立保存。旧版原生存档损坏或无法解码时，应用会提示并停止保存，保留原有文件。远程播放后重启会恢复上次本地位置并保持暂停。
+
+正式版成功加载曲库后，会核对旧更新器 `~/Library/Caches/lyrics-adapter-updater` 中的下载记录、版本和 SHA-512，清除已安装版本及更早版本的匹配 ZIP 和相关下载记录。下载目录、手动安装包和旧版用户资料均保留。账户导入使用的签名助手会在处理结束后清理。
 
 ### 从 Electron 导入账户和插件
 
@@ -80,7 +90,14 @@ M4A 通过 AVFoundation 读取 iTunes 标签、内嵌封面和歌词，支持 AA
 
 - 导入 WebDAV、Google Drive 配置和授权，以及兼容插件的代码、设置和登录信息。密码、令牌及插件凭据保存在本机钥匙串。已有账户、同 ID 插件和未绑定到已安装插件的凭据都会跳过。
 - 导入的插件默认停用。信任所列插件时可选择「保留原启用状态」。有失败项时可在菜单重试，原数据仍在。
-- 仅为新导入的账户恢复可用的云端曲目引用，保留当前播放队列。远端列表只在本次会话中恢复，认证头和临时链接不会写入曲库。重启后可在「设置 → 云端」重新连接或同步。
+- 新导入的插件会保留在线曲目、歌单播放队列、歌单名称、隐藏状态和本地自定义封面。只有启用并登录相应来源后才能重新获取服务端歌单内容。卸载插件会删除附属的队列和封面。临时播放链接和认证头不会写入曲库。
+- 从 Electron 首次创建原生曲库时，自动导入可恢复远程选中项和进度，保持暂停。手动导入和已有原生库保留当前播放。云端文件仅为新导入的账户恢复，在下次启动后可从「设置 → 云端」重新连接或同步。
+
+### 恢复 Electron
+
+旧版安装器完成替换时会调用新版的原生启动程序。若播放器在确认启动前退出、曲库无法读取或合并失败，或 60 秒内没有确认，启动程序会询问是否恢复 Electron。也可以在正式版的 LyricsAdapter 菜单选择「恢复 Electron 播放器…」。
+
+确认后会联网下载本次发布对应的已公证 Electron 恢复版，校验文件摘要、签名团队、标识和版本。播放器正常退出后才会原地交换程序。若恢复版无法启动，会尝试换回 SwiftUI。网络不可用、应用目录不可写或播放器没有退出时，不会强制覆盖。两个版本保留各自的存档。恢复版关闭自动更新，可在问题解决后手动升级。
 
 ## 验证
 

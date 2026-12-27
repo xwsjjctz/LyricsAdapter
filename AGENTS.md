@@ -76,5 +76,6 @@ installed app.** Stop only unneeded processes you started for this task.
   `.codegraph/` untracked.
 - Release only on explicit request. Review [release.yml](.github/workflows/release.yml),
   bump `package.json` and the lockfile, commit and push the branch, then complete
-  [verification](#verification) before `gh workflow run release.yml --ref <branch>`.
+  [verification](#verification). Follow the [local signing and draft workflow](docs/DEBUGGING.md#构建与发布边界)
+  before `gh workflow run release.yml --ref <branch> -f draft_id=<id>`.
   Never push `v*` tags. GitHub creates the tag on publication.

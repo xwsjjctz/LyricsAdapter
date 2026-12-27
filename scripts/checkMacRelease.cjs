@@ -65,7 +65,7 @@ function beforePack(context) {
   const options = context.packager.platformSpecificBuildOptions;
   const isLocalDirectory = context.targets.length === 0;
   const unsigned = options.forceCodeSigning === false && options.notarize === false;
-  // The release workflow opts in to an unsigned DMG while no Developer ID credentials exist.
+  // Only explicit local Electron development commands opt in to an unsigned build.
   if (unsigned && (isLocalDirectory || process.env.LYRICSADAPTER_UNSIGNED_MAC === '1')) return;
   if (options.forceCodeSigning !== true || options.hardenedRuntime !== true || options.notarize !== true) {
     throw new Error('macOS distribution requires forceCodeSigning, hardenedRuntime and notarize.');

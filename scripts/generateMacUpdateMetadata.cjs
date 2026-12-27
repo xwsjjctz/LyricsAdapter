@@ -3,8 +3,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, createPrivateKey, createPublicKey, sign, verify } = require('node:crypto');
-const { dump } = require('js-yaml');
-const { buildBlockMap } = require('app-builder-lib/out/targets/blockmap/blockmap');
 
 const REPOSITORY = 'xwsjjctz/LyricsAdapter';
 const MINIMUM_MACOS_VERSION = '15.0';
@@ -115,19 +113,10 @@ async function generateMacUpdateMetadata({
 
   const zipBytes = fs.readFileSync(zipPath);
   const edSignature = archiveSignature || signSparkleEd25519(zipBytes, edPrivateKey);
-  if (!/^[A-Za-z0-9+/]{86}==$/.test(edSignature)) throw new Error('Invalid Sparkle signature');
-  const raw = Buffer.from((edPublicKey || '').trim(), 'base64');
-  if (raw.length !== 32 || raw.toString('base64') !== edPublicKey) {
-    throw new Error('Missing or invalid SPARKLE_PUBLIC_ED_KEY');
-  }
-  const publicKey = createPublicKey({
-    key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]),
-    format: 'der', type: 'spki',
-  });
-  if (!verify(null, zipBytes, publicKey, Buffer.from(edSignature, 'base64'))) {
-    throw new Error('Sparkle signing keys do not match');
-  }
+  verifySparkleSignature(zipBytes, edSignature, edPublicKey);
 
+  const { dump } = require('js-yaml');
+  const { buildBlockMap } = require('app-builder-lib/out/targets/blockmap/blockmap');
   const blockMapPath = `${zipPath}.blockmap`;
   const zipMeta = await buildBlockMap(zipPath, 'gzip', blockMapPath);
   const dmgMeta = sha512Of(dmgPath);
@@ -173,7 +162,23 @@ async function generateMacUpdateMetadata({
   };
 }
 
+function verifySparkleSignature(bytes, signature, edPublicKey) {
+  if (!/^[A-Za-z0-9+/]{86}==$/.test(signature)) throw new Error('Invalid Sparkle signature');
+  const raw = Buffer.from((edPublicKey || '').trim(), 'base64');
+  if (raw.length !== 32 || raw.toString('base64') !== edPublicKey) {
+    throw new Error('Missing or invalid SPARKLE_PUBLIC_ED_KEY');
+  }
+  const publicKey = createPublicKey({
+    key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]),
+    format: 'der', type: 'spki',
+  });
+  if (!verify(null, bytes, publicKey, Buffer.from(signature, 'base64'))) {
+    throw new Error('Sparkle signing keys do not match');
+  }
+}
+
 module.exports = {
+  verifySparkleSignature,
   generateMacUpdateMetadata,
   signSparkleEd25519,
   buildAppcastXml,

@@ -43,6 +43,7 @@ function verifyReleaseArtifacts(directory, platform) {
   for (const extension of requiredExtensions) {
     if (!extensions.has(extension)) throw new Error(`${metadataFile}: missing ${extension} artifact.`);
   }
+  return metadata;
 }
 
 module.exports = { verifyReleaseArtifacts };

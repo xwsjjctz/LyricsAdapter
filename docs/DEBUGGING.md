@@ -194,62 +194,48 @@ npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
 在 `Path to App Store Connect API private key` 提示处直接回车，按提示输入开发者账号、
 [Team ID](https://developer.apple.com/help/glossary/team-id/) 和
 [App 专用密码](https://support.apple.com/zh-cn/102654)。已有其他名称的配置时，
-可直接运行 `APPLE_KEYCHAIN_PROFILE=配置名 npm run electron:build:mac`。
+可直接运行 `APPLE_KEYCHAIN_PROFILE=配置名 npm run release:mac`。
 
-此后运行 `npm run electron:build:mac` 即可。预检通过 `notarytool history` 验证配置，
-不打印公证历史。若使用自定义钥匙串，设置 `APPLE_KEYCHAIN` 指向公证配置所在的钥匙串。
-签名默认使用本机证书，也可提供下表中的两项 CSC 变量。公证凭证按 Apple ID、
-App Store Connect 团队 API 密钥（`APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`）、
-钥匙串配置的顺序选择。显式提供的证书或凭证组需完整。
-
-### GitHub Actions 配置
-
-创建 **Developer ID Application** 证书，在钥匙串中导出包含私钥的 `.p12`，设置导出密码。
-当前流程使用 Apple 账号、App 专用密码和 Team ID 向苹果公证，不使用账号登录密码。
-在 GitHub 仓库的 Actions Secrets 中配置以下五项；本机构建时使用同名环境变量：
-
-| Secret / 环境变量 | 内容 |
-| --- | --- |
-| `CSC_LINK` | `.p12` 的 Base64 内容；本机也可使用证书文件绝对路径 |
-| `CSC_KEY_PASSWORD` | `.p12` 导出密码 |
-| `APPLE_ID` | Apple 账号邮箱 |
-| `APPLE_APP_SPECIFIC_PASSWORD` | Apple 账号生成的 App 专用密码 |
-| `APPLE_TEAM_ID` | 开发者团队 ID |
-
-证书、私钥和密码不要写进源码或提交到 Git。`.p12`、`.p8` 已加入忽略规则。
-GitHub Actions 仍使用上表五项 Secrets，本机无法直接复用这些 Secrets。
+运行 `node scripts/checkMacRelease.cjs` 检查签名身份和公证配置。预检只检查公证历史能否访问，不输出历史内容。
+`APPLE_KEYCHAIN_PROFILE` 默认为 `LyricsAdapter`，如需自定义钥匙串可设置 `APPLE_KEYCHAIN`。
+`SPARKLE_KEYCHAIN_ACCOUNT` 默认为 `com.lyricsadapter.app.sparkle.xwsjjctz`。
+本机使用 Sparkle 的 `sign_update` 直接签名，私钥留在钥匙串。仓库中
+[`macReleaseManifest.cjs`](../scripts/macReleaseManifest.cjs) 固定了正式签名包使用的公钥。
+公钥不匹配时请检查钥匙串账户，避免重新生成密钥导致现有客户端无法升级。
 
 ### 构建与发布边界
 
-```bash
-npm run electron:build:mac:dev  # 无需证书，只生成本机调试用 .app，不公证、不启用更新
-npm run electron:build:mac      # 正式签名、提交 Apple 公证、附加票据，生成 DMG + ZIP
-npm run release:verify -- mac  # 检查更新元数据、版本、产物完整性与 SHA-512
-```
+[Release 工作流](../.github/workflows/release.yml) 只接受手动触发。GitHub 不需要 Apple 证书、公证密码、Sparkle 私钥或个人电脑上的运行器。
+Windows 原生签名仍使用 `WIN_SIGN_PFX` 和 `WIN_SIGN_PASSWORD`。普通 PR 的 macOS 检查独立运行。
 
-`electron:build:mac:adhoc` 与 `:dev` 使用相同的临时签名目录构建。普通开发仍用 `npm run electron:dev`。
-项目锁定 electron-builder 26，签名选项位于 `build.mac`；不要直接套用 v27 的 `mac.sign` 配置。
-Hardened Runtime 使用打包工具自带的 Electron 权限配置；原生模块、插件及系统歌词仍需在最终签名包中验收。
+1. 在 Apple Silicon Mac 上使用 `.nvmrc` 指定的 Node、Xcode 和已登录 github.com 的 GitHub CLI。同步更新
+   `package.json` 和 `package-lock.json`，按需准备 `.github/release-notes/v<版本>.md`，提交改动并保持工作区干净。
+2. 运行 `npm run release:mac`。脚本从当前提交导出干净源码，运行 `npm ci`，构建并公证 Electron 恢复版、迁移助手和 SwiftUI。
+   结果写入 `release/mac-<完整提交 SHA>/`，已有目录不会被覆盖。此步可在推送前完成，只有 Apple 公证及依赖下载需要联网。
+   正式文件包括主程序 ZIP、DMG、ZIP blockmap、两个辅助 ZIP、`latest-mac.yml`、`appcast.xml`。
+   `mac-release.json` 用 Sparkle 密钥签署仓库名、版本、通道、提交 SHA、锁文件摘要以及七个文件的名称、大小和 SHA-256。
+3. 获得发版授权后，推送同一分支，完成[发布前检查](../AGENTS.md#verification)。运行 `npm run release:stage`。
+   该命令验证远端同名分支、文件签名和摘要，创建指定提交的 GitHub Release 草稿并上传八个文件，打印草稿 ID 和后续命令。
+   此时不会启动 Actions 或公开版本。不要手动推送 `v*` 标签，也不要在网页直接公开草稿。
+4. 确认草稿版本、说明、提交和预发布状态。**下一步成功后会向用户发布两个平台的更新。**
+   执行上一步打印的命令，或在 Actions → Release 手动选择同一分支并填写数字草稿 ID。
+   命令格式为 `gh workflow run release.yml --ref <分支> -f draft_id=<数字ID>`。
+   首次切换前确认所选远端分支已有新版工作流，默认分支也已注册 Release 工作流。
+5. Ubuntu 校验草稿、签名、版本和提交，Windows 构建 WinUI、Velopack 和 Electron 过渡包。
+   Ubuntu 重新下载并验签 macOS 产物，校验 Windows 安装器和更新文件，上传缺失的 Windows 文件。
+   全部远端摘要一致后才公开原草稿，由 GitHub 创建版本标签。独立的 `feed` 作业从公开版本下载 `appcast.xml`，核对发布前记录的摘要，再合并到 `sparkle-feed`，保留正式和预发布两条通道。
 
-五项凭证都未配置时，发布工作流改用 `npm run electron:build:mac:unsigned` 生成未签名 DMG，
-不上传 ZIP 和 `latest-mac.yml`，Windows 安装包与更新照常发布；只配置了一部分则直接失败。
+**中断处理**
 
-GitHub 正式构建在缺少任一凭证时失败。打包钩子要求签名、公证和 Hardened Runtime，签名后核验 Developer ID、
-整个应用包的签名、公证票据及 Gatekeeper 评估；这些检查通过后才生成分发包。
-更新元数据与文件校验通过后，CI 才上传构建产物。
-
-发布工作流只能手动运行（Actions → Release → Run workflow，或 `gh workflow run release.yml --ref <分支>`），
-构建所选分支的最新提交，版本取自其中的 `package.json`。不要手动推 `v*` 标签：`v<版本>` 由 GitHub
-在 Release 公开时创建，构建期间和构建失败时都不存在，客户端检查更新不会因此 404。
-修改配置或本机构建不会触发发布。只有用户明确要求发布并完成[发布前检查](../AGENTS.md#verification)后才运行工作流。
-该版本的标签或 Release（含草稿）已存在时，工作流第一步即失败；
-GitHub Release 先作为草稿上传全部产物，再公开，不会删除或覆盖已有版本。
-上传失败留下的草稿需核对后另行处理，不能替换已公开版本的文件。
+- 本机上传中断后，同一提交可重跑 `npm run release:stage`。只补齐签名清单匹配的草稿中缺少的文件。空草稿、上传失败占位文件、未知文件和摘要冲突需人工核对，脚本不会删除或覆盖。
+- 分支推进后，不能混用新旧提交。要么从相同提交的远端分支触发，要么为新提交重新构建并核对旧草稿。
+- Windows 构建中断可重跑失败的作业。若最后上传中断，选择重跑失败作业以复用原 Windows 产物。若 Release 已公开且仅更新源推送失败，只重跑 `feed` 作业，无须重新发布。
+- 本地开发仍可运行 `npm run electron:build:mac:dev`。Electron 单独打包、临时签名包和未签名 DMG 都不能用作正式草稿。
 
 ### 首次验收与用户迁移
 
 1. 使用独立测试更新源构建两个递增版本 A、B，保持应用 ID `com.lyricsadapter.app` 和开发者签名身份连续。
-   可通过 electron-builder 的 `publish` 配置覆盖更新源；应用直接读取生成的 `app-update.yml`，代码不再固定 GitHub 地址。
+   Electron 通过 electron-builder 的 `publish` 配置指定测试源。SwiftUI 另行隔离 Sparkle、迁移助手和恢复版的下载地址，避免触及生产更新源。
 2. 浏览器下载 A 的 DMG，安装到“应用程序”。检查正常首次启动、断网启动、菜单栏歌词、元数据读写、插件与登录状态。
 3. 向测试源提供 B 的 DMG、ZIP 及对应更新元数据。在 A 内检查更新，确认设置里更新进度的变化、重启安装和 B 的版本号。
 4. 确认曲库、播放进度、音量、设置、插件与凭证保留；覆盖断网、下载失败、保存失败与重试。
@@ -258,7 +244,7 @@ GitHub Release 先作为草稿上传全部产物，再公开，不会删除或�
 
 0.x 构建继续接收预发布，稳定 1.x 及以后默认只接收正式版，带预发布后缀的构建接收预发布。
 **现有 0.x 用户会接收 GitHub 预发布，不能用同一仓库的 Pre-release 标记隔离内部更新测试。**
-两端都按 blockmap 增量下载，失败自动退回全量：Windows 用 `.exe.blockmap`，macOS 用 `.zip.blockmap`，发布时随安装包/ZIP 一起上传。macOS 与上次应用内更新缓存的 `update.zip` 比对，所以首次安装后的第一次更新仍是全量。正式升级测试必须使用安装包，开发模式或普通 E2E 不等同于签名升级验收。
+Electron 过渡更新支持 blockmap 增量下载，失败自动退回全量。Windows 用 `.exe.blockmap`，macOS 用 `.zip.blockmap`。过渡后分别由 Velopack 和 Sparkle 负责更新。正式升级测试必须使用安装包，开发模式或普通 E2E 不等同于签名升级验收。
 
 官方参考：[Developer ID 证书](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)、
 [electron-builder 26 公证](https://www.electron.build/v26/docs/notarization/)、

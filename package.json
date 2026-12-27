@@ -39,6 +39,8 @@
     "electron:build:mac:unsigned": "npm run native:rebuild:macos-statusbar && npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false LYRICSADAPTER_UNSIGNED_MAC=1 NODE_OPTIONS=--no-deprecation electron-builder --mac dmg --arm64 --publish never -c.mac.forceCodeSigning=false -c.mac.notarize=false -c.mac.hardenedRuntime=false -c.dmg.writeUpdateInfo=false",
     "electron:build:linux": "npm run build && cross-env NODE_OPTIONS=--no-deprecation electron-builder --linux",
     "release:verify": "node scripts/verifyReleaseArtifacts.cjs",
+    "release:mac": "bash scripts/buildMacRelease.sh",
+    "release:stage": "node scripts/releaseDraft.cjs stage",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
