@@ -269,9 +269,28 @@ jobs:
           python -m pip install uv==0.12.3
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm ci --ignore-scripts
+      - name: Prepare Windows desktop media services
+        shell: powershell
+        run: |
+          # Server images may lack the media components present on desktop Windows.
+          if (!(Get-WindowsFeature Server-Media-Foundation).Installed) {
+            Install-WindowsFeature Server-Media-Foundation -ErrorAction Stop
+          }
+          Get-Service AudioEndpointBuilder,Audiosrv | ForEach-Object {
+            if ($_.StartType -eq 'Disabled') { Set-Service -Name $_.Name -StartupType Manual }
+            Start-Service -Name $_.Name
+          }
       - name: Verify installed Electron updates, migrates and hands off to WinUI
         shell: pwsh
-        run: ./native/winui3/Tests/Upgrade/Installed.ps1 -Previous '${{ matrix.previous }}'
+        run: |
+          pwsh -NoProfile -File ./native/winui3/Tests/Upgrade/Installed.ps1 -Previous '${{ matrix.previous }}' 2>&1 |
+            Tee-Object -FilePath "$env:RUNNER_TEMP/upgrade.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (Select-String -Quiet -Path "$env:RUNNER_TEMP/upgrade.log" -Pattern 'Renderer process crashed|Renderer close flush timed out') {
+            Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue |
+              Where-Object Message -Match 'LyricsAdapter.exe' | Select-Object -First 2 -ExpandProperty Message
+            throw 'Electron lost its renderer or did not confirm the final save.'
+          }
 
   draft:
     if: inputs.mode == 'draft' && inputs.verify_run == ''
