@@ -100,7 +100,10 @@ private struct PlayerSettings: View {
                         }
                         AppUpdaterSettingsSection(language: player.language)
                     }
-                    group(.plugins) { PluginSettingsView(language: player.language) }
+                    group(.plugins) {
+                        OnlineQualityPicker()
+                        PluginSettingsView(language: player.language)
+                    }
                     group(.cloud) {
                         CloudSettingsView(state: cloudSettings, language: player.language,
                                           onConnectCloud: player.connectCloud)

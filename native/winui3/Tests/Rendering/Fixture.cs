@@ -23,6 +23,7 @@ internal sealed partial class MainWindow
         fixture.Options.Flow = false;
         fixture.Options.WordSync = !Flag("--lines");
         string file = Path.Combine(AppContext.BaseDirectory, "render-fixture.m4a");
+        var audio = Flag("--m4a") ? Metadata.Read(file).Audio : null;
         int[] starts = [0, 400, 800, 1400, 2500, 5700, 6150, 6600, 7500, 8900, 10000];
         bool cadence = Flag("--cadence");
         bool accents = Flag("--accents");
@@ -74,7 +75,7 @@ internal sealed partial class MainWindow
         {
             string title = Flag("--long-title") ? $"Long scrolling title {i:D2} · ABCDEFGHIJKLMNOPQRSTUVWXYZ" : $"Title {i:D2}";
             fixture.Local.Songs.Add(new($"test-{i}", file, title, "Artist", $"Album {i / 10}", 120,
-                Artwork.Asset(i % 2 == 0 ? "default.webp" : "wall-background.jpg")) { CachedLyrics = captions });
+                Artwork.Asset(i % 2 == 0 ? "default.webp" : "wall-background.jpg")) { CachedLyrics = captions, Audio = audio });
         }
         fixture.Select(fixture.Local, fixture.Local.Songs[4]);
         // A fixed caption clock makes screenshots reproducible, including in

@@ -42,6 +42,7 @@ struct Preferences: Codable {
     var lightAppearance: Bool?
     var shortcuts: ShortcutPreferences?
     var language: AppLanguage?
+    var onlineQuality: PluginQuality?
     var hiddenPlaylists: Set<Shelf>?
 }
 
@@ -131,6 +132,14 @@ enum Panel {
     private var filters: [Shelf: GroupFilter] = [:]
     private var captionChoices: [Track.ID: CaptionChoice] = [:]
     private(set) var captionSource = ""
+    private(set) var m4aAudio: M4AAudio?
+    var audioQuality: String {
+        guard let audio = m4aAudio else { return "" }
+        if audio.codec == "ALAC", L10n.resolvedLanguage(for: language) == .zhHans {
+            return audio.rate > 48_000 ? "高解析度无损" : "无损"
+        }
+        return audio.quality
+    }
     var selecting = false
     var selection: Set<Track.ID> = []
     var pendingRemoval: Set<Track.ID> = []
@@ -487,6 +496,10 @@ enum Panel {
     // Like streamProtocol.ts, retry missing 320kbps links at 128kbps then M4A.
     // Never fall back on cancellation, denied access or an invalid response.
     private func playbackRequest(_ resolve: RemoteSong.Resolver) async throws -> StreamRequest {
+        if let quality = preferences.onlineQuality, quality != .k320, current?.library == .online {
+            try Task.checkCancellation()
+            return try await resolve(quality)
+        }
         for quality: PluginQuality in [.k320, .k128] {
             try Task.checkCancellation()
             do { return try await resolve(quality) }
@@ -517,6 +530,16 @@ enum Panel {
         }
     }
 
+    private func updateStreamTrack(_ track: Track) {
+        current = track
+        streamQueue.update(track)
+        if var list = catalog.remoteList(for: active.shelf), list.resolver(for: track) != nil {
+            list.update(track)
+            catalog.replace(list, for: active.shelf)
+        }
+        syncSystem()
+    }
+
     private func handle(_ event: StreamPlayback.Event, from transport: StreamPlayback) {
         switch event {
         case .ready:
@@ -534,15 +557,26 @@ enum Panel {
             }
         case .duration(let seconds):
             guard let item = current, abs(item.duration - seconds) > 0.001 else { return }
-            let timed = Track(url: item.url, title: item.title, artist: item.artist, album: item.album,
-                              duration: seconds, artworkURL: item.artworkURL)
-            current = timed
-            streamQueue.update(timed)
-            if var list = catalog.remoteList(for: active.shelf), list.resolver(for: timed) != nil {
-                list.update(timed)
-                catalog.replace(list, for: active.shelf)
+            updateStreamTrack(Track(url: item.url, title: item.title, artist: item.artist, album: item.album,
+                                    duration: seconds, artworkURL: item.artworkURL, embeddedCover: item.embeddedCover))
+        case .metadata(let movie):
+            guard let item = current else { return }
+            m4aAudio = movie.audio
+            let tags = movie.audio.tags
+            let cover = movie.cover.map { Artwork.shared.remember($0) } ?? item.embeddedCover
+            let enriched = Track(url: item.url,
+                title: item.library == .cloud || item.title.isEmpty ? (tags["TITLE"] ?? item.title) : item.title,
+                artist: item.artist.isEmpty ? (tags["ARTIST"] ?? tags["ALBUMARTIST"] ?? "") : item.artist,
+                album: item.album.isEmpty ? (tags["ALBUM"] ?? "") : item.album,
+                duration: item.duration, artworkURL: item.artworkURL, embeddedCover: cover)
+            if enriched != item { updateStreamTrack(enriched) }
+            if !movie.lyrics.isEmpty {
+                Task { [weak self, weak transport, fields = movie.lyrics] in
+                    let result = await CaptionFile.online(fields, duration: item.duration)
+                    guard let self, let transport, self.stream === transport else { return }
+                    self.publishCaptions(result, embedded: true)
+                }
             }
-            syncSystem()
         case .finished:
             guard playWhenReady else { return }
             stopClock()
@@ -841,13 +875,25 @@ enum Panel {
                 guard !Task.isCancelled else { return }
                 result = await CaptionFile.online(fields, duration: current?.duration ?? 0)
             } else {
-                result = await CaptionFile.prepared(for: track, preferred: preferred)
+                let local = await CaptionFile.prepared(for: track, preferred: preferred)
+                guard !Task.isCancelled, current?.id == track.id else { return }
+                m4aAudio = local.audio
+                result = (local.source, local.lines)
             }
             guard !Task.isCancelled, current?.id == track.id else { return }
-            lyrics = result.lines
-            captionSource = result.source
-            updateTime(clock.time, discontinuity: true)
+            publishCaptions(result, embedded: false)
         }
+    }
+
+    // Either request can finish first. On ties prefer the provider / sidecar.
+    private func publishCaptions(_ result: (source: String, lines: [LyricLine]), embedded: Bool) {
+        if current?.url.isFileURL == false {
+            let next = CaptionFile.rank(result.lines), previous = CaptionFile.rank(lyrics)
+            guard next > previous || (next == previous && !embedded) else { return }
+        }
+        lyrics = result.lines
+        captionSource = embedded && result.source == "在线歌词" ? "内嵌歌词" : result.source
+        updateTime(clock.time, discontinuity: true)
     }
 
     private func load(_ track: Track?, at time: Double, autoplay: Bool) {
@@ -863,6 +909,7 @@ enum Panel {
         }
         stopClock()
         current = track
+        m4aAudio = nil
         lyrics = []
         captionSource = ""
         updateTime(time, discontinuity: true)

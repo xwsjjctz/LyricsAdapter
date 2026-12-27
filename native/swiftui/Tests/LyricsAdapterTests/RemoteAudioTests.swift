@@ -25,6 +25,9 @@ private final class RemoteAudioProtocol: URLProtocol {
         var fields = ["Content-Type": "audio/mpeg"]
         var status = 200
         switch url.lastPathComponent {
+        case "whole.m4a":
+            data = Data([0,0,0,12]) + Data("ftypM4A ".utf8)
+            fields["Content-Length"] = String(data.count)
         case "redirect":
             let target = URL(string: "https://cdn.invalid/ok")!
             let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1",
@@ -100,6 +103,31 @@ final class RemoteAudioTests: XCTestCase {
             remote.cancel()
             remote.cancel()
             XCTAssertNil(remote.player.currentItem)
+        }
+    }
+
+    func testOnlyFirstPlaybackRangeCanSpool() async throws {
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        for start: Int64 in [0, 8] {
+            var spool: M4ASpool?
+            let result: Result<RemoteAudioResponse, Error> = await withCheckedContinuation { continuation in
+                do {
+                    let task = try source("whole.m4a").task(in: session, range: start..<16, onWholeFile: {
+                        spool = try M4ASpool(length: $0)
+                    }) { bytes, _, _ in
+                        try spool?.append(bytes)
+                    } completion: { _, result in continuation.resume(returning: result) }
+                    task.resume()
+                } catch { continuation.resume(returning: .failure(error)) }
+            }
+            if start == 0 {
+                XCTAssertEqual(try result.get().length, 12)
+                XCTAssertEqual(try spool?.read(at: 4, before: 8), Data("ftyp".utf8))
+            } else {
+                XCTAssertThrowsError(try result.get())
+                XCTAssertNil(spool)
+            }
         }
     }
 

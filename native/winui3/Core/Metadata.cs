@@ -18,7 +18,7 @@ public static class Metadata
     public static bool NeedsRepair(Song song) => song.Source == Origin.Local &&
         (song.Duration <= 0 || MissingArtist(song) || !File.Exists(song.Cover) ||
          Path.GetExtension(song.FilePath).Equals(".m4a", StringComparison.OrdinalIgnoreCase)
-            && (MissingTitle(song) || MissingAlbum(song)));
+            && (song.Audio == null || MissingTitle(song) || MissingAlbum(song)));
 
     private static ATL.Track Open(string file) => new(file, new ATL.ReadWriteOptions
     { ReadAllMetaFrames = true, LoadPicturesOnDemand = true, UseFileNameWhenNoTitle = false });
@@ -28,6 +28,19 @@ public static class Metadata
         var info = new FileInfo(file);
         var time = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds();
         var meta = Open(file);
+        AudioInfo? audio = existing?.Audio;
+        if (Path.GetExtension(file).Equals(".m4a", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                using var input = File.OpenRead(file);
+                var parsed = M4AMetadata.Read(input, 0, lyrics: false).Audio;
+                if (audio == null || (audio with { Tags = parsed.Tags }) != parsed ||
+                    audio.Tags.Count != parsed.Tags.Count || parsed.Tags.Any(t => audio.Tags.GetValueOrDefault(t.Key) != t.Value))
+                    audio = parsed;
+            }
+            catch (IOException ex) { Paths.Log("M4A metadata", ex); }
+        }
         if (meta.DurationMs <= 0 && existing == null) throw new InvalidDataException("Audio");
         string? cover = existing?.Cover;
         if (!File.Exists(cover) && meta.EmbeddedPictures.FirstOrDefault()?.PictureData is { Length: > 0 and < 33554432 } bytes)
@@ -35,12 +48,14 @@ public static class Metadata
         // Keep the imported identity, playback history and lyric choices.
         var song = existing ?? new Song("local:" + Guid.NewGuid().ToString("N"), file,
             Path.GetFileNameWithoutExtension(file), "", "", 0);
+        string Label(string primary, string key, string fallback) => !string.IsNullOrWhiteSpace(primary)
+            ? primary : audio?.Tags.GetValueOrDefault(key) ?? fallback;
         return song with
         {
-            FilePath = file, Cover = cover, Size = info.Length, Modified = time,
-            Title = MissingTitle(song) && !string.IsNullOrWhiteSpace(meta.Title) ? meta.Title : song.Title,
-            Artist = MissingArtist(song) && !string.IsNullOrWhiteSpace(meta.Artist) ? meta.Artist : song.Artist,
-            Album = MissingAlbum(song) && !string.IsNullOrWhiteSpace(meta.Album) ? meta.Album : song.Album,
+            FilePath = file, Cover = cover, Size = info.Length, Modified = time, Audio = audio,
+            Title = MissingTitle(song) ? Label(meta.Title, "TITLE", song.Title) : song.Title,
+            Artist = MissingArtist(song) ? Label(meta.Artist, "ARTIST", audio?.Tags.GetValueOrDefault("ALBUMARTIST") ?? song.Artist) : song.Artist,
+            Album = MissingAlbum(song) ? Label(meta.Album, "ALBUM", song.Album) : song.Album,
             Duration = meta.DurationMs > 0 ? meta.DurationMs / 1000d : song.Duration
         };
     }
@@ -71,7 +86,8 @@ public static class Metadata
         {
             try
             {
-                if (M4ALyrics.Read(song) is { } embedded)
+                using var input = File.OpenRead(song.FilePath);
+                if (M4AMetadata.Read(input, song.Duration).Captions is { Lines.Length: > 0 } embedded)
                 {
                     if (embedded.Lines.Any(l => !l.Estimated)) return embedded;
                     plain = embedded;

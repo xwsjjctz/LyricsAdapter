@@ -63,7 +63,11 @@ npm ci
 
 切换要求 Windows 10 版本 2004（内部版本 19041）或更高，旧系统继续使用 Electron。发布前 [VerifyTransition.ps1](VerifyTransition.ps1) 核对过渡包内的安装器与原生安装器，以及迁移清单与完整更新包内的每个应用文件。任务栏歌词在没有历史开关记录时默认开启，组件异常退出会自动重试。
 
-在 Windows 上用 `dotnet run --project native/winui3/Tests/Migration -- --preview` 验证隔离迁移、冲突恢复及歌词时序。安装 FFmpeg 后，用 `dotnet run --project native/winui3/Tests/M4A -- --preview` 生成临时样本并验证系统播放与跳转。
+在 Windows 上用 `dotnet run --project native/winui3/Tests/Migration -- --preview` 验证隔离迁移、冲突恢复及歌词时序。安装 FFmpeg 后，用 `dotnet run --project native/winui3/Tests/M4A -- --preview` 生成临时样本，验证系统播放、跳转、歌词、标签存储和本机回环分段读取。
+
+右键 M4A 曲目打开“音频信息”，可以查看编码、音质、采样率、位深、声道和文件内已有的 Apple 曲目、艺人、专辑 ID 与 ISRC。ALAC 采样率高于 48 kHz 时标记为高解析度无损。支持内嵌 TTML、增强 LRC、QRC 和 YRC。M4A 标签只读。
+
+WebDAV、Google Drive 和在线插件播放时会检查文件头。支持分段读取时可跳过音频正文，读取文件尾部的元数据。远程元数据块上限为 8 MiB。若服务器忽略首次分段请求，播放器会先写入临时文件再播放，上限为 512 MiB，关闭音源时释放。受保护的 Apple Music 订阅缓存不在支持范围内。
 
 签名可选。在 GitHub Actions 中同时配置 `WIN_SIGN_PFX`（Base64 编码的 PFX）和 `WIN_SIGN_PASSWORD`，由临时 Windows 构建机导入证书并使用 [Velopack 的 Windows 签名选项](https://docs.velopack.io/packaging/signing)。只设置其中一项会中止打包。两项均为空时生成未签名的原生安装器和更新包，Windows 可能显示未知发布者。便携压缩包直接取自发布目录。
 

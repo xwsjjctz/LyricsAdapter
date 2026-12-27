@@ -561,7 +561,7 @@ public actor PluginService {
         if let text = result?.lyrics, !text.isEmpty { fields["LYRICS"] = text }
         // As in lrcParser.ts, keep the fallback even for an unrecognised word timing format.
         if let text = result?.wordLyrics, !text.isEmpty, let format = result?.wordLyricsFormat,
-           format == "qrc" || format == "yrc" {
+           format == "qrc" || format == "yrc" || (format == "ttml" && text.contains("<tt")) {
             fields[format.uppercased()] = text
         }
         return PluginLyrics(fields: fields)

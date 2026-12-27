@@ -4,7 +4,8 @@ import AVFoundation
 /// Own the AVPlayer observers with the resource loader. Player accepts events
 /// only from its current transport (including after an A → B → A switch).
 @MainActor final class StreamPlayback {
-    enum Event { case ready, running(Bool), duration(Double), finished, failed }
+    enum Event { case ready, running(Bool), duration(Double), metadata(M4AMovie), finished, failed }
+    private var inspection: Task<Void, Never>?
     private let source: RemoteAudioSource
     private var observations: [NSKeyValueObservation] = []
     private var notifications: [NSObjectProtocol] = []
@@ -18,6 +19,12 @@ import AVFoundation
 
     func observe(_ action: @escaping (Event) -> Void) {
         changed = action
+        inspection = Task { [weak self, metadata = source.metadata] in
+            for await movie in metadata {
+                guard !Task.isCancelled else { return }
+                self?.changed?(.metadata(movie))
+            }
+        }
         guard let item = source.player.currentItem else { action(.failed); return }
         observations = [
             item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
@@ -72,6 +79,7 @@ import AVFoundation
 
     func close() {
         changed = nil
+        inspection?.cancel()
         observations.removeAll()
         for token in notifications { NotificationCenter.default.removeObserver(token) }
         notifications.removeAll()

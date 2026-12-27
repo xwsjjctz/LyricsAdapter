@@ -93,6 +93,7 @@ internal sealed partial class MainWindow : Window
         }
         player = new(lib, DispatcherQueue);
         player.Changed += () => { SyncTargets(); Request(RenderDirty.Transport | RenderDirty.Lyrics); };
+        player.MetadataChanged += () => { Refresh(false); Request(RenderDirty.Artwork); };
         player.Error += Notify;
         root.Background = new SolidColorBrush(Rgb(21, 18, 29));
         root.Children.Add(canvas);
