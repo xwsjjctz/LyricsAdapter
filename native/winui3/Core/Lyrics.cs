@@ -133,6 +133,9 @@ public static partial class Lyrics
         if (string.IsNullOrWhiteSpace(text) || text.Length > Limit) return [];
         string raw = text.TrimStart('\uFEFF').Trim();
         string kind = format.TrimStart('.').ToLowerInvariant();
+        if (raw.StartsWith("<tt", StringComparison.OrdinalIgnoreCase) ||
+            raw.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase) && raw.Contains("<tt", StringComparison.OrdinalIgnoreCase))
+            kind = "ttml";
         if (kind is "lyrics" or "lyric" or "unsyncedlyrics") kind = "lrc";
         try
         {

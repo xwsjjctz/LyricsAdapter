@@ -129,13 +129,13 @@ struct ControlBar: View {
                     Cover(track: track, pixels: 128)
                         .clipShape(.rect(cornerRadius: 12, style: .continuous))
                         .frame(width: 44, height: 44)
-                    PlaybackLabel(track: track).id(track)
+                    PlaybackLabel(track: track, quality: player.audioQuality).id(track)
                 }
                 .contentShape(Rectangle())
             }
             .frame(maxWidth: compact ? .infinity : 172)
             .buttonStyle(.plain).focusable(false)
-            .accessibilityLabel("进入专注模式：\(track.title)，\(track.artist)")
+            .accessibilityLabel("进入专注模式：\(track.title)，\(track.artist) \(player.audioQuality)")
             Transport(compact: compact).padding(.leading, compact ? 10 : 6)
             if !compact { SeekBar().padding(.leading, 4) }
             if full { VolumeButton().padding(.leading, 4); ModeButton() }
@@ -157,6 +157,7 @@ private struct PlaybackLabel: View {
     @State private var artistWidth: CGFloat = 0
     @State private var moving = false
     let track: Track
+    let quality: String
 
     var body: some View {
         GeometryReader { geometry in
@@ -166,7 +167,8 @@ private struct PlaybackLabel: View {
             VStack(alignment: .leading, spacing: 4) {
                 line(track.title, width: $titleWidth, distance: title)
                     .font(.system(size: 12.5, weight: .semibold)).frame(height: 18)
-                line(track.artist, width: $artistWidth, distance: artist)
+                line([track.artist, quality].filter { !$0.isEmpty }.joined(separator: " · "),
+                     width: $artistWidth, distance: artist)
                     .font(.system(size: 10.5)).foregroundStyle(.secondary).frame(height: 16)
             }
             .task(id: [title, artist]) {

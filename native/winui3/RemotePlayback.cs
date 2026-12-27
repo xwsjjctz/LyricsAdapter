@@ -20,14 +20,15 @@ internal sealed partial class MainWindow
         if (song.Source == Origin.Online) return Providers.Resolve(song, quality ?? Pref.Quality, ct);
         return Task.FromResult(Connection(song)(song.Remote!.Key, song.FilePath));
     }
-    private async Task<(IRandomAccessStream Stream, string Mime)> OpenRemote(Song song, CancellationToken ct)
+    private async Task<(IRandomAccessStream Stream, string Mime, Task<M4AMetadata?>? Metadata)> OpenRemote(Song song, CancellationToken ct)
     {
         var request = await Resolve(song, ct);
         var (data, mime) = await MediaStream.Open(request, ct).ConfigureAwait(false);
         try
         {
             ct.ThrowIfCancellationRequested();
-            return (data.AsRandomAccessStream(), mime);
+            var metadata = mime == "audio/mp4" ? MediaStream.Inspect(data, song.Duration, ct) : null;
+            return (data.AsRandomAccessStream(), mime, metadata);
         }
         catch { data.Dispose(); throw; }
     }

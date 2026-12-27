@@ -46,7 +46,7 @@ struct CollectionPalette: Sendable {
 
 private extension Artwork {
     func palette(for track: Track) async -> CollectionPalette? {
-        guard track.url.isFileURL || track.artworkURL != nil,
+        guard track.url.isFileURL || track.artworkURL != nil || track.embeddedCover != nil,
               let image = await image(for: track, pixels: 128), !Task.isCancelled else { return nil }
         return CollectionPalette.sample(image)
     }
@@ -68,7 +68,7 @@ struct CollectionTint: View {
                 .position(x: size.width * 0.95, y: 0)
         }
         .clipped().opacity(0.13).allowsHitTesting(false)
-        .task(id: track.id) {
+        .task(id: track.artworkID) {
             palette = nil
             let next = await Artwork.shared.palette(for: track)
             if !Task.isCancelled { palette = next }

@@ -20,6 +20,16 @@ internal sealed partial class MainWindow
         {
             if (lib.View == shelf && CurrentAccount(song)) player.Play(shelf, song, scene?.Visible);
         }, Symbols.Play);
+        if (song.Audio is { } audio && (audio.Codec.Length > 0 || audio.Tags.Count > 0))
+            Item(menu, Tr("音频信息…", "Audio information…"), () =>
+            {
+                var body = Stack(10);
+                if (audio.Codec.Length > 0) body.Children.Add(Text(audio.Format(), 16, 600));
+                if (audio.Codec == "ALAC") body.Children.Add(Text(audio.Quality(Pref.English), 13, 500));
+                foreach (var (key, value) in audio.Tags)
+                    body.Children.Add(Text(key + "   " + value, 13, 400, .82));
+                ShowPanel(Tr("音频信息", "Audio information"), ScrollBox(body), Math.Min(460, 96 + 30 * body.Children.Count), 480);
+            }, Symbols.Info);
         if (song.Source == Origin.Local)
         {
             if (!preview && Metadata.CanExport(song))

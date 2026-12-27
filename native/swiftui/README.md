@@ -64,7 +64,9 @@ npm run release:mac
 
 ## 歌词和数据
 
-M4A 通过 AVFoundation 读取 iTunes 标签、内嵌封面和歌词，支持 AAC 和 ALAC。标签副本导出仍限 MP3 和 FLAC。
+M4A 使用 AVFoundation 播放。播放栏和专注模式根据音轨编码显示 AAC、无损或高解析度无损（ALAC 采样率高于 48 kHz）。右键当前曲目打开“音频信息”，可以查看采样率、位深、声道和文件内已有的 Apple 曲目、艺人、专辑 ID 与 ISRC。支持内嵌 TTML、增强 LRC、QRC 和 YRC。M4A 标签只读。
+
+WebDAV、Google Drive 和在线插件播放时会检查文件头。支持分段读取时可跳过音频正文，读取文件尾部的元数据。远程元数据块上限为 8 MiB。若服务器忽略首次分段请求，M4A 会先写入临时文件再播放，上限为 512 MiB，关闭音源时释放。受保护的 Apple Music 订阅缓存不在支持范围内。
 
 优先保留旧会话已指定的歌词文件，再查找同名 UTF-8 TTML、明文 QRC、YRC，尝试 FLAC / MP3 内嵌 QRC 或 YRC、同名 LRC、内嵌行歌词与系统歌词。支持常用 TTML 子集、增强 LRC、逐字时间和无时间戳文本按时长均分。无时间戳文本的均分仅用于专注模式。菜单栏通过 `StatusLyricsAppKit` 直接使用 AppKit，按逐字时间或相邻行时间推进，长句按 24 个组合字符滚动，不启动 Node。默认使用 MelismaKit 的 Metal 歌词，静态背景为 Core Image；可在**设置 → 实验性 → 专注模式**中选择动态流光。无 Metal、缺着色器资源或设置环境变量 `LA_DISABLE_MELISMA=1` 时回退到 SwiftUI TextRenderer 和 MeshGradient。MelismaKit 1.2.0 无行间距接口，调整默认行距时仅歌词回退。
 

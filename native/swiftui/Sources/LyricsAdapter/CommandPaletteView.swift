@@ -520,6 +520,7 @@ struct CommandPaletteView: View {
                 Button(isEnglish ? "Download Standard (128k)" : "下载标准音质 (128k)") { download(.k128) }
                 Button(isEnglish ? "Download High (320k)" : "下载高品质 (320k)") { download(.k320) }
                 Button(isEnglish ? "Download Lossless (FLAC)" : "下载无损音质 (FLAC)") { download(.flac) }
+                Button(isEnglish ? "Download M4A" : "下载 M4A") { download(.m4a) }
             }
 
         default:

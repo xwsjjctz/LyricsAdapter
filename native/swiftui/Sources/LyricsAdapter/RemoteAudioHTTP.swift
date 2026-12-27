@@ -83,8 +83,15 @@ struct RemoteAudioRequest {
     func task(in session: URLSession, range: Range<Int64>?,
               consume: @escaping (Data, Int64, Int64?) throws -> Void,
               completion: @escaping (URLSessionTask, Result<RemoteAudioResponse, Error>) -> Void) throws -> URLSessionDataTask {
+        try task(in: session, range: range, onWholeFile: nil, consume: consume, completion: completion)
+    }
+
+    func task(in session: URLSession, range: Range<Int64>?, onWholeFile: ((Int64?) throws -> Void)?,
+              consume: @escaping (Data, Int64, Int64?) throws -> Void,
+              completion: @escaping (URLSessionTask, Result<RemoteAudioResponse, Error>) -> Void) throws -> URLSessionDataTask {
         let task = session.dataTask(with: try request(range: range))
-        task.delegate = RemoteAudioTransfer(source: self, range: range, consume: consume, completion: completion)
+        task.delegate = RemoteAudioTransfer(source: self, range: range, onWholeFile: onWholeFile,
+                                            consume: consume, completion: completion)
         return task
     }
 }
@@ -134,16 +141,19 @@ struct RemoteAudioResponse {
 private final class RemoteAudioTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let source: RemoteAudioRequest
     private let range: Range<Int64>?
+    private let onWholeFile: ((Int64?) throws -> Void)?
     private let consume: (Data, Int64, Int64?) throws -> Void
     private let completion: (URLSessionTask, Result<RemoteAudioResponse, Error>) -> Void
     private var metadata: RemoteAudioResponse?
     private var received: Int64 = 0
     private var failure: Error?
 
-    init(source: RemoteAudioRequest, range: Range<Int64>?, consume: @escaping (Data, Int64, Int64?) throws -> Void,
+    init(source: RemoteAudioRequest, range: Range<Int64>?, onWholeFile: ((Int64?) throws -> Void)?,
+         consume: @escaping (Data, Int64, Int64?) throws -> Void,
          completion: @escaping (URLSessionTask, Result<RemoteAudioResponse, Error>) -> Void) {
         self.source = source
         self.range = range
+        self.onWholeFile = onWholeFile
         self.consume = consume
         self.completion = completion
     }
@@ -162,7 +172,15 @@ private final class RemoteAudioTransfer: NSObject, URLSessionDataDelegate, @unch
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         do {
             guard metadata == nil else { throw RemoteAudioError.invalidResponse }
-            metadata = try RemoteAudioResponse(response, range: range)
+            // Only the first playback request may opt in. A seek or metadata
+            // request must never switch to an unbounded full-file response.
+            if let onWholeFile, range?.lowerBound == 0, (response as? HTTPURLResponse)?.statusCode == 200 {
+                let whole = try RemoteAudioResponse(response, range: nil)
+                try onWholeFile(whole.length)
+                metadata = whole
+            } else {
+                metadata = try RemoteAudioResponse(response, range: range)
+            }
             completionHandler(.allow)
         } catch {
             failure = error

@@ -380,11 +380,21 @@ private struct TrackBrowser: View {
         let track = songs[index]
         let item = content().contextMenu {
             if player.canManage && !player.selecting { TrackMenu(track: track) }
+            if player.current?.id == track.id, let audio = player.m4aAudio,
+               !audio.codec.isEmpty || !audio.tags.isEmpty {
+                Menu(L10n.resolvedLanguage(for: player.language) == .en ? "Audio Details" : "音频信息") {
+                    if !audio.codec.isEmpty { Text(verbatim: audio.format) }
+                    ForEach(audio.tags.keys.sorted(), id: \.self) { key in
+                        Text(verbatim: "\(key)  \(audio.tags[key] ?? "")")
+                    }
+                }
+            }
             if track.library == .online {
                 Menu("下载") {
                     Button("128kbps") { player.download(track, quality: .k128) }
                     Button("320kbps") { player.download(track, quality: .k320) }
                     Button("FLAC") { player.download(track, quality: .flac) }
+                    Button("M4A") { player.download(track, quality: .m4a) }
                 }.disabled(player.downloadProgress != nil)
             }
         }

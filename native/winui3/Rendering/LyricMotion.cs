@@ -8,6 +8,7 @@ namespace LyricsAdapter.WinUI.Rendering;
 internal readonly record struct LyricMotion(float Omega, float Damping, double Stagger)
 {
     public static LyricMotion Browse => new(28, 1, 0);
+    public static LyricMotion Seek => new(14, .88f, .012);
     public static LyricMotion Return => new(10, 15f / 18, .05);
     public static LyricMotion Scale => new(MathF.Sqrt(50), 25 / MathF.Sqrt(800), 0);
     public static LyricMotion Idle => new(0, 1, 0);

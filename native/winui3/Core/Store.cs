@@ -147,7 +147,7 @@ public sealed class Store : IDisposable
             else if (!ReferenceEquals(tracks, persisted.GetValueOrDefault(id)))
             {
                 var rows = tracks.Where(t => t.Remote != null)
-                    .Select(t => new RemoteRow(t, t.Remote! with { Connection = null, Art = null })).ToArray();
+                    .Select(t => new RemoteRow(t with { Audio = null }, t.Remote! with { Connection = null, Art = null })).ToArray();
                 using var write = Command("INSERT OR REPLACE INTO remote_routes VALUES($id,$data)", tx);
                 write.Parameters.AddWithValue("$id", id);
                 write.Parameters.AddWithValue("$data", JsonSerializer.Serialize(rows, StoreJson.Default.RemoteRowArray));

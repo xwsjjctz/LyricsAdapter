@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System.Net;
 using System.Net.Http.Headers;
+using System.Buffers.Binary;
 
 namespace LyricsAdapter.Core;
 
@@ -34,8 +35,8 @@ public sealed class MediaStream : Stream
             var ranges = new MediaStream(request, length, res.Headers.ETag?.Tag, ct);
             try
             {
-                await ranges.Insert(res, 0, ct).ConfigureAwait(false);
-                return (ranges, mime);
+                var first = await ranges.Insert(res, 0, ct).ConfigureAwait(false);
+                return (ranges, IsMP4(first) ? "audio/mp4" : mime);
             }
             catch { ranges.Dispose(); throw; }
         }
@@ -47,19 +48,105 @@ public sealed class MediaStream : Stream
         try
         {
             if (await RemoteHttp.Copy(res, temp, RemoteHttp.DownloadLimit, null, ct).ConfigureAwait(false) == 0) throw new EndOfStreamException();
-            temp.Position = 0; return (temp, mime);
+            var prefix = new byte[8];
+            int read = await RandomAccess.ReadAsync(temp.SafeFileHandle, prefix, 0, ct);
+            temp.Position = 0; return (temp, read == 8 && IsMP4(prefix) ? "audio/mp4" : mime);
         }
         catch { await temp.DisposeAsync(); throw; }
     }
+    private static bool IsMP4(byte[] data) => data.Length >= 8 && data.AsSpan(4, 4).SequenceEqual("ftyp"u8);
+
+    // Call before handing the cursor to Media Foundation. Retain the first
+    // block, then fetch only atom headers and the movie box, never the mdat.
+    public static Task<M4AMetadata?> Inspect(Stream stream, double duration, CancellationToken ct)
+    {
+        if (stream is MediaStream ranges)
+        {
+            var first = ranges.cache.First!.Value.Data;
+            if (!IsMP4(first)) return Task.FromResult<M4AMetadata?>(null);
+            return Task.Run(() => ranges.InspectMovie(first, duration, ct), ct);
+        }
+        // Playback on a non-range server has already spooled the file. Read
+        // through a separate positional view so seeking remains independent.
+        if (stream is FileStream temp)
+            return Task.Run(() => ReadMovie(temp.Length, (at, count) => ReadFile(temp, at, count, ct), duration, ct), ct);
+        return Task.FromResult<M4AMetadata?>(null);
+    }
+    private static async Task<byte[]> ReadFile(FileStream file, long at, int count, CancellationToken ct)
+    {
+        var buffer = new byte[count];
+        int n = 0;
+        while (n < count)
+        {
+            int part = await RandomAccess.ReadAsync(file.SafeFileHandle, buffer.AsMemory(n), at + n, ct);
+            if (part == 0) throw new EndOfStreamException();
+            n += part;
+        }
+        return buffer;
+    }
+    private Task<M4AMetadata?> InspectMovie(byte[] first, double duration, CancellationToken ct)
+    {
+        async Task<byte[]> ReadAt(long at, int count)
+        {
+            if (at <= first.Length - count) return first.AsSpan((int)at, count).ToArray();
+            using var res = await RemoteHttp.Get(request, new RangeHeaderValue(at, at + count - 1), ct).ConfigureAwait(false);
+            return await ReadRange(res, at, count, ct).ConfigureAwait(false);
+        }
+        return ReadMovie(size, ReadAt, duration, ct);
+    }
+    private static async Task<M4AMetadata?> ReadMovie(long size, Func<long, int, Task<byte[]>> read,
+        double duration, CancellationToken ct)
+    {
+        long at = 0;
+        for (int i = 0; i < 12 && size - at >= 8; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var header = await read(at, (int)Math.Min(16, size - at)).ConfigureAwait(false);
+            if (at == 0 && !IsMP4(header)) return null;
+            ulong length = BinaryPrimitives.ReadUInt32BigEndian(header);
+            int skip = length == 1 ? 16 : 8;
+            if (header.Length < skip) return null;
+            if (length == 1) length = BinaryPrimitives.ReadUInt64BigEndian(header.AsSpan(8));
+            else if (length == 0) length = (ulong)(size - at);
+            if (length < (ulong)skip || length > (ulong)(size - at)) return null;
+            if (header.AsSpan(4, 4).SequenceEqual("moov"u8))
+            {
+                if (length > 8 * 1024 * 1024) return null;
+                var data = await read(at, (int)length).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                using var movie = new MemoryStream(data, writable: false);
+                return M4AMetadata.Read(movie, duration, artwork: true);
+            }
+            at += (long)length;
+        }
+        return null;
+    }
+    // Some CDNs cap each 206 response. Assemble only consecutive slices of
+    // the same resource, with a hard limit on short-response retries.
+    private async Task<byte[]> ReadRange(HttpResponseMessage first, long start, int count, CancellationToken ct)
+    {
+        long end = start + (count - 1);
+        using var buffer = new MemoryStream(count);
+        for (int i = 0; i < 32; i++)
+        {
+            long offset = start + buffer.Length;
+            using var next = i == 0 ? null : await RemoteHttp.Get(request, new RangeHeaderValue(offset, end), ct).ConfigureAwait(false);
+            var response = next ?? first;
+            var range = response.Content.Headers.ContentRange;
+            if (response.StatusCode != HttpStatusCode.PartialContent || range?.Unit != "bytes" || range.From != offset ||
+                range.To is not long last || last < offset || last > end || range.Length != size ||
+                etag != null && response.Headers.ETag?.Tag != etag)
+                throw new InvalidDataException("Inconsistent media range");
+            long expected = last - offset + 1;
+            if (await RemoteHttp.Copy(response, buffer, expected, null, ct).ConfigureAwait(false) != expected)
+                throw new EndOfStreamException();
+            if (last == end) return buffer.GetBuffer();
+        }
+        throw new InvalidDataException("Too many short media ranges");
+    }
     private async Task<byte[]> Insert(HttpResponseMessage res, long start, CancellationToken ct)
     {
-        long end = Math.Min(start + Block - 1, size - 1);
-        var range = res.Content.Headers.ContentRange;
-        if (res.StatusCode != HttpStatusCode.PartialContent || range?.Unit != "bytes" || range.From != start ||
-            range.To != end || range.Length != size || etag != null && res.Headers.ETag?.Tag != etag)
-            throw new InvalidDataException("Inconsistent media range");
-        byte[] block = await RemoteHttp.Bytes(res, Block, ct).ConfigureAwait(false);
-        if (block.Length != end - start + 1) throw new EndOfStreamException();
+        var block = await ReadRange(res, start, (int)Math.Min(Block, size - start), ct).ConfigureAwait(false);
         cache.AddFirst((start, block));
         if (cache.Count > 6) cache.RemoveLast();
         return block;
@@ -68,7 +155,7 @@ public sealed class MediaStream : Stream
     {
         for (var n = cache.First; n != null; n = n.Next)
             if (n.Value.Start == start) { cache.Remove(n); cache.AddFirst(n); return n.Value.Data; }
-        using var res = await RemoteHttp.Get(request, new RangeHeaderValue(start, Math.Min(start + Block - 1, size - 1)), ct).ConfigureAwait(false);
+        using var res = await RemoteHttp.Get(request, new RangeHeaderValue(start, start + Math.Min(Block, size - start) - 1), ct).ConfigureAwait(false);
         return await Insert(res, start, ct).ConfigureAwait(false);
     }
     public override async ValueTask<int> ReadAsync(Memory<byte> destination, CancellationToken ct = default)

@@ -11,7 +11,8 @@ enum TTML {
         var words: [LyricWord] = []
         var hasTiming = false
         var wordIndex: Int?
-        var spans: [Bool] = []
+        var depth = 0
+        var timedDepth: Int?
         var spanEnd: TimeInterval?
         var separator: Character?
 
@@ -31,13 +32,16 @@ enum TTML {
             }
         }
         func startSpan(_ begin: TimeInterval?, _ end: TimeInterval?) {
-            spans.append(begin != nil)
-            guard spans.count == 1, let begin else { return }
+            depth += 1
+            guard timedDepth == nil, let begin else { return }
+            timedDepth = depth
             hasTiming = true
             activeTime = begin; spanEnd = end; wordIndex = nil
         }
         func endSpan() {
-            guard let timed = spans.popLast(), timed, spans.isEmpty else { return }
+            defer { depth -= 1 }
+            guard timedDepth == depth else { return }
+            timedDepth = nil
             activeTime = spanEnd ?? activeTime
             lastEnd = spanEnd
             spanEnd = nil; wordIndex = nil

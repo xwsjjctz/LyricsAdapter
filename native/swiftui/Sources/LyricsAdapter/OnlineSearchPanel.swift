@@ -24,6 +24,27 @@ extension RemotePlaylist {
     }
 }
 
+struct OnlineQualityPicker: View {
+    @Environment(Player.self) private var player
+
+    var body: some View {
+        let english = L10n.resolvedLanguage(for: player.language) == .en
+        Picker(english ? "Online audio quality" : "在线音质", selection: Binding(
+            get: { player.preferences.onlineQuality ?? .k320 },
+            set: { value in
+                player.preferences.onlineQuality = value == .k320 ? nil : value
+                player.save()
+            }
+        )) {
+            Text("128 kbps").tag(PluginQuality.k128)
+            Text("320 kbps").tag(PluginQuality.k320)
+            Text("FLAC").tag(PluginQuality.flac)
+            Text("M4A").tag(PluginQuality.m4a)
+        }
+        .pickerStyle(.menu)
+    }
+}
+
 /// Search is explicit. Resolving an audio URL is deferred until play or download.
 struct OnlineSearchPanel: View {
     @Environment(Player.self) private var player
@@ -47,6 +68,7 @@ struct OnlineSearchPanel: View {
                 Picker("音乐源", selection: $source) {
                     ForEach(plugins) { Text(verbatim: $0.name).tag($0.id) }
                 }.disabled(task != nil)
+                OnlineQualityPicker()
                 HStack {
                     TextField("搜索歌曲、歌手或专辑", text: $query).focused($typing)
                         .onSubmit(search).disabled(task != nil)
@@ -78,8 +100,8 @@ struct OnlineSearchPanel: View {
                     .contextMenu {
                         Button("添加到在线曲库") { player.addOnlineSong(entry, playNow: false) }
                         Menu("下载") {
-                            ForEach([PluginQuality.k128, .k320, .flac], id: \.self) { quality in
-                                Button(quality == .flac ? "FLAC" : "\(quality.rawValue)kbps") {
+                            ForEach([PluginQuality.k128, .k320, .flac, .m4a], id: \.self) { quality in
+                                Button(quality == .flac || quality == .m4a ? quality.rawValue.uppercased() : "\(quality.rawValue)kbps") {
                                     player.download(entry.track, quality: quality, from: RemotePlaylist([entry]))
                                 }
                             }
