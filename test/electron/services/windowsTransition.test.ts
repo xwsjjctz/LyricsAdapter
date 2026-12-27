@@ -145,6 +145,24 @@ it('keeps the original player on unsupported Windows or an explicit rollback', a
   expect(mocks.collect).not.toHaveBeenCalled();
 });
 
+it('waits out a Velopack swap and retries an early exit without rerunning migration', async () => {
+  install('0.8.1');
+  const folder = path.dirname(current);
+  fs.writeFileSync(path.join(folder, 'Update.exe'), '');
+  fs.writeFileSync(path.join(profile, 'electron-v1.json'), JSON.stringify({ version: 1, backup: 'a'.repeat(32) }));
+  fs.renameSync(current, current + '.new');
+  mocks.spawn.mockImplementationOnce(() => {
+    const child = Object.assign(new EventEmitter(), { unref() {} });
+    queueMicrotask(() => child.emit('exit', 1));
+    return child;
+  });
+  setTimeout(() => fs.renameSync(current + '.new', current), 50);
+  expect(await transitionToWindows(source, initialize)).toBe(true);
+  expect(mocks.spawn.mock.calls.map(c => c[1][0])).toEqual(['--handoff', '--handoff']);
+  expect(mocks.collect).not.toHaveBeenCalled();
+  expect(mocks.dialog).not.toHaveBeenCalled();
+});
+
 it('rejects a damaged installer before copying any account data', async () => {
   fs.appendFileSync(path.join(bundle, 'Setup.exe'), 'corrupt');
   expect(await transitionToWindows(source, initialize)).toBe(false);

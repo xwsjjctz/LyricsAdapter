@@ -85,13 +85,14 @@ function installedVersion(current: string): string | undefined {
   return version;
 }
 
-async function launch(exe: string, profile: string): Promise<void> {
+async function launch(exe: string, profile: string, retries: number): Promise<void> {
   const token = randomUUID().replaceAll('-', '');
   const ready = path.join(profile, 'ready-' + token);
   const child = spawn(exe, ['--handoff', token], { detached: true, stdio: 'ignore', cwd: path.dirname(exe) });
   let exited = false;
-  child.on('error', () => { exited = true; });
-  child.on('exit', () => { exited = true; });
+  let status: string | number = 'unknown';
+  child.on('error', (error: NodeJS.ErrnoException) => { exited = true; status = error.code ?? 'spawn'; });
+  child.on('exit', code => { exited = true; status = code ?? 'signal'; });
   child.unref();
   for (let i = 0; i < 300; i++) {
     await delay(100);
@@ -101,7 +102,15 @@ async function launch(exe: string, profile: string): Promise<void> {
       try { fs.unlinkSync(ready); } catch { /* Cleanup cannot invalidate a successful launch. */ }
       return;
     }
-    if (exited) break;
+    if (exited) {
+      logger.warn('[WindowsTransition] Native player exited before handoff', { status, retries });
+      // During a Velopack swap the new sq.version may already be readable
+      // while the app host is still unavailable. Retry only a child that
+      // actually exited, never a slow player that may be writing its library.
+      if (!retries) break;
+      await delay(1000);
+      return launch(exe, profile, retries - 1);
+    }
   }
   // Only stop the unacknowledged child we just started, never an existing player.
   if (!exited) child.kill();
@@ -136,8 +145,17 @@ export async function transitionToWindows(source: string, initializeLegacy: () =
     const manifest: Manifest = JSON.parse(fs.readFileSync(path.join(bundle, 'manifest.json'), 'utf8'));
     if (manifest.version !== app.getVersion() || !manifest.files['LyricsAdapter.exe'] ||
         !manifest.files['LyricsAdapter.Core.dll']) throw new Error('Incomplete or mismatched native bundle');
+    const migrated = fs.existsSync(marker);
+    if (migrated) {
+      // The current directory briefly disappears between rename operations.
+      // A permanent uninstall still returns to Electron without reinstalling.
+      for (let i = 0; i < 20 && !fs.existsSync(exe); i++) {
+        if (!fs.existsSync(path.join(local, 'LyricsAdapter.Desktop', 'Update.exe'))) break;
+        await delay(100);
+      }
+    }
     const version = installedVersion(current);
-    if (!fs.existsSync(marker)) {
+    if (!migrated) {
       if (version && comparePluginVersions(version, manifest.version) > 0) throw new Error('Newer version installed');
       // A running Windows executable cannot be opened for writing. Do not let
       // Setup replace a running instance or force it to close.
@@ -202,7 +220,7 @@ export async function transitionToWindows(source: string, initializeLegacy: () =
     }
     phase = 'launch';
     await progress?.('launch');
-    await launch(exe, profile);
+    await launch(exe, profile, migrated ? 2 : 0);
     return true;
   } catch {
     logger.warn('[WindowsTransition] Falling back to Electron', { phase });

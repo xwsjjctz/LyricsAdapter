@@ -24,9 +24,11 @@ function Wait-UpgradeStep([string]$Description, [scriptblock]$Ready) {
         Start-Sleep -Milliseconds 500
     } while ([datetime]::UtcNow -lt $deadline)
     Get-Process LyricsAdapter -ErrorAction SilentlyContinue | Format-Table Id,Path,MainWindowTitle | Out-Host
-    foreach ($path in "$profile/diagnostics.log","$desktop/velopack.log") {
+    foreach ($path in "$profile/diagnostics.log","$desktop/Velopack.log","$desktop/packages/Velopack.log") {
         if (Test-Path $path) { Get-Content $path -Tail 12 | Out-Host }
     }
+    Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1026; StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue |
+        Where-Object Message -Match 'LyricsAdapter.exe' | Select-Object -First 2 -ExpandProperty Message | Out-Host
     throw "Timed out waiting for $Description"
 }
 
@@ -125,6 +127,12 @@ if ($Previous -eq '0.7.4') {
     Wait-UpgradeStep 'Velopack application on exit' {
         $manifest = "$desktop/current/sq.version"
         (Test-Path $manifest) -and (Get-Content $manifest -Raw).Contains("<version>$($full.Version)</version>")
+    }
+    $expected = "$PSScriptRoot/../../.artifacts/publish-rehearsal-next/win-x64"
+    foreach ($name in Get-Content "$expected.files.txt") {
+        if ((Get-FileHash "$expected/$name").Hash -ne (Get-FileHash "$desktop/current/$name").Hash) {
+            throw "Installed update mismatch: $name"
+        }
     }
     $updated = Open-ThroughElectron 'updated native player'
     if (!$updated.MainModule.FileVersionInfo.ProductVersion.StartsWith($full.Version)) { throw 'Wrong version after restart.' }

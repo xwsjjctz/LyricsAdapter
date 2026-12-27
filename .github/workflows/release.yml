@@ -23,7 +23,9 @@ permissions:
   actions: read
 
 concurrency:
-  group: release
+  # Dry runs have no shared output. Serialize only repeated checks of the
+  # same revision and keep a single queue for drafts.
+  group: ${{ inputs.mode == 'verify-windows' && format('verify-windows-{0}', github.sha) || 'release' }}
   cancel-in-progress: false
 
 jobs:
@@ -271,6 +273,7 @@ jobs:
           npm ci --ignore-scripts
       - name: Prepare Windows desktop media services
         shell: powershell
+        timeout-minutes: 5
         run: |
           # Server images may lack the media components present on desktop Windows.
           if (!(Get-WindowsFeature Server-Media-Foundation).Installed) {
