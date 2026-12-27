@@ -24,7 +24,7 @@ npm run typecheck        # 应用类型检查，单测与 E2E 分别用 typechec
 npm run check            # 依赖边界、三项类型检查、单元测试和生产构建
 npm run test:e2e -- <spec>      # 构建并运行指定 Electron 测试
 npm run test:e2e:run -- <spec>  # 复用与当前代码一致的应用构建
-npm run test:memory      # 构建并采集空闲/FocusMode 跨平台内存报告
+npm run test:memory      # 构建并采集内存报告（默认空闲/FocusMode，可选空窗/空库/播放）
 ```
 
 Vite 仅监听本机 `127.0.0.1`，端口固定为 3000。该端口被占用时启动会直接失败，避免 Vite 自动切到 3001、Electron 却仍连接 3000 的隐蔽错误。
@@ -86,14 +86,29 @@ Vite 仅监听本机 `127.0.0.1`，端口固定为 3000。该端口被占用时�
 
 ## Windows / macOS 内存基准
 
-在需要对比的每台机器上使用相同提交，分别启动两个全新的进程执行：
+按场景独立启动 Electron，复用相同的采样和报告格式。比较前后版本时，固定机器、显示缩放、曲库规模、歌词渲染器和等待时间；每轮保留报告再启动下一轮（Playwright 会清理输出目录）。
+
+```bash
+# 空窗、播放器空库、播放、播放（预填逐字歌词缓存）
+npx cross-env MEMORY_BENCHMARK_SCENARIO=shell npm run test:memory
+npx cross-env MEMORY_BENCHMARK_SCENARIO=empty npm run test:memory:run
+npx cross-env MEMORY_BENCHMARK_SCENARIO=playback npm run test:memory:run
+npx cross-env MEMORY_BENCHMARK_SCENARIO=playback MEMORY_BENCHMARK_WARM_CACHE=1 npm run test:memory:run
+```
+
+- `shell` 是独立的无边框 Electron 空窗口，不加载应用或音频。它是框架开销的参考，不是播放器的内存下限。`empty` 加载完整应用，但曲库为空。两者只记录空闲阶段。
+- `playback` 默认使用海报墙、AMLL 歌词和 40 行逐字歌词。当前曲目播放本地静音 WAV，其他条目只提供索引、封面及行歌词，不触发文件扫描。`MEMORY_BENCHMARK_LIBRARY_TRACKS` 默认 1000，最多 10000。这不是云端播放或批量导入基准。
+- `MEMORY_BENCHMARK_WARM_CACHE=1` 在播放场景额外启动一次不计入采样的进程，在隔离的 IndexedDB 中预填最多 1000 条元数据（每条 40 行逐字歌词），退出后用同一临时目录重新启动。用相同的预填参数对比新旧版本；不要把冷、热两次启动的差额直接视为优化收益。
+- 播放场景依次采样暂停、播放、滚到海报墙中部、最小化、恢复及进出专注模式。检查媒体时钟持续前进，专注模式的增量相对恢复后的播放状态（`analysis.baselinePhase`）计算。关注整组进程的绝对值，而不仅是 JS 堆。测稳态时可设置 `MEMORY_BENCHMARK_SETTLE_MS=6000`，让延迟预热先完成。
+
+默认场景 `focus` 保留原来的单曲暂停基准。对比歌词渲染器时，分别启动两个全新的进程执行：
 
 ```bash
 npx cross-env MEMORY_BENCHMARK_LYRICS_RENDERER=legacy npm run test:memory
 npx cross-env MEMORY_BENCHMARK_LYRICS_RENDERER=amll npm run test:memory
 ```
 
-未指定 `MEMORY_BENCHMARK_LYRICS_RENDERER` 时默认测试 `legacy`；其他值会直接报错，避免拼写错误后测错渲染器。两种模式都从隔离设置和全新 Electron 进程启动，不能在同一进程中先加载 AMLL 再把结果当作 Legacy 冷启动基线。
+未指定 `MEMORY_BENCHMARK_LYRICS_RENDERER` 时，`focus` 默认测试 `legacy`，`playback` 默认测试 `amll`；其他值会直接报错，避免拼写错误后测错渲染器。两种模式都从隔离设置和全新 Electron 进程启动，不能在同一进程中先加载 AMLL 再把结果当作 Legacy 冷启动基线。
 
 AMLL 默认启用非活动歌词内存优化，无单独设置开关。它减少稳定非活动行的逐字合成层，保留当前行、即将演唱的行和运动收尾；旧版实验开关的存储值不再影响渲染。
 
@@ -103,9 +118,9 @@ AMLL 默认启用非活动歌词内存优化，无单独设置开关。它减少
 npx cross-env MEMORY_BENCHMARK_LYRICS_RENDERER=amll MEMORY_BENCHMARK_LYRIC_LINES=100 npm run test:memory
 ```
 
-`MEMORY_BENCHMARK_LYRIC_LINES` 默认 3，最多 300。报告记录歌词长度与默认内存优化状态，AMLL 报告文件名带 `optimized`。此基准覆盖暂停/进出页面场景；默认启用、旧设置兼容、连续播放、跳播、切歌与滚动由 `electron.focus-memory.spec.ts` 验证。不能仅凭暂停场景的层数推断正常播放的内存收益。
+`MEMORY_BENCHMARK_LYRIC_LINES` 在 `focus` 场景默认 3，在 `playback` 场景默认 40，最多 300。报告记录歌词长度与默认内存优化状态，AMLL 报告文件名带 `optimized`。默认 `focus` 基准覆盖暂停/进出页面场景；默认启用、旧设置兼容、连续播放、跳播、切歌与滚动由 `electron.focus-memory.spec.ts` 验证。不能仅凭暂停场景的层数推断正常播放的内存收益。
 
-测试使用固定的 1200×800 Electron 窗口和隔离数据目录，先采集空闲基线，再重复三轮进入、退出 FocusMode。每个阶段默认等待 2 秒并取三次采样的中位数。终端会打印阶段汇总，完整 JSON 写入 `test-results/electron/<测试目录>/memory/`，文件名包含 `legacy` 或 `amll`，其中包括：
+测试使用 1200×800 Electron 窗口和隔离数据目录。`focus` 和 `playback` 默认重复三轮进入、退出 FocusMode。每个阶段默认等待 2 秒并取三次采样的中位数。终端会打印阶段汇总，完整 JSON 写入 `test-results/electron/<测试目录>/memory/`，专注模式报告的文件名包含 `legacy` 或 `amll`。报告包括：
 
 - Electron 的 Browser、Tab、GPU、Utility 等逐进程工作集；
 - Windows 可用的逐进程 `privateBytes`，以及单独采集的 TaskbarHost 私有提交量、私有工作集和包含辅助进程的总提交量；

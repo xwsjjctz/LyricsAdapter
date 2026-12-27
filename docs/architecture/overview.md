@@ -320,7 +320,7 @@ renderer 的 `services/storage/libraryStorage.ts` 经 `desktopAdapter` 调用主
 
 桌面端 cookie、用户设置、侧栏布局和歌单覆盖由 `AppStorage` / SQLite 保存；IndexedDB 中历史设置仅在需要时作为一次性迁移来源。
 
-`services/storage/metadataCacheService.ts` 在内存 Map 和 IndexedDB 之间提供 LRU/FIFO 风格缓存，最大 300 条，写入时做数据校验。
+`services/storage/metadataCacheService.ts` 的内存 Map 最多保留 300 条。启动时从 IndexedDB 按主键倒序读取至多 300 条有效元数据，再按正序放入 Map；这不是按修改时间排序。读取会刷新内存中的淘汰顺序，淘汰不删除磁盘记录。
 
 ### 封面缓存
 
