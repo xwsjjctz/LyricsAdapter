@@ -31,6 +31,14 @@ protocol WebDAVCredentialStore: Sendable {
     func read() async throws -> WebDAVAccount
     func save(_ account: WebDAVAccount) async throws
     func clear() async throws
+    func importIfAbsent(_ account: WebDAVAccount) async throws -> Bool
+}
+
+extension WebDAVCredentialStore {
+    func importIfAbsent(_ account: WebDAVAccount) async throws -> Bool {
+        do { _ = try await read(); return false }
+        catch WebDAVError.notSaved { try await save(account); return true }
+    }
 }
 
 // A single local generic-password item. No launch/onAppear reads, UserDefaults,
@@ -54,6 +62,16 @@ actor WebDAVKeychain: WebDAVCredentialStore {
               let url = item["server"], let name = item["username"], let password = item["password"]
         else { throw WebDAVError.keychain }
         return try WebDAVAccount(server: url, username: name, password: password)
+    }
+
+    func importIfAbsent(_ account: WebDAVAccount) async throws -> Bool {
+        var item = key
+        item[kSecValueData as String] = try PropertyListEncoder().encode(account.keychainValue)
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let status = SecItemAdd(item as CFDictionary, nil)
+        if status == errSecDuplicateItem { return false }
+        guard status == errSecSuccess else { throw WebDAVError.keychain }
+        return true
     }
 
     func save(_ account: WebDAVAccount) throws {

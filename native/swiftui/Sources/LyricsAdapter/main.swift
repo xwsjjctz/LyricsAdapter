@@ -17,7 +17,10 @@ struct LyricsAdapterApp: App {
                     L10n.startMainMenuLocalizationObserver()
                     DispatchQueue.main.async { L10n.localizeMainMenu(language: player.language) }
                     player.installMenuBarLyrics()
-                    AppUpdater.shared.checkInBackgroundIfNeeded()
+                    DispatchQueue.main.async {
+                        ElectronImport.offer(to: player)
+                        AppUpdater.shared.checkInBackgroundIfNeeded()
+                    }
                 }
                 .onDisappear { player.save() }
         }
@@ -46,6 +49,12 @@ private struct PlayerCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
+            if ElectronAssistant.current != nil {
+                Button(L10n.resolvedLanguage(for: player.language) == .en
+                    ? "Import from Electron…" : "从 Electron 导入账户和插件…") {
+                    ElectronImport.offer(to: player, manual: true)
+                }
+            }
             Button(tr("menu.checkUpdates")) { AppUpdater.shared.checkForUpdates() }
                 .disabled(!AppUpdater.shared.canCheckForUpdates || AppUpdater.shared.phase == .checking)
         }
@@ -123,4 +132,12 @@ private struct PlayerCommands: Commands {
     }
 }
 
+// Release smoke check only. A mismatched archive fails before extraction.
+if CommandLine.arguments.dropFirst().first == "--verify-electron-assistant" {
+    guard CommandLine.arguments.count == 3, let assistant = ElectronAssistant.current,
+          let result = try? assistant.unpackAndRead(URL(fileURLWithPath: CommandLine.arguments[2]), verifyOnly: true),
+          result.version == 1, result.plugins.isEmpty, result.cloud.isEmpty,
+          result.drive == nil, result.tokens == nil, result.dav == nil else { exit(1) }
+    exit(0)
+}
 LyricsAdapterApp.main()

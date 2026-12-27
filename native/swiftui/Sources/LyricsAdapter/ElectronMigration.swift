@@ -18,6 +18,28 @@ enum ElectronMigration {
             .appending(path: ".la/state.sqlite3")
     }
 
+    /// Decide whether to offer the optional download without opening any credentials.
+    static func hasAccountData(at databaseURL: URL) -> Bool {
+        let files = FileManager.default
+        for name in ["plugin", "music-plugins"] {
+            let folder = databaseURL.deletingLastPathComponent().appending(path: name)
+            if let ids = try? files.contentsOfDirectory(atPath: folder.path),
+               ids.contains(where: { PluginManifest.validID($0) &&
+                   files.fileExists(atPath: folder.appending(path: $0).appending(path: "manifest.json").path) }) {
+                return true
+            }
+        }
+        var config = Configuration()
+        config.readonly = true
+        guard let queue = try? DatabaseQueue(path: databaseURL.path, configuration: config) else { return false }
+        return (try? queue.read { db in
+            try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (SELECT 1 FROM settings
+                  WHERE key IN ('webdav-config','gdrive-config') AND length(value) > 0)
+                """)
+        }) == true
+    }
+
     private struct ElectronTrackRecord: Decodable {
         let id: String?
         let filePath: String?

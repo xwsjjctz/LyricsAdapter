@@ -118,6 +118,7 @@ final class SparkleUpdaterTests: XCTestCase {
         XCTAssertTrue(SparkleConfiguration.allowsPrerelease(for: "0.3.0"))
         XCTAssertTrue(SparkleConfiguration.allowsPrerelease(for: "1.2.0-beta.1"))
         XCTAssertFalse(SparkleConfiguration.allowsPrerelease(for: "1.0.0"))
+        XCTAssertFalse(SparkleConfiguration.allowsPrerelease(for: "1.0.0+build-arm64"))
         XCTAssertFalse(SparkleConfiguration.allowsPrerelease(for: "2.3.4"))
     }
 

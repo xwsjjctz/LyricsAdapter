@@ -50,7 +50,11 @@ QQ 音乐和网易云音乐可从「登录 / Cookie」入口扫码或验证 Cook
 
 ## 更新
 
-在「设置 → 通用」查看版本和检查更新。已配置 Sparkle 的发布包支持应用内更新。未配置更新源或签名公钥的构建会使用 GitHub Releases 手动检查，适用的安装包以发布页为准。
+在「设置 → 通用」查看版本和检查更新。签名发布包通过 Sparkle 自动检查更新，也可选择自动下载。0.x 和带预发布后缀的版本接收预发布及正式更新，正式版只接收正式更新。本地临时签名构建通过 GitHub Releases 手动检查。
+
+签名发布需要 GitHub Actions 的 `SPARKLE_PUBLIC_ED_KEY` 和 `SPARKLE_ED_PRIVATE_KEY`。发布流程先构建独立的迁移助手，再把助手 ZIP 的 SHA-256 和 Sparkle 公钥写入主应用。公证后，流程用空数据检查两个签名应用能否通信，并对主应用 ZIP 签名和验签。Release 公开后才更新 `sparkle-feed` 分支上的 `appcast.xml`，首次发布自动创建该分支。清单同时保留两种通道，预发布不依赖 GitHub 的 Latest 标记。
+
+本机验证正式签名和公证时，可设置 `APPLE_KEYCHAIN_PROFILE`、`SPARKLE_KEYCHAIN_ACCOUNT` 和预期的 `SPARKLE_PUBLIC_ED_KEY`，保留私钥在钥匙串中。先在仓库根目录运行 `node scripts/buildMacMigration.cjs`，再运行 `bash native/swiftui/Build.command --release --output-dir ../../release`。两个命令会向 Apple 提交公证并写入本地 `release/`，不会创建 GitHub Release。验证前请另存同名旧产物。
 
 ## 歌词和数据
 
@@ -68,7 +72,15 @@ M4A 通过 AVFoundation 读取 iTunes 标签、内嵌封面和歌词，支持 AA
 2. 旧版 `~/Library/Application Support/LyricsAdapterSwiftUIDemo/session.json`。
 3. 没有上述存档时，以只读方式从 Electron 的 `~/.la/state.sqlite3` 导入本地曲目引用、部分偏好和播放进度。
 
-迁移不会改写 Electron 数据或复制音乐文件。两个版本之后独立保存，平台登录、插件和云端授权需要另行确认。旧版原生存档损坏或无法解码时，应用会提示并停止保存，保留原有文件。远端列表、认证头和临时播放地址不写入曲库数据库。远程播放后重启会恢复上次本地位置并保持暂停。
+迁移不会改写 Electron 数据或复制音乐文件。两个版本之后独立保存。旧版原生存档损坏或无法解码时，应用会提示并停止保存，保留原有文件。远程播放后重启会恢复上次本地位置并保持暂停。
+
+### 从 Electron 导入账户和插件
+
+签名发布包检测到旧版云端配置或插件时会提示一次。也可随时选择「LyricsAdapter → 从 Electron 导入账户和插件…」。确认后才会从 GitHub 下载对应版本的签名助手（约 110 MB）。助手仅在本机读取旧版数据，系统可能请求钥匙串访问权限。核对来源后再确认导入。
+
+- 导入 WebDAV、Google Drive 配置和授权，以及兼容插件的代码、设置和登录信息。密码、令牌及插件凭据保存在本机钥匙串。已有账户、同 ID 插件和未绑定到已安装插件的凭据都会跳过。
+- 导入的插件默认停用。信任所列插件时可选择「保留原启用状态」。有失败项时可在菜单重试，原数据仍在。
+- 仅为新导入的账户恢复可用的云端曲目引用，保留当前播放队列。远端列表只在本次会话中恢复，认证头和临时链接不会写入曲库。重启后可在「设置 → 云端」重新连接或同步。
 
 ## 验证
 

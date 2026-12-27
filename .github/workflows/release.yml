@@ -41,7 +41,7 @@ jobs:
             exit 1
           fi
           # v0.* 与带预发布后缀（如 1.0.0-beta.1）的版本标为 Pre-release，正式版用户不会收到。
-          if [[ "$TAG" == v0.* || "$VERSION" == *-* ]]; then PRERELEASE=true; else PRERELEASE=false; fi
+          if [[ "$TAG" == v0.* || "${VERSION%%+*}" == *-* ]]; then PRERELEASE=true; else PRERELEASE=false; fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "Releasing ${TAG} (prerelease=${PRERELEASE}) from ${GITHUB_SHA}"
@@ -100,6 +100,16 @@ jobs:
 
       # macOS 发布产物由 SwiftUI 原生 arm64 构建产出，沿用 com.lyricsadapter.app 并生成
       # latest-mac.yml + .zip.blockmap（供现网 Electron 平滑自动更新）及 appcast.xml（供 Sparkle 后续更新）。
+      - name: Sign and notarize the optional Electron migration assistant
+        if: runner.os == 'macOS' && steps.mac_signing.outputs.signed == 'true'
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: node scripts/buildMacMigration.cjs
+
       - name: Build, sign and notarize macOS (SwiftUI arm64)
         if: runner.os == 'macOS' && steps.mac_signing.outputs.signed == 'true'
         env:
@@ -249,9 +259,17 @@ jobs:
             ZIP_BLOCKMAPS=(release/*.zip.blockmap)
             test "${#ZIP_BLOCKMAPS[@]}" -gt 0
             FILES+=(release/latest-mac.yml "${ZIP_BLOCKMAPS[@]}")
-          fi
-          if [ -f release/appcast.xml ]; then
+            test -s release/appcast.xml
+            test -s "release/LyricsAdapter-Migration-${TAG#v}-mac-arm64.zip"
             FILES+=(release/appcast.xml)
+            : > "$RUNNER_TEMP/previous.xml"
+            feed_ref=$(git ls-remote origin refs/heads/sparkle-feed)
+            if [ -n "$feed_ref" ]; then
+              git fetch origin refs/heads/sparkle-feed
+              git show FETCH_HEAD:appcast.xml > "$RUNNER_TEMP/previous.xml"
+              git rev-parse FETCH_HEAD > "$RUNNER_TEMP/feed-parent"
+            fi
+            python3 scripts/mergeSparkleFeed.py release/appcast.xml "$RUNNER_TEMP/previous.xml" "$RUNNER_TEMP/feed.xml" "$TAG"
           fi
           echo "Uploading: ${FILES[*]}"
           if [ "$PRERELEASE" = true ]; then PRE="--prerelease"; else PRE=""; fi
@@ -273,3 +291,21 @@ jobs:
           test -n "$RELEASE_ID"
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false > /dev/null
           echo "Published ${TAG} at ${GITHUB_SHA}"
+
+      # Publish the feed only after the corresponding release assets are public.
+      # An orphan branch keeps generated files out of dev/master and needs no Pages deployment.
+      - name: Publish Sparkle feed
+        if: hashFiles('release/latest-mac.yml') != ''
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          parents=()
+          if [ -s "$RUNNER_TEMP/feed-parent" ]; then
+            parents=(-p "$(cat "$RUNNER_TEMP/feed-parent")")
+          fi
+          blob=$(git hash-object -w "$RUNNER_TEMP/feed.xml")
+          tree=$(printf '100644 blob %s\tappcast.xml\n' "$blob" | git mktree)
+          commit=$(git commit-tree "$tree" "${parents[@]}" -m "chore: 更新 Sparkle 发布清单 $TAG")
+          git push origin "$commit:refs/heads/sparkle-feed"

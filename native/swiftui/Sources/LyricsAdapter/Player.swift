@@ -149,6 +149,7 @@ enum Panel {
     private(set) var preparing = false
     private(set) var lyrics: [LyricLine] = []
     private(set) var importStatus: String?
+    var accountImportStatus: String?
     var preferences = Preferences() {
         didSet {
             if preferences.volume != oldValue.volume || preferences.muted != oldValue.muted {
@@ -413,6 +414,32 @@ enum Panel {
         catalog.replace(list, for: .source(library))
         browse(.source(library))
         setFilter(GroupFilter())
+    }
+
+    // Restore only the lists belonging to newly imported accounts. Leave the
+    // current browser, playing queue and any existing native lists untouched.
+    func restoreElectronCloud(_ result: ElectronAccounts.Result) -> Int {
+        var count = 0
+        if let account = result.webdav, catalog.remoteList(for: .cloud(.pan123)) == nil {
+            let songs = result.cloud.compactMap { item in
+                item.webdavPath.flatMap { WebDAVSong.imported(path: $0, account: account) }
+            }
+            let list = CloudSettingsState.remotePlaylist(from: songs)
+            if !list.tracks.isEmpty { catalog.replace(list, for: .cloud(.pan123)) }
+            count += list.tracks.count
+        }
+        if result.driveFolder != nil, catalog.remoteList(for: .cloud(.gdrive)) == nil {
+            let files = result.cloud.compactMap { item -> GDriveAudioFile? in
+                guard let id = item.gdriveFileId, GDriveClient.isValidFileId(id),
+                      let name = item.fileName, GDriveClient.isAudioFileName(name) else { return nil }
+                return GDriveAudioFile(id: id, name: name, size: 0, modifiedTime: nil,
+                                       lyricsFileId: item.gdriveLrcFileId, lyricsExtension: "lrc")
+            }
+            let list = GDriveClient().remotePlaylist(from: files)
+            if !list.tracks.isEmpty { catalog.replace(list, for: .cloud(.gdrive)) }
+            count += list.tracks.count
+        }
+        return count
     }
 
     func connectCloud(_ songs: [WebDAVSong]) {

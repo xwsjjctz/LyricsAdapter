@@ -94,7 +94,7 @@ struct NativeUpdates {
     func latest(in data: Data) throws -> Update? {
         let releases = try JSONDecoder().decode([Entry<Release>].self, from: data)
         // Match electron/services/manualAppUpdate.ts, including the v0.* channel.
-        let allowPrerelease = currentVersion.hasPrefix("0.") || currentVersion.contains("-")
+        let allowPrerelease = SparkleConfiguration.allowsPrerelease(for: currentVersion)
         var best = current
         var result: Update?
         for entry in releases {

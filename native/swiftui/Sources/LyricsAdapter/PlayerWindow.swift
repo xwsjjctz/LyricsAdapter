@@ -36,7 +36,7 @@ struct PlayerWindow: View {
                         .allowsHitTesting(player.panel == nil)
                 }
 
-                if let status = player.importStatus {
+                if let status = player.accountImportStatus ?? player.importStatus {
                     Text(status).padding(.horizontal, 18).padding(.vertical, 10)
                         .playerGlass(radius: 18).padding(.top, 12)
                         .frame(maxHeight: .infinity, alignment: .top)

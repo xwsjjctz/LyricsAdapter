@@ -22,8 +22,37 @@ function regularFile(file: string): fs.Stats {
   return stat;
 }
 
+interface CloudReference {
+  webdavPath?: string;
+  gdriveFileId?: string;
+  gdriveLrcFileId?: string;
+  fileName?: string;
+}
+
+// Read only permanent file identities in the same SQLite snapshot as the
+// credentials. URLs, headers, cover caches and plugin streams are not portable.
+function readCloud(db: DatabaseSync, cloud: CloudReference[]): void {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='tracks'").get()) return;
+  let bytes = 0;
+  for (const row of db.prepare("SELECT record_json FROM tracks WHERE slot_id='cloud' ORDER BY position").iterate()) {
+    const raw = row['record_json'];
+    if (typeof raw !== 'string' || raw.length > 64 * 1024) continue;
+    let track: Record<string, unknown>;
+    try { track = JSON.parse(raw); } catch { continue; }
+    if (!track || typeof track !== 'object') continue;
+    const dav = track['webdavPath'], id = track['gdriveFileId'], name = track['fileName'], lyrics = track['gdriveLrcFileId'];
+    if (track['source'] === 'webdav' && typeof dav === 'string' && dav.length <= 8192) {
+      cloud.push({ webdavPath: dav });
+    } else if (track['source'] === 'gdrive' && typeof id === 'string' && typeof name === 'string') {
+      cloud.push({ gdriveFileId: id, fileName: name, ...(typeof lyrics === 'string' ? { gdriveLrcFileId: lyrics } : {}) });
+    } else continue;
+    bytes += Buffer.byteLength(raw);
+    if (bytes > 64 * MiB) throw new Error('Cloud index too large');
+  }
+}
+
 /** Do not initialize the normal repository. It may import, repair or rewrite state. */
-function readSettings(root: string): Record<string, string> {
+function readSettings(root: string, failed?: Set<string>, cloud?: CloudReference[]): Record<string, string> {
   const file = path.join(root, 'state.sqlite3');
   regularFile(file);
   const db = new DatabaseSync(file, { readOnly: true, timeout: 5000 });
@@ -45,8 +74,14 @@ function readSettings(root: string): Record<string, string> {
       }
       bytes += Buffer.byteLength(key) + Buffer.byteLength(value);
       if (bytes > 128 * MiB) throw new Error('Account data too large');
-      settings[key] = userStateCrypto.decodeSetting(key, value);
+      try {
+        settings[key] = userStateCrypto.decodeSetting(key, value);
+      } catch (error) {
+        if (!failed) throw error;
+        failed.add(key);
+      }
     }
+    if (cloud) readCloud(db, cloud);
     return settings;
   } finally {
     db.close();
@@ -93,9 +128,12 @@ function readPackage(folder: string, id: string, settings: Record<string, string
   };
 }
 
-function collect(root: string) {
+function collect(root: string, mac: boolean) {
   directory(root);
-  const settings = readSettings(root);
+  const failed = new Set<string>();
+  const cloud: CloudReference[] = [];
+  const settings = readSettings(root, mac ? failed : undefined, mac ? cloud : undefined);
+  const excluded = new Set<string>();
   const plugins: ReturnType<typeof readPackage>[] = [];
   const installed = new Set<string>();
   let size = 0;
@@ -107,7 +145,19 @@ function collect(root: string) {
     for (const item of fs.readdirSync(folder, { withFileTypes: true })) {
       const id = item.name;
       if (!PLUGIN_ID.test(id) || installed.has(id) || item.isFile()) continue;
-      const plugin = readPackage(path.join(folder, id), id, settings);
+      if (excluded.has(id)) continue;
+      let plugin;
+      try {
+        const aliases = Object.values(LEGACY_SECRET_KEYS[id] ?? {});
+        if ([...failed].some(key => aliases.includes(key) || key.startsWith(`music-plugin:${id}:secret:`))) {
+          throw new Error('Incomplete plugin account');
+        }
+        plugin = readPackage(path.join(folder, id), id, settings);
+      } catch (error) {
+        if (!mac) throw error;
+        excluded.add(id);
+        continue;
+      }
       size += plugin.source.length;
       if (size > 128 * MiB) throw new Error('Plugin data too large');
       plugins.push(plugin);
@@ -137,14 +187,55 @@ function collect(root: string) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid account');
     return value;
   }
-  return { version: 1, dav: object('webdav-config'), drive: object('gdrive-config'),
-    tokens: object('gdrive-oauth-tokens'), plugins, unbound };
+  return { object, plugins, unbound, excluded, failed, cloud };
+}
+
+/** Only the signed macOS assistant sends this snapshot to its verified parent. */
+export function collectMacAccountsFromSource(electronRoot: string) {
+  try {
+    const { object, plugins, unbound, excluded, failed, cloud } = collect(electronRoot, true);
+    function account(key: string) {
+      try {
+        const value = object(key);
+        if (!value) return null;
+        const fields = value as Record<string, unknown>;
+        const required = key === 'webdav-config' ? ['serverUrl', 'username', 'password']
+          : key === 'gdrive-config' ? ['clientId'] : [];
+        const optional = key === 'gdrive-config' ? ['folderId', 'folderName', 'clientSecret']
+          : key === 'gdrive-oauth-tokens' ? ['scope', 'accessToken', 'refreshToken', 'accountEmail'] : [];
+        if (required.some(name => typeof fields[name] !== 'string') ||
+            optional.some(name => fields[name] != null && typeof fields[name] !== 'string') ||
+            (key === 'gdrive-oauth-tokens' && fields['expiresAt'] != null && !Number.isFinite(fields['expiresAt']))) {
+          throw new Error('Invalid account fields');
+        }
+        return Object.fromEntries([...required, ...optional, ...(key === 'gdrive-oauth-tokens' ? ['expiresAt'] : [])]
+          .map(name => [name, fields[name]]));
+      }
+      catch { failed.add(key); return null; }
+    }
+    const dav = account('webdav-config');
+    const drive = account('gdrive-config');
+    const tokens = account('gdrive-oauth-tokens');
+    const driveFailed = failed.has('gdrive-config') || failed.has('gdrive-oauth-tokens');
+    // Never forward orphaned secrets. Preserve them only in the source profile.
+    return {
+      version: 1, cloud, dav, drive: driveFailed ? null : drive, tokens: driveFailed || !drive ? null : tokens,
+      skipped: excluded.size + unbound.filter(item => !excluded.has(item.id)).length +
+        Number(driveFailed || (!!tokens && !drive)) + Number(failed.has('webdav-config')),
+      plugins: plugins.map(({ id, source, digest, manifest, secrets, settings, wasEnabled }) => ({
+        id, source, digest, manifestData: Buffer.from(JSON.stringify(manifest)).toString('base64'),
+        secrets, settings, wasEnabled,
+      })),
+    };
+  } catch { throw new Error('Unable to read Electron account data'); }
 }
 
 /** Main process only. Deliver directly to the verified native importer over stdin. */
 export function collectNativeAccountsFromSource(electronRoot: string) {
   try {
-    return collect(electronRoot);
+    const { object, plugins, unbound } = collect(electronRoot, false);
+    return { version: 1, dav: object('webdav-config'), drive: object('gdrive-config'),
+      tokens: object('gdrive-oauth-tokens'), plugins, unbound };
   } catch {
     // JSON, SQLite, safeStorage and parser errors can contain data from the input.
     throw new Error('Unable to migrate saved credentials or installed plugins');

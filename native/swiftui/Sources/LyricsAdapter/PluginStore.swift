@@ -56,7 +56,8 @@ struct PluginStore {
         return (manifest, code)
     }
 
-    func install(_ package: PluginPackage, replacing previous: Approval?) throws {
+    func install(_ package: PluginPackage, replacing previous: Approval?,
+                 importedSettings: [String: String] = [:], enableImported: Bool = false) throws {
         let id = package.manifest.id
         var records = try approvals()
         guard records[id] == previous else { throw PluginError.unavailable }
@@ -71,13 +72,15 @@ struct PluginStore {
         try package.manifestData.write(to: staging.appending(path: "manifest.json"))
         try package.code.write(to: staging.appending(path: package.manifest.main))
 
+        try PluginSettingsStorage.stageImportedSettings(importedSettings, in: staging)
+
         // Keep the previous code until the approval has also been committed. Updates start disabled.
         let backup = directory.appending(path: ".previous-\(UUID())")
         if existing { try files.moveItem(at: folder, to: backup) }
         do {
             try files.moveItem(at: staging, to: folder)
             records[id] = Approval(manifestDigest: PluginPackage.digest(package.manifestData),
-                                   codeDigest: package.codeDigest, enabled: false)
+                                   codeDigest: package.codeDigest, enabled: enableImported && previous == nil)
             do { try save(records) }
             catch {
                 try? files.removeItem(at: folder)

@@ -8,6 +8,8 @@
 #   ./Build.command --release --output-dir <dir>      # Build, Developer ID sign, notarize, DMG + ZIP + latest-mac.yml + appcast.xml
 #   ./Build.command --release --unsigned --output-dir <dir>  # Build ad-hoc DMG only (no auto-update metadata)
 set -euo pipefail
+# Only the metadata signer needs this key. Keep it out of build tools and the assistant.
+export -n SPARKLE_ED_PRIVATE_KEY
 cd "$(dirname "$0")"
 
 package_only=false
@@ -57,6 +59,13 @@ if [[ -z "$app_version" ]]; then
 fi
 build_version="${LA_BUILD_VERSION:-$app_version}"
 
+if [[ "$release_mode" == true && "$unsigned_mode" == false ]]; then
+    : "${SPARKLE_PUBLIC_ED_KEY:?Signed releases require a Sparkle public key}"
+    if [[ -z "${SPARKLE_KEYCHAIN_ACCOUNT:-}" || "${GITHUB_ACTIONS:-}" == true ]]; then
+        : "${SPARKLE_ED_PRIVATE_KEY:?Signed releases require a Sparkle signing key}"
+    fi
+fi
+
 build_flags=(-c release --arch arm64 -Xswiftc -Osize -Xlinker -dead_strip)
 if [[ -d Vendor ]]; then
     [[ -f Vendor/GRDB.swift/Package.swift && -f Vendor/melismakit/Package.swift ]]
@@ -89,7 +98,16 @@ xcrun strip -x "$staged/Contents/MacOS/LyricsAdapter"
 cp Info.plist "$staged/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$app_version" "$staged/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$build_version" "$staged/Contents/Info.plist"
-if [[ -n "${SPARKLE_PUBLIC_ED_KEY:-}" ]]; then
+if [[ "$release_mode" == true && "$unsigned_mode" == false ]]; then
+    if [[ -z "${SPARKLE_ED_PRIVATE_KEY:-}" ]]; then
+        sparkle_bin="$PWD/.build/artifacts/sparkle/Sparkle/bin"
+        public_key="$("$sparkle_bin/generate_keys" --account "$SPARKLE_KEYCHAIN_ACCOUNT" -p)"
+        [[ "$public_key" == "$SPARKLE_PUBLIC_ED_KEY" ]] || { echo 'Unexpected Sparkle public key' >&2; exit 1; }
+    fi
+    assistant="${output_dir:-$PWD/release}/LyricsAdapter-Migration-${app_version}-mac-arm64.zip"
+    test -s "$assistant" || { echo "Build the signed migration assistant first." >&2; exit 1; }
+    digest="$(shasum -a 256 "$assistant" | cut -d' ' -f1)"
+    plutil -insert LAMigrationSHA256 -string "$digest" "$staged/Contents/Info.plist"
     plutil -replace SUPublicEDKey -string "$SPARKLE_PUBLIC_ED_KEY" "$staged/Contents/Info.plist"
 fi
 cp Sources/LyricsAdapter/Covers/default.webp Sources/LyricsAdapter/Covers/wall-background.jpg Sources/LyricsAdapter/Covers/source-*.png "$resources/Covers/"
@@ -160,6 +178,10 @@ if [[ -d "$bin/Sparkle.framework" ]]; then
 elif [[ -d "$PWD/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" ]]; then
     sparkle="$PWD/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
 fi
+if [[ "$release_mode" == true && "$unsigned_mode" == false && -z "$sparkle" ]]; then
+    echo 'Missing Sparkle.framework' >&2
+    exit 1
+fi
 sparkleDst=""
 if [[ -n "$sparkle" ]]; then
     frameworks="$staged/Contents/Frameworks"
@@ -183,7 +205,7 @@ if [[ -n "$sparkle" ]]; then
             mv "$macho.arm64" "$macho"
         fi
     done < <(find "$sparkleDst/Versions/B" -type f -perm -111 -print0)
-    if ! xcrun otool -l "$staged/Contents/MacOS/LyricsAdapter" | grep -q "@executable_path/../Frameworks"; then
+    if ! xcrun otool -l "$staged/Contents/MacOS/LyricsAdapter" | grep -F "@executable_path/../Frameworks" >/dev/null; then
         xcrun install_name_tool -add_rpath "@executable_path/../Frameworks" "$staged/Contents/MacOS/LyricsAdapter"
     fi
 fi
@@ -291,6 +313,10 @@ if [[ "$release_mode" == true ]]; then
         xcrun stapler validate "$staged"
         /usr/sbin/spctl --assess --type execute --verbose=2 "$staged"
 
+        # The assistant must recognize this signed parent and send an empty test
+        # snapshot. No live settings or Keychain entries are read by this check.
+        "$staged/Contents/MacOS/LyricsAdapter" --verify-electron-assistant "$assistant"
+
         # Publish ZIP after stapling so Squirrel.Mac & Sparkle receive a stapled .app.
         rm -f "$out_dir/$zip_name"
         /usr/bin/ditto -c -k --keepParent "$staged" "$out_dir/$zip_name"
@@ -314,7 +340,14 @@ if [[ "$release_mode" == true ]]; then
         xcrun stapler staple "$out_dir/$dmg_name"
         xcrun stapler validate "$out_dir/$dmg_name"
 
-        node ../../scripts/generateMacUpdateMetadata.cjs \
+        # Local release checks use Sparkle's signer without exporting the Keychain secret.
+        signature=""
+        if [[ -z "${SPARKLE_ED_PRIVATE_KEY:-}" ]]; then
+            signature="$("$sparkle_bin/sign_update" --account "$SPARKLE_KEYCHAIN_ACCOUNT" -p "$out_dir/$zip_name")"
+            test -n "$signature"
+        fi
+        SPARKLE_ED_PRIVATE_KEY="${SPARKLE_ED_PRIVATE_KEY:-}" node ../../scripts/generateMacUpdateMetadata.cjs \
+            --ed-signature "$signature" \
             --dir "$out_dir" \
             --version "$app_version" \
             --build-version "$build_version" \

@@ -385,6 +385,42 @@ actor GDriveAuth {
         )
     }
 
+    // Never pair a migrated refresh token with an existing OAuth client, even
+    // when the existing config is damaged or only its Keychain items remain.
+    func importIfAbsent(_ drive: ElectronAccounts.Drive, tokens: ElectronAccounts.Tokens?) throws -> Bool {
+        guard !FileManager.default.fileExists(atPath: configURL.path),
+              try secretStore.readClientSecret() == nil, try secretStore.readTokensData() == nil,
+              activeLoopback == nil, refreshTask == nil else { return false }
+        let client = drive.clientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !client.isEmpty else { throw GDriveError.missingClientId }
+        let folder = Self.normalizedOptional(drive.folderId)
+        if let folder, !GDriveClient.isValidFileId(folder) { throw GDriveError.invalidFileId }
+        let config = GDriveConfig(clientId: client, folderId: folder, folderName: drive.folderName,
+                                  accountEmail: tokens?.accountEmail)
+        var savedSecret = false, savedTokens = false
+        do {
+            if let secret = Self.normalizedOptional(drive.clientSecret) {
+                try secretStore.saveClientSecret(secret)
+                savedSecret = true
+            }
+            if let tokens {
+                let access = tokens.accessToken ?? "", refresh = tokens.refreshToken ?? ""
+                guard !access.isEmpty || !refresh.isEmpty else { throw GDriveError.notAuthorized }
+                // Electron's Date.now() is in milliseconds, Swift's Date in seconds.
+                try writeTokens(GDriveTokens(accessToken: access, refreshToken: refresh,
+                    expiresAt: (tokens.expiresAt ?? 0) / 1000, scope: tokens.scope ?? "",
+                    accountEmail: tokens.accountEmail))
+                savedTokens = true
+            }
+            try writeConfig(config)
+            return true
+        } catch {
+            if savedTokens { try? secretStore.deleteTokensData() }
+            if savedSecret { try? secretStore.deleteClientSecret() }
+            throw error
+        }
+    }
+
     func saveConfig(
         clientId: String,
         clientSecret: String?,
