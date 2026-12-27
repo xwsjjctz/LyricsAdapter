@@ -27,6 +27,10 @@ internal sealed partial class MainWindow : Window
     private bool startInFocus = Flag("--focus");
     private bool previewSwitcher = Flag("--preview") && Flag("--switcher");
     private readonly CanvasControl canvas = new();
+    private readonly Grid layers = new() { IsHitTestVisible = false };
+    private readonly RenderScheduler frames;
+    private bool legacy;
+    private bool loadingVisible;
     private readonly Canvas transport = new();
     private readonly Dictionary<string, Button> targets = [];
     private readonly Stopwatch clock = Stopwatch.StartNew();
@@ -41,6 +45,7 @@ internal sealed partial class MainWindow : Window
     private Scene? scene;
     private bool closed, hidden, dragFiles;
     private double savedAt, themeAt;
+    private double sampledAt = double.NegativeInfinity;
     private double Now => clock.Elapsed.TotalSeconds;
     private Preferences Pref => lib.Options;
     private string Tr(string zh, string en) => Pref.English ? en : zh;
@@ -53,12 +58,19 @@ internal sealed partial class MainWindow : Window
     public MainWindow()
     {
         Title = "LyricsAdapter";
+        frames = new(DispatcherQueue, RenderLayers);
+        legacy = preview && Flag("--legacy-render");
+        if (Flag("--render-stats")) RenderStats.Enable();
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         try
         {
             if (preview)
             {
+#if RENDER_BENCHMARK
+                lib = RenderFixture();
+#else
                 lib = ElectronImport.Read(Paths.Electron, Paths.Roaming);
+#endif
                 Pref.Muted = true;
                 Pref.Taskbar = false;
                 if (Flag("--flow")) Pref.Flow = true;
@@ -79,10 +91,11 @@ internal sealed partial class MainWindow : Window
             warning = "曲库读取失败，本次不会保存。请检查数据库或备份。";
         }
         player = new(lib, DispatcherQueue);
-        player.Changed += () => { SyncTargets(); Invalidate(); };
+        player.Changed += () => { SyncTargets(); Request(RenderDirty.Transport | RenderDirty.Lyrics); };
         player.Error += Notify;
         root.Background = new SolidColorBrush(Rgb(21, 18, 29));
         root.Children.Add(canvas);
+        root.Children.Add(layers);
         root.Children.Add(transport);
         root.Children.Add(shade);
         root.Children.Add(chrome);
@@ -131,17 +144,20 @@ internal sealed partial class MainWindow : Window
             }
             bool wasHidden = hidden;
             hidden = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+            if (!wasHidden && hidden) { frames.Stop(); scene?.ReleaseLayers(); }
             if (wasHidden && !hidden && Focusing) scene?.ResetLyrics();
-            if (!hidden) Invalidate();
+            if (!hidden && (wasHidden || e.DidSizeChange || e.DidPresenterChange)) Invalidate();
         };
         canvas.CreateResources += (sender, _) =>
         {
+            frames.Stop();
+            bool restoreFocus = Focusing;
             scene?.Dispose();
             scene = new Scene(sender.Device, lib, player, Invalidate);
             scene.Refresh();
             ResizePanel();
             UpdateAccessibility();
-            if (startInFocus && lib.Current != null)
+            if ((restoreFocus || startInFocus) && lib.Current != null)
             {
                 startInFocus = false;
                 scene.Focus.Set(true, Now, Pref.Glass, true);
@@ -154,6 +170,7 @@ internal sealed partial class MainWindow : Window
                 File.WriteAllText(Path.Combine(Paths.Root, $"ready-{id:N}"), "ready");
         };
         canvas.Draw += Render;
+        CompositionTarget.SurfaceContentsLost += RestoreSurfaces;
         canvas.SizeChanged += (_, e) =>
         {
             if (Focusing && (e.PreviousSize.Width <= e.PreviousSize.Height) != (e.NewSize.Width <= e.NewSize.Height))
@@ -173,6 +190,9 @@ internal sealed partial class MainWindow : Window
         InitializeUpdates();
         player.RefreshLyrics();
         RepairMetadata();
+#if RENDER_BENCHMARK
+        if (preview) RunFixture();
+#endif
     }
 
     private void FocusCanvas()
@@ -185,29 +205,78 @@ internal sealed partial class MainWindow : Window
     private void UpdateAccessibility()
     {
         if (scene == null) return;
-        scene.Reduced = !uiSettings.AnimationsEnabled;
-        scene.Opaque = access.HighContrast || !uiSettings.AdvancedEffectsEnabled;
+        bool reduced = !uiSettings.AnimationsEnabled;
+        bool opaque = access.HighContrast || !uiSettings.AdvancedEffectsEnabled;
+        if (scene.Reduced == reduced && scene.Opaque == opaque) return;
+        scene.Reduced = reduced;
+        scene.Opaque = opaque;
+        Invalidate();
     }
 
+    private double SamplePlayback()
+    {
+        player.Tick();
+        return sampledAt = Now;
+    }
+    private void RestoreSurfaces(object? sender, object args)
+    {
+        // The device can survive while its retained textures lose content.
+        // Recreate the visual tree as well as the CanvasControl fallback.
+        frames.Stop();
+        scene?.ReleaseLayers();
+        if (!closed && !hidden) canvas.Invalidate();
+    }
     private void Render(CanvasControl sender, CanvasDrawEventArgs e)
     {
         if (scene == null || closed) return;
-        player.Tick();
-        var time = Now;
+        frames.Stop();
+        scene.ReleaseLayers();
+        RenderStats.Current?.Begin(Now, full: true);
+        var time = SamplePlayback();
         if (PanelOpen && scene.PanelOpacity < 1) PlacePanel(time);
         scene.Draw(e.DrawingSession, Layout, time);
         if (dragFiles) e.DrawingSession.DrawRoundedRectangle(Layout.Screen.Inset(6), 20, 20, Blue, 4);
         SyncTargets();
         chrome.Opacity = 1 - scene.StartupOpacity;
-        // Win2D coalesces invalidations onto XAML's next composition frame.
-        // Stop requesting frames as soon as the last animation settles.
-        if (scene.NeedsFrame || player.ShowLoading || player.Playing) Invalidate();
+        RenderStats.Current?.End();
+        if (hidden) return;
+        if (CanCompose) frames.Request(RenderDirty.Content);
+        else if (scene.NeedsFrame || player.Playing) canvas.Invalidate();
+    }
+    private bool CanCompose => !legacy && !dragFiles && scene != null && scene.CanCompose(Layout, Now, canvas.Dpi);
+    private void RenderLayers(RenderDirty dirty)
+    {
+        if (closed || hidden || scene == null) return;
+        if (!CanCompose) { canvas.Invalidate(); return; }
+        RenderStats.Current?.Begin(Now, full: false);
+        try
+        {
+            var time = SamplePlayback();
+            if (PanelOpen && scene.PanelOpacity < 1) PlacePanel(time);
+            scene.Compose(layers, canvas.Dpi, time, dirty);
+            if ((dirty & RenderDirty.Content) != 0 || scene.TargetsChanged) SyncTargets();
+            if (scene.NeedsFrame) frames.Request(RenderDirty.Animation);
+            else frames.Schedule(scene.NextWake - Now);
+        }
+        catch (Exception ex)
+        {
+            RenderStats.Current?.Fallback(ex);
+            Paths.Log("composition", ex);
+            frames.Stop();
+            scene.ReleaseLayers();
+            if (canvas.Device.IsDeviceLost(ex.HResult)) canvas.Device.RaiseDeviceLost();
+            else legacy = true;
+            canvas.Invalidate();
+        }
+        finally { RenderStats.Current?.End(); }
     }
     private void Tick(DispatcherQueueTimer sender, object args)
     {
         if (closed) return;
-        player.Tick();
         double now = Now;
+        // Continuous word sweeps already sampled the playback session this frame.
+        if (now - sampledAt > .03) now = SamplePlayback();
+        RenderStats.Current?.Sample(now);
         if (now - themeAt > 1) { themeAt = now; UpdateAccessibility(); }
         if (now - savedAt > 7 && (player.Playing || lib.DirtyTracks)) Save();
         ServiceTick(now);
@@ -218,13 +287,21 @@ internal sealed partial class MainWindow : Window
             if (!PanelOpen && !Focusing) Cycle(1);
         }
         if (scene.VolumePopup && !scene.EditingVolume && !onSpeaker &&
-            !scene.VolumeRect.Contains(scene.Pointer) && now > volumeUntil) { scene.HideVolume(); Invalidate(); }
-        if (scene.Due(now) || player.Pending)
-            Invalidate();
+            !scene.VolumeRect.Contains(scene.Pointer) && now > volumeUntil) { scene.HideVolume(); Request(RenderDirty.Transport); }
+        if (scene.Due(now)) Request(RenderDirty.Animation);
+        if (loadingVisible != player.ShowLoading)
+        {
+            loadingVisible = player.ShowLoading;
+            Request(RenderDirty.Transport);
+        }
+        if (scene.CheckClock(sampledAt)) Request(RenderDirty.Clock);
     }
-    private void Invalidate()
+    private void Invalidate() => Request(RenderDirty.Content);
+    private void Request(RenderDirty dirty)
     {
-        if (!closed && !hidden) canvas.Invalidate();
+        if (closed || hidden) return;
+        if (CanCompose) frames.Request(dirty);
+        else canvas.Invalidate();
     }
     private void Save()
     {
@@ -240,11 +317,14 @@ internal sealed partial class MainWindow : Window
     private void Shutdown(object sender, WindowEventArgs e)
     {
         closed = true;
+        CompositionTarget.SurfaceContentsLost -= RestoreSurfaces;
+        frames.Dispose();
         timer.Stop(); lifetime.Cancel();
         player.Tick(); Save();
         DisposeServices();
         player.Dispose(); store?.Dispose();
         scene?.Dispose(); scene = null;
+        RenderStats.Current?.Dispose();
         canvas.RemoveFromVisualTree();
         ApplyPendingUpdate();
     }
@@ -253,7 +333,7 @@ internal sealed partial class MainWindow : Window
         if (scene == null) { warning = message; return; }
         scene.Status = message;
         scene.StatusUntil = Now + 3.8;
-        Invalidate();
+        Request(RenderDirty.Overlay);
     }
     private void Refresh(bool deselect = true)
     {
@@ -275,7 +355,7 @@ internal sealed partial class MainWindow : Window
     {
         if (closed || scene == null || !Focusing || !Layout.Portrait) return;
         scene.AnimateIcon(id, pressed, Now);
-        Invalidate();
+        Request(RenderDirty.Transport);
     }
     private void ActivateTransport(string id)
     {
@@ -366,7 +446,7 @@ internal sealed partial class MainWindow : Window
     private void Wake()
     {
         if (scene != null && Focusing && !pointerHold && !keyboardHold) scene.ControlsUntil = Now + 1;
-        Invalidate();
+        Request(RenderDirty.Pointer);
     }
     private bool pointerHold, keyboardHold;
     private void Hold(bool state, bool keyboard = false)
@@ -375,13 +455,13 @@ internal sealed partial class MainWindow : Window
         if (keyboard) keyboardHold = state;
         else pointerHold = state;
         scene.ControlsUntil = pointerHold || keyboardHold ? double.MaxValue : Now + 1;
-        Invalidate();
+        Request(RenderDirty.Pointer);
     }
     private void ToggleLayout()
     {
         ClosePanel();
         if (Focusing) ToggleFocus();
-        scene?.ToggleLayout(); StyleWindow(); Invalidate();
+        scene?.ToggleLayout(Now); StyleWindow(); Invalidate();
     }
     private void Browse(Shelf shelf)
     {

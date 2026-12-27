@@ -84,7 +84,7 @@ npm ci
 | Ctrl+左右方向键 | 上一首或下一首 |
 | 滚动或点按歌词 | 临时浏览，或跳到对应时间 |
 
-窗口会记住正常尺寸和最大化状态，恢复时限制在当前显示器工作区内。动画和播放时由 Win2D 请求下一次合成帧，静止后停止连续绘制。实际帧率取决于显示器刷新率和渲染负载。逐行及增强 LRC 的 `offset` 只应用一次，正数提前，负数延迟。无时间戳纯文本只能估算进度。
+窗口会记住正常尺寸和最大化状态，恢复时限制在当前显示器工作区内。逐字高亮跟随系统合成帧，实际帧率取决于显示器刷新率和渲染负载。逐行及增强 LRC 的 `offset` 只应用一次，正数提前，负数延迟。无时间戳纯文本只能估算进度。
 
 标题栏参照 [Electron Windows 分支](../../src/components/TitleBar.tsx)，系统保留最小化、最大化和关闭。应用仅提供紧挨系统按钮的 46 × 32 专注按钮。画布和 XAML 控件使用同源 Material Symbols 字形。
 
@@ -109,10 +109,28 @@ npm ci
 
 ## 当前渲染路径
 
-- [FocusBackdrop](Rendering/FocusBackdrop.cs) 的经典背景等比裁切封面、延伸边缘并按窗口缩放模糊半径。动态背景从 32 × 32 调色色图生成 [曲面](Rendering/ArtworkMesh.cs)，由 [Direct2D 像素着色器](Shaders/Fluid.hlsl) 驱动。背景换歌淡入 1 秒，快速切换会保留正在显示的混合画面。
-- [歌词解析器](Core/Lyrics.cs) 支持 LRC、增强 LRC、TTML、QRC、YRC。[LyricStage](Rendering/LyricStage.cs) 使用 DirectWrite 布局、逐字扫光、长音强调、非当前行模糊和弹簧跟随。
-- [Materials](Rendering/Materials.cs) 从应用的离屏画面生成中心与边缘两层模糊。播放栏、音量胶囊、搜索与设置使用常规玻璃，专注控制条和切换器使用清透玻璃。[玻璃着色器](Shaders/Glass.hlsl) 按实时圆角和 DPI 计算边缘折射、色散和高光。设置导航的选中区单独折射，滑动时跟随当前分区。系统关闭透明效果或启用高对比度时使用实色。
+- [合成层](Rendering/Composition/RetainedScene.cs)把 Win2D 绘制的曲库、封面、歌词、控制条和浮层分别交给 Windows 合成。进度、标题滚动、列表播放标记、封面缩放、加载图标旋转和竖屏按钮回弹由系统执行。媒体会话提供实际位置，[播放时钟](Playback/PlaybackClock.cs)每半秒检查一次进度动画，偏差达到 80 毫秒时校准。暂停、缓冲、跳播、拖动和速率变化会直接更新动画。
+- [帧调度](Rendering/Composition/RenderScheduler.cs)只在有绘制工作时订阅合成帧。稳定播放时，时间文字按秒更新，逐行歌词按时间戳切换，逐字歌词只在有词正在演唱时连续更新对应行。流光背景单独以约 30 Hz 绘制。最小化时释放合成层，恢复时按播放位置重建。启动、窗口尺寸变化和视图过渡仍用整窗画布，合成失败也可回退到此路径。
+- [FocusBackdrop](Rendering/FocusBackdrop.cs) 的经典背景等比裁切封面、延伸边缘并按窗口缩放模糊半径。动态背景从 32 × 32 调色色图生成 [曲面](Rendering/ArtworkMesh.cs)，由 [Direct2D 像素着色器](Shaders/Fluid.hlsl) 驱动。换歌时，合成器用 1 秒淡入新背景。快速切换会保留正在显示的混合画面。
+- [歌词解析器](Core/Lyrics.cs) 结合 Lyricify.Lyrics.Helper 与本地时间轴，支持 LRC、增强 LRC、TTML、QRC、YRC。[LyricStage](Rendering/LyricStage.cs) 用 Win2D 和 DirectWrite 整行排版，按字形区域绘制逐字扫光和长音。译文与主行一起移动，扫光时复用译文纹理。
+- [逐行跟随](Rendering/LyricMotion.cs) 根据相邻主唱的时间间隔和停顿调整弹簧，和声可以单独高亮。只有视口附近的行保留合成图层。[行图层](Rendering/Composition/LyricRow.cs) 交叉淡化清晰和模糊的文字，跳播会清除旧的滚动动画。
+- [Materials](Rendering/Materials.cs) 从应用的离屏画面生成中心与边缘两层模糊。播放栏、音量胶囊、搜索与设置使用常规玻璃，专注控制条和切换器使用清透玻璃。[玻璃着色器](Shaders/Glass.hlsl) 按实时圆角和 DPI 计算边缘折射、色散和高光。指针移动复用[边缘蒙版](Rendering/Composition/GlassLight.cs)，仅改变径向高光位置。设置导航的选中区单独折射，滑动时跟随当前分区。系统关闭透明效果或启用高对比度时使用实色。
 - [插件适配层](Plugins/guest.mjs) 复用 Electron 的协议、运行时与官方目录校验。[任务栏歌词](Playback/TaskbarLyrics.cs) 复用仓库既有的 Win32 宿主。
+
+### 复现渲染对照
+
+在有交互桌面的 Windows x64 环境准备好精简构建工具和 PATH 中的 `ffmpeg.exe`，从仓库根目录运行[测量脚本](Tests/Rendering/Measure.ps1)。它单独构建 `RenderBenchmark=true` 的 Release 预览，使用 80 首模拟曲目、合成歌词和两分钟的静音 M4A。常规发布包不含测试曲库。
+
+```powershell
+.\native\winui3\Tests\Rendering\Measure.ps1 -Compare -Gpu
+.\native\winui3\Tests\Rendering\Measure.ps1 -Scenes Wall,Marquee,Cadence,Duet,Portrait,Paused,IdleFocus,Exercise
+```
+
+对照组和合成组使用同一个程序。`-Compare` 先运行 `--legacy-render` 整窗路径，再运行合成路径。每个场景等窗口、歌词和播放时钟就绪后再运行 15 秒，暂停场景无需等时钟启动。稳定段取就绪后第 3 到 14 秒之间结束的采样窗口。采样时保持窗口可见，避免移动鼠标、调整大小或改变其他桌面负载。`Cadence` 覆盖短句、长停顿与有无译文交替。`Duet` 覆盖主唱与和声重叠。`Exercise` 单独检查暂停、拖动、跟随中跳播、连续切歌、浮层、横竖屏切换、按钮回弹、最小化恢复，以及列表与封面墙的悬停重绘。系统动画开启时，它还会用合成器实际返回的位置校验歌词弹簧和中断跳播。
+
+结果保存在 `native/winui3/.artifacts/render-check/`。汇总表 `summary.csv` 中的 `CpuMsPerSec` 为进程每秒消耗的 CPU 毫秒数，`canvas`、`library`、`flow`、`sweeps` 分别为每秒整窗、曲库、流光和逐字行绘制次数。单场 CSV 的 `work_p95`、`gap_p95` 等为每个采样窗口内绘制回调耗时和间隔的毫秒分位数。合成器可独立运行，回调次数不能代表实际显示帧率。`-Gpu` 依赖 Windows 的 GPU Engine 性能计数器，分别对播放器和桌面窗口管理器的各引擎百分比求和并取平均。多个引擎可能并行工作，桌面合成也会受其他应用影响，请勿据此推算整机 GPU 占用或耗电量。
+
+常规预览也可附加 `--render-stats`，输出 `%TEMP%\LyricsAdapter-render-<进程号>-<启动时间>.csv`。常规 `--preview` 仍按上文读取 Electron 快照，需要隔离数据时请用测量脚本。
 
 ## 初期选型记录
 

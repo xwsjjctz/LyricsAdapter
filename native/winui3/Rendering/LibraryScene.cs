@@ -99,7 +99,7 @@ internal sealed partial class Scene
         scrollTarget = null; flight = null;
         hoveredPoster = leavingPoster = -1;
     }
-    public void ToggleLayout()
+    public void ToggleLayout(double time)
     {
         int anchor = songs.Where(x => x.Area.MidY() >= (P.List ? l.RowsTop : 0)).Select(x => x.Index).DefaultIfEmpty(0).First();
         double old = library.View.Scroll;
@@ -114,7 +114,7 @@ internal sealed partial class Scene
         for (int i = first; i < Visible.Count && wall[i].Top <= wallOffset + l.Height; i++)
             if (wall[i].Bottom >= wallOffset) count++;
         double duration = PosterTravel + Min(1 - PosterTravel, Max(0, count - 1) * PosterDelay);
-        flight = Reduced || Focus.Open || count == 0 ? null : new(now, duration, P.List ? dest : old, wallOffset, first);
+        flight = Reduced || Focus.Open || count == 0 ? null : new(time, duration, P.List ? dest : old, wallOffset, first);
     }
     public void Locate(int index)
     {
@@ -142,6 +142,8 @@ internal sealed partial class Scene
     private double Range() => Max(0, P.List ? Visible.Count * Layout.Row + l.RowsTop + (Selecting ? 174 : 102) - l.Height : wall.Height - l.Height);
     private void DrawLibrary(CanvasDrawingSession ds)
     {
+        RenderStats.Current?.Library();
+        indicatorBox = default;
         songs.Clear(); shelves.Clear();
         ImportArea = Thumb = HeadingArea = default;
         ListClipTop = l.RowsTop;
@@ -191,21 +193,34 @@ internal sealed partial class Scene
             double h = l.Height - top, thumb = Max(24, h * h / (h + MaxScroll));
             double right = l.Width - (P.List ? l.ListMargin : 0);
             Thumb = new(right - 14, top + shelf.Scroll / MaxScroll * (h - thumb), 14, thumb);
-            bool active = Thumb.Contains(Pointer) || DraggingThumb;
-            bool hovered = Pointer.Y >= top && Pointer.X >= (P.List ? l.Sidebar + l.ListMargin + l.HeaderColumn : 0) && Pointer.X <= right;
-            NeedsFrame |= scrollFade.Update(active || hovered || scrollTarget != null, now, Reduced);
-            float width = active ? 9 : 6;
-            ds.FillRoundedRectangle(Thumb.MidX() - width / 2, Thumb.Y(), width, Thumb.H(),
-                width / 2, width / 2, Ink(P.Light, .42 * scrollFade.Value));
+            if (indicator == null) NeedsFrame |= DrawThumb(ds);
         }
+        if (indicator == null) NeedsFrame |= UpdateLocate();
+    }
+    private bool DrawThumb(CanvasDrawingSession ds)
+    {
+        double top = P.List ? ListClipTop : 0;
+        double right = l.Width - (P.List ? l.ListMargin : 0);
+        bool active = Thumb.Contains(Pointer) || DraggingThumb;
+        bool hovered = Pointer.Y >= top && Pointer.X >= (P.List ? l.Sidebar + l.ListMargin + l.HeaderColumn : 0) && Pointer.X <= right;
+        bool moving = scrollFade.Update(active || hovered || scrollTarget != null, now, Reduced);
+        float width = active ? 9 : 6;
+        ds.FillRoundedRectangle(Thumb.MidX() - width / 2, Thumb.Y(), width, Thumb.H(),
+            width / 2, width / 2, Ink(P.Light, .42 * scrollFade.Value));
+        return moving;
+    }
+    private bool UpdateLocate()
+    {
+        var shelf = library.View;
         bool onscreen = library.Active == shelf && songs.Any(x => Visible[x.Index].Id == Track?.Id
             && x.Area.Bottom >= (P.List ? ListClipTop : 0) && x.Area.Top <= l.Height - (Selecting ? 144 : 86));
         canLocate = Track != null && !onscreen && flight == null && !Focus.Open;
-        NeedsFrame |= locateFade.Update(canLocate, now, Reduced);
-        NeedsFrame |= selectionLift.Update(Selecting, now, Reduced);
+        bool moving = locateFade.Update(canLocate, now, Reduced);
+        moving |= selectionLift.Update(Selecting, now, Reduced);
         double side = 38 * (.9 + .1 * locateFade.Value);
         double center = !canLocate && locateBox.Width > 0 ? locateBox.MidX() : l.Width - (P.List ? l.LocateInset : 24) - 19;
         locateBox = Box(center, l.Height - 129 - selectionLift.Value * 58, side, side);
+        return moving;
     }
     private void DrawLocate(CanvasDrawingSession ds, CanvasRenderTarget background)
     {
@@ -311,7 +326,6 @@ internal sealed partial class Scene
             ds.DrawLine(firstRow.X(), firstRow.Y() - 4, firstRow.Right.F(), firstRow.Y() - 4, Ink(P.Light, .08));
         }
         using var region = ds.CreateLayer(1, new Rect(l.Sidebar, firstRow.Top, l.Pane, Max(1, l.Height - firstRow.Top)));
-        bool Marked(int i) => i < Visible.Count && (Selecting ? Selection.Contains(Visible[i].Id) : Visible[i].Id == Track?.Id);
         for (int i = Max(0, (int)(offset / Layout.Row)); i < Visible.Count; i++)
         {
             var r = l.RowRect(i, offset - travel);
@@ -332,35 +346,43 @@ internal sealed partial class Scene
                 else rowAlpha = plan.Cue(t, .62, .32);
             }
             if (P.List && rowAlpha > .01f) songs.Add((r, i));
-            var song = Visible[i];
-            bool marked = Marked(i), current = !Selecting && marked;
-            bool hovered = P.List && Pointer.Y >= firstRow.Top && r.Contains(Pointer) && !LocateHit(Pointer);
-            if (Selecting && !marked) rowAlpha *= .55f;
-            using var alpha = rowAlpha < 1 ? ds.CreateLayer(rowAlpha) : null;
-            if (current || hovered)
-            {
-                using var shape = PanelShape(ds, r, 8);
-                ds.FillGeometry(shape, current ? ListBlue() : ListHover);
-            }
-            if (Selecting && marked)
-            {
-                using var outline = PanelShape(ds, r.Inset(1.5), 6.5f);
-                ds.DrawGeometry(outline, Rgb(241, 155, 209), 3);
-            }
-            // Skip the divider on both sides of highlighted rows without
-            // painting over an adjacent playing or selection outline.
-            if (!marked && !hovered && !Marked(i + 1) && (i + 1 == Visible.Count || !r.Shift(0, Layout.Row).Contains(Pointer)))
-                ds.FillRectangle(r.X() + 60, r.Bottom.F() - 1, r.W() - 68, 1, Ink(P.Light, .08));
-            var thumb = new Rect(r.X + 8, r.Y + 6.5, 40, 40);
-            if (thumbAlpha > 0)
-            {
-                using var handoff = thumbAlpha < 1 ? ds.CreateLayer(thumbAlpha) : null;
-                ds.Cover(art.Get(song, 128), thumb, 8);
-                if (current) Bars(ds, thumb);
-            }
-            Fields(ds, r, song, current);
-            if (i == DropIndex) ds.DrawLine(r.X(), r.Y(), r.Right.F(), r.Y(), ThemeAccent(P.Light), 3);
+            bool hovered = !SeparateRowHover && P.List && Pointer.Y >= firstRow.Top && r.Contains(Pointer) && !LocateHit(Pointer);
+            DrawListRow(ds, r, i, hovered, rowAlpha, thumbAlpha);
         }
+    }
+
+    private bool SeparateRowHover => indicator != null && bannerPhase >= 1;
+    private bool Marked(int j) => j >= 0 && j < Visible.Count && (Selecting ? Selection.Contains(Visible[j].Id) : Visible[j].Id == Track?.Id);
+
+    private void DrawListRow(CanvasDrawingSession ds, Rect r, int i, bool hovered, float rowAlpha, float thumbAlpha)
+    {
+        var song = Visible[i];
+        bool marked = Marked(i), current = !Selecting && marked;
+        if (Selecting && !marked) rowAlpha *= .55f;
+        using var alpha = rowAlpha < 1 ? ds.CreateLayer(rowAlpha) : null;
+        if (current || hovered)
+        {
+            using var shape = PanelShape(ds, r, 8);
+            ds.FillGeometry(shape, current ? ListBlue() : ListHover);
+        }
+        if (Selecting && marked)
+        {
+            using var outline = PanelShape(ds, r.Inset(1.5), 6.5f);
+            ds.DrawGeometry(outline, Rgb(241, 155, 209), 3);
+        }
+        // Skip the divider on both sides of highlighted rows without
+        // painting over an adjacent playing or selection outline.
+        if (!marked && !hovered && !Marked(i + 1) && (i + 1 == Visible.Count || SeparateRowHover || !r.Shift(0, Layout.Row).Contains(Pointer)))
+            ds.FillRectangle(r.X() + 60, r.Bottom.F() - 1, r.W() - 68, 1, Ink(P.Light, .08));
+        var thumb = new Rect(r.X + 8, r.Y + 6.5, 40, 40);
+        if (thumbAlpha > 0)
+        {
+            using var handoff = thumbAlpha < 1 ? ds.CreateLayer(thumbAlpha) : null;
+            ds.Cover(art.Get(song, 128), thumb, 8);
+            if (current) Bars(ds, thumb);
+        }
+        Fields(ds, r, song, current);
+        if (i == DropIndex) ds.DrawLine(r.X(), r.Y(), r.Right.F(), r.Y(), ThemeAccent(P.Light), 3);
     }
 
     private void Fields(CanvasDrawingSession ds, Rect r, Song? s, bool current)
@@ -407,6 +429,7 @@ internal sealed partial class Scene
     {
         using var shape = PanelShape(ds, box, 8);
         ds.FillGeometry(shape, Black(.35));
+        if (indicator != null) { indicatorBox = box; return; }
         for (int i = 0; i < 3; i++)
         {
             double h = (i == 1 ? 16 : i == 2 ? 11 : 9) * (player.Playing && !Reduced ? .8 - .45 * Cos((now + .3 * i) * PI / .9) : 1);
@@ -416,19 +439,23 @@ internal sealed partial class Scene
     private void DrawWall(CanvasDrawingSession ds, double offset, float t)
     {
         int first = wall.FirstVisible(offset);
-        int over = -1;
-        if (flight == null)
-            for (int i = first; i < Visible.Count && wall[i].Top <= offset + l.Height; i++)
-                if (wall[i].Shift(0, -offset).Contains(Pointer)) { over = i; break; }
-        if (over != hoveredPoster)
+        float hoverAmount = 0;
+        if (indicator == null)
         {
-            leavingPoster = hoveredPoster;
-            leavingZoom = Ease((now - posterChanged) / .42, 0, .58);
-            hoveredPoster = over;
-            posterChanged = now;
+            int over = -1;
+            if (flight == null)
+                for (int i = first; i < Visible.Count && wall[i].Top <= offset + l.Height; i++)
+                    if (wall[i].Shift(0, -offset).Contains(Pointer)) { over = i; break; }
+            if (over != hoveredPoster)
+            {
+                leavingPoster = hoveredPoster;
+                leavingZoom = Ease((now - posterChanged) / .42, 0, .58);
+                hoveredPoster = over;
+                posterChanged = now;
+            }
+            hoverAmount = Ease((now - posterChanged) / .42, 0, .58);
+            NeedsFrame |= !Reduced && hoverAmount < 1 && (hoveredPoster >= 0 || leavingPoster >= 0);
         }
-        float hoverAmount = Ease((now - posterChanged) / .42, 0, .58);
-        NeedsFrame |= !Reduced && hoverAmount < 1 && (hoveredPoster >= 0 || leavingPoster >= 0);
         for (int i = first; i < Visible.Count; i++)
         {
             var r = wall[i].Shift(0, -offset);
@@ -457,43 +484,52 @@ internal sealed partial class Scene
                 r = Box(rect.MidX(), rect.MidY(), Lerp(r.Width, side, travel) * scale, Lerp(r.Height, side, travel) * scale);
             }
             if (!P.List && posterAlpha > .01f) songs.Add((r, i));
-            bool hover = i == hoveredPoster, current = Track?.Id == song.Id, selected = Selection.Contains(song.Id);
+            bool hover = indicator == null && i == hoveredPoster;
             using var handoff = posterAlpha < 1 ? ds.CreateLayer(posterAlpha) : null;
             using var shape = travel > 0 ? PanelShape(ds, r, travel * 8) : null;
             using var mask = shape == null ? null : ds.CreateLayer(1, shape);
-            float amount = hover ? hoverAmount : i == leavingPoster ? leavingZoom * (1 - hoverAmount) : 0;
+            float amount = hover ? hoverAmount : indicator == null && i == leavingPoster ? leavingZoom * (1 - hoverAmount) : 0;
             ds.Cover(image, r, 0, 1, Reduced || flight != null ? 1 : 1 + .04f * amount);
             if (travel * 1.72f >= 1) continue;
-            using var clip = ds.CreateLayer(1 - Smooth(Phase(travel * 1.72)), r);
-            var (large, details) = wall.Caption(i);
-            details |= current || hover;
-            using var gradient = new CanvasLinearGradientBrush(ds, [
-                new CanvasGradientStop { Position = .35f, Color = Black(0) },
-                new CanvasGradientStop { Position = .58f, Color = Black(.18) },
-                new CanvasGradientStop { Position = 1, Color = Black(.72) }
-            ]) { StartPoint = new(0, r.Y()), EndPoint = new(0, r.Bottom.F()), Opacity = details ? 1 : .6f };
-            ds.FillRectangle(r, gradient);
-            int pad = large ? 14 : 10;
-            ds.Label(song.Title, new(r.X + pad, r.Bottom - pad - (details ? 16 : 0) - (large ? 26 : 19), r.Width - pad * 2, large ? 26 : 19), large ? 19 : 13, White(), 750);
-            if (details) ds.Label(song.Artist, new(r.X + pad, r.Bottom - pad - 16, r.Width - pad * 2, 16), large ? 12 : 11, White(.78), 500);
-            if (Selecting && !selected) ds.FillRectangle(r, Black(.4));
-            if (current && !Selecting || DropIndex == i)
-            {
-                float level = Reduced || !player.Playing || !current || Focus.Open ? 0 : player.Level(dt);
-                ds.DrawRectangle(r.Inset(1.5), Rgb(247, 158, 214, DropIndex == i ? 1 : .65 + level * .35), 3);
-                for (int n = 3; n <= 8 + level * 22; n += 2)
-                    ds.DrawRectangle(r.Inset(n), Rgb(247, 158, 214, .6 / n), 2);
-            }
-            if (Selecting)
-            {
-                if (selected) ds.DrawRectangle(r.Inset(1.5), Rgb(241, 155, 209), 3);
-                SelectionMark(ds, Box(r.Right - 19, r.Top + 19, 22, 22), selected);
-            }
+            if (indicator != null && !Selecting && Track?.Id == song.Id && DropIndex != i) indicatorBox = r;
+            DrawPosterDetails(ds, r, i, hover, travel);
         }
     }
+
+    private void DrawPosterDetails(CanvasDrawingSession ds, Rect r, int i, bool hover, float travel = 0)
+    {
+        var song = Visible[i];
+        bool current = Track?.Id == song.Id, selected = Selection.Contains(song.Id);
+        using var clip = ds.CreateLayer(1 - Smooth(Phase(travel * 1.72)), r);
+        var (large, details) = wall.Caption(i);
+        details |= current || hover;
+        using var gradient = new CanvasLinearGradientBrush(ds, [
+            new CanvasGradientStop { Position = .35f, Color = Black(0) },
+            new CanvasGradientStop { Position = .58f, Color = Black(.18) },
+            new CanvasGradientStop { Position = 1, Color = Black(.72) }
+        ]) { StartPoint = new(0, r.Y()), EndPoint = new(0, r.Bottom.F()), Opacity = details ? 1 : .6f };
+        ds.FillRectangle(r, gradient);
+        int pad = large ? 14 : 10;
+        ds.Label(song.Title, new(r.X + pad, r.Bottom - pad - (details ? 16 : 0) - (large ? 26 : 19), r.Width - pad * 2, large ? 26 : 19), large ? 19 : 13, White(), 750);
+        if (details) ds.Label(song.Artist, new(r.X + pad, r.Bottom - pad - 16, r.Width - pad * 2, 16), large ? 12 : 11, White(.78), 500);
+        if (Selecting && !selected) ds.FillRectangle(r, Black(.4));
+        if (current && !Selecting || DropIndex == i)
+        {
+            float level = indicator != null || Reduced || !player.Playing || !current || Focus.Open ? 0 : player.Level(dt);
+            ds.DrawRectangle(r.Inset(1.5), Rgb(247, 158, 214, DropIndex == i ? 1 : .65 + level * .35), 3);
+            for (int n = 3; n <= 8 + level * 22; n += 2)
+                ds.DrawRectangle(r.Inset(n), Rgb(247, 158, 214, .6 / n), 2);
+        }
+        if (Selecting)
+        {
+            if (selected) ds.DrawRectangle(r.Inset(1.5), Rgb(241, 155, 209), 3);
+            SelectionMark(ds, Box(r.Right - 19, r.Top + 19, 22, 22), selected);
+        }
+    }
+    private Rect SelectionBox => Box(l.Width / 2, l.Height - 141, Min(P.English ? 360 : 304, l.Width - 20), 46);
     private void DrawSelection(CanvasDrawingSession ds, CanvasRenderTarget background)
     {
-        SelectArea = Box(l.Width / 2, l.Height - 141, Min(P.English ? 360 : 304, l.Width - 20), 46);
+        SelectArea = SelectionBox;
         fx.Glass(ds, background, SelectArea, 23, Material.Sheet, P.Light);
         string[] labels = [$"{Selection.Count} " + Tr("首已选中", "selected"), Tr("全选", "All"), Tr("移除所选", "Remove"), Tr("完成", "Done")];
         var remove = Selection.Count > 0 ? ThemeAccent(P.Light) : Ink(P.Light, .35);

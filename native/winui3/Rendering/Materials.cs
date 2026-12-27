@@ -26,11 +26,32 @@ internal sealed class Materials : IDisposable
     private readonly GaussianBlurEffect rim = new() { BorderMode = EffectBorderMode.Hard };
     public bool Opaque { get; set; }
     public Point Pointer { get; set; }
+    public bool HasLens => !Opaque && glass != null;
+
+    // Negative light intensity selects only the original continuous corner
+    // and rim falloff. No blur, refraction or scene colour is evaluated here.
+    public void LightMask(CanvasDrawingSession ds, CanvasRenderTarget source, Rect rect, float radius, Material kind)
+    {
+        if (!HasLens) return;
+        RenderStats.Current?.Rim();
+        float dpi = source.Dpi / 96;
+        float width = kind is Material.Sheet or Material.Switcher ? 10 : kind is Material.Navigation ? 6 : 9;
+        glass!.Source1 = glass.Source2 = source;
+        glass.Properties["Bounds"] = new Vector4(rect.Center(), rect.W() / 2, rect.H() / 2) * dpi;
+        glass.Properties["Optics"] = new Vector4(CornerExtent(rect, radius) * dpi, 0, 0, 0);
+        glass.Properties["Surface"] = new Vector4(source.SizeInPixels.Width, source.SizeInPixels.Height, dpi, 1);
+        glass.Properties["Light"] = new Vector4(0, 0, -1, width);
+        glass.Properties["Profile"] = new Vector2(0, kind is Material.Focus or Material.Navigation ? 1 : 0);
+        using var shape = PanelShape(ds, rect, radius);
+        using var clip = ds.CreateLayer(1, shape);
+        ds.DrawImage(glass, new Vector2(rect.X(), rect.Y()), rect);
+    }
 
     public void Glass(CanvasDrawingSession ds, CanvasRenderTarget scene, Rect rect, float radius,
         Material kind, bool light, float opacity = 1, float chrome = 1, float tintMix = 0, Rect segment = default)
     {
         if (rect.Width <= 0 || rect.Height <= 0 || opacity <= 0) return;
+        RenderStats.Current?.Glass();
         bool clear = kind is Material.Focus or Material.Switcher or Material.Navigation;
         // Blur standard deviations and optical depth are DIPs. Regular glass
         // keeps large shapes visible. Clear glass has a steeper, narrower lip.
@@ -105,6 +126,12 @@ internal sealed class Materials : IDisposable
         }
         using var shine = Gradient(ds, rect, White(.17 * chrome), Black(.045 * chrome));
         ds.DrawGeometry(shape, shine, 1.5f);
+    }
+
+    public void ReleaseSample()
+    {
+        if (glass != null) glass.Source1 = glass.Source2 = null;
+        body.Source = rim.Source = null;
     }
 
     public void Dispose()

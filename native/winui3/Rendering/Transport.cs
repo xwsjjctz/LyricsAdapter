@@ -215,48 +215,59 @@ internal sealed partial class Scene
     {
         DrawSeek(ds);
         DrawButtons(ds);
+        DrawVolumeSlider(ds);
+    }
+    private void DrawVolumeSlider(CanvasDrawingSession ds)
+    {
         Slider(ds, VolumeTrack, P.Muted ? 0 : P.Volume, true, l.Portrait, true);
         if (l.Portrait)
             symbols.Draw(ds, Symbols.VolumeUp, new(VolumeTrack.Right + 8, VolumeTrack.Top, 28, 44),
                 PortraitSpeakerSize, White(.93));
     }
-    private void DrawButtons(CanvasDrawingSession ds)
+    private readonly record struct ButtonStyle(string Glyph, float Size, Windows.UI.Color Color);
+    private ButtonStyle StyleForButton(string key)
     {
         bool light = LightControls;
+        bool big = Focus.Open && l.Portrait;
+        bool lens = Focus.Open && !big;
+        var color = !big && key == "mode" ? P.Mode == PlaybackMode.Order ?
+            Ink(light, .64) : Blue : Ink(light, .93);
+        string glyph = key switch
+        {
+            "mode" => P.Mode switch
+            {
+                PlaybackMode.Random => Symbols.Shuffle,
+                PlaybackMode.Repeat => Symbols.RepeatOne,
+                _ => Symbols.Repeat
+            },
+            "mute" => P.Muted || P.Volume <= 0 ? Symbols.Muted : big ? Symbols.VolumeDown : Symbols.VolumeUp,
+            "previous" => big ? Symbols.Rewind : Symbols.Previous,
+            "next" => big ? Symbols.Forward : Symbols.Next,
+            _ => player.ShowLoading ? Symbols.Working : player.Playing || player.Pending ? Symbols.Pause : Symbols.Play
+        };
+        float size = key switch
+        {
+            "mode" => big ? 17 : lens ? 18 * l.Scale : 15,
+            "mute" => big ? PortraitSpeakerSize : lens ? 19 * l.Scale : 17,
+            "play" => big ? 47 : lens ? 20 * l.Scale : 16,
+            _ => big ? 34 : lens ? 16 * l.Scale : 15
+        };
+        if (glyph == Symbols.Working) size *= 1.15f;
+        return new(glyph, size, color);
+    }
+
+    private void DrawButtons(CanvasDrawingSession ds)
+    {
         foreach (var (key, r) in Buttons())
         {
             float x = r.MidX(), y = r.MidY();
-            bool big = Focus.Open && l.Portrait;
-            bool lens = Focus.Open && !big;
-            var color = !big && key == "mode" ? P.Mode == PlaybackMode.Order ?
-                Ink(light, .64) : Blue : Ink(light, .93);
-            string glyph = key switch
-            {
-                "mode" => P.Mode switch
-                {
-                    PlaybackMode.Random => Symbols.Shuffle,
-                    PlaybackMode.Repeat => Symbols.RepeatOne,
-                    _ => Symbols.Repeat
-                },
-                "mute" => P.Muted || P.Volume <= 0 ? Symbols.Muted : big ? Symbols.VolumeDown : Symbols.VolumeUp,
-                "previous" => big ? Symbols.Rewind : Symbols.Previous,
-                "next" => big ? Symbols.Forward : Symbols.Next,
-                _ => player.ShowLoading ? Symbols.Working : player.Playing || player.Pending ? Symbols.Pause : Symbols.Play
-            };
-            float size = key switch
-            {
-                "mode" => big ? 17 : lens ? 18 * l.Scale : 15,
-                "mute" => big ? PortraitSpeakerSize : lens ? 19 * l.Scale : 17,
-                "play" => big ? 47 : lens ? 20 * l.Scale : 16,
-                _ => big ? 34 : lens ? 16 * l.Scale : 15
-            };
-            if (big)
+            var (glyph, size, color) = StyleForButton(key);
+            if (Focus.Open && l.Portrait)
             {
                 float press = IconPress(key);
                 if (!Reduced) size *= 1 - .07f * press;
-                color = Ink(light, .93 * (1 - .28 * Max(0, press)));
+                color = Ink(LightControls, .93 * (1 - .28 * Max(0, press)));
             }
-            if (glyph == Symbols.Working) size *= 1.15f;
             var transform = ds.Transform;
             if (glyph == Symbols.Working && !Reduced)
             {
@@ -272,6 +283,11 @@ internal sealed partial class Scene
         var r = SeekTrack;
         double duration = player.Duration, time = Preview ?? player.Position;
         Slider(ds, r, duration > 0 ? time / duration : 0, Focus.Open, Focus.Open && l.Portrait, false);
+        DrawTimes(ds, r, duration, time);
+    }
+    private void DrawTimes(CanvasDrawingSession ds, Rect r, double duration, double time)
+    {
+        RenderStats.Current?.Labels();
         bool under = Focus.Open && l.Portrait;
         if (Focus.Open && !under)
         {
@@ -291,7 +307,7 @@ internal sealed partial class Scene
         ds.Label(under ? "−" + Clock(Max(0, duration - time)) : Clock(duration), under ? new Rect(r.Right - 50, r.Bottom, 50, 18) : new Rect(r.Right + pad, r.MidY() - 10, 36, 20),
             font, color, under ? 600 : 500, under ? CanvasHorizontalAlignment.Right : CanvasHorizontalAlignment.Left);
     }
-    private void Slider(CanvasDrawingSession ds, Rect rect, double progress, bool focus, bool portrait, bool volume)
+    private SliderStyle SliderAppearance(Rect rect, bool focus, bool portrait, bool volume)
     {
         var press = volume ? volumePress : seekPress;
         bool active = press.Down;
@@ -300,16 +316,23 @@ internal sealed partial class Scene
         NeedsFrame |= animating;
         float amount = animating ? press.At(now) : active ? 1 : 0;
         float h = portrait ? 5 + 5 * amount : focus && (active || hover) ? 6 : 4;
+        return new(h, portrait ? White(.86 + .14 * amount) : Blue,
+            portrait ? 0 : Min(focus ? 9f * l.Scale : 9f, rect.W() / 2), (active ? 7.5f : 6.5f) * (focus ? l.Scale : 1));
+    }
+    private void SliderBase(CanvasDrawingSession ds, Rect rect, float h, bool focus)
+    {
+        ds.FillRoundedRectangle(rect.X(), rect.MidY() - h / 2, rect.W(), h, h / 2, h / 2, Ink(LightControls, focus ? .24 : .18));
+    }
+    private void Slider(CanvasDrawingSession ds, Rect rect, double progress, bool focus, bool portrait, bool volume)
+    {
+        var (h, fill, half, radius) = SliderAppearance(rect, focus, portrait, volume);
         float x = rect.X(), y = rect.MidY();
         float w = rect.W() * (float)Clamp(progress, 0, 1);
-        ds.FillRoundedRectangle(x, y - h / 2, rect.W(), h, h / 2, h / 2, Ink(LightControls, focus ? .24 : .18));
-        var fill = portrait ? White(.86 + .14 * amount) : Blue;
+        SliderBase(ds, rect, h, focus);
         if (w > 0) ds.FillRoundedRectangle(x, y - h / 2, w, h, h / 2, h / 2, fill);
         if (!portrait && rect.W() > 0)
         {
-            float half = Min(focus ? 9f * l.Scale : 9f, rect.W() / 2);
             float center = x + Clamp(w, half, rect.W() - half);
-            float radius = (active ? 7.5f : 6.5f) * (focus ? l.Scale : 1);
             var thumb = Box(center, y, half * 2, radius * 2);
             ds.Shadow(thumb, radius, 3, 1, .16f);
             ds.FillRoundedRectangle(thumb, radius, radius, White());

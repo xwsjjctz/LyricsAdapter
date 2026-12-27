@@ -31,7 +31,7 @@ internal sealed partial class MainWindow
         if (scene == null || Focusing || PanelOpen || Layout.Width < 680) return;
         scene.RevealVolume(Now);
         volumeUntil = Now + .5;
-        Invalidate();
+        Request(RenderDirty.Transport);
     }
     private static bool Down(VirtualKey key) => (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;
     private void InstallInput()
@@ -65,7 +65,7 @@ internal sealed partial class MainWindow
             var p = e.GetCurrentPoint(canvas).Position;
             if (Abs(scene.PanelPointer.X - p.X) + Abs(scene.PanelPointer.Y - p.Y) < 3) return;
             scene.PanelPointer = p;
-            Invalidate();
+            Request(RenderDirty.Overlay);
         }), true);
         canvas.PointerReleased += Released;
         canvas.PointerCanceled += (_, _) => CancelDrag();
@@ -74,7 +74,7 @@ internal sealed partial class MainWindow
         {
             if (scene != null) scene.Pointer = new(-100, -100);
             Hold(false);
-            Invalidate();
+            Request(RenderDirty.Pointer);
         };
         canvas.RightTapped += (_, e) =>
         {
@@ -103,17 +103,25 @@ internal sealed partial class MainWindow
         else if (Focusing)
         {
             if (scene.InLyricShield(pointer.Position)) Wake();
-            else scene.ScrollLyrics(pointer.Position, amount, Now);
+            else
+            {
+                scene.ScrollLyrics(pointer.Position, amount, Now);
+                Request(RenderDirty.Lyrics);
+            }
         }
-        else scene.Scroll(amount, pointer.Position.X < Layout.Sidebar);
-        Invalidate(); e.Handled = true;
+        else
+        {
+            scene.Scroll(amount, pointer.Position.X < Layout.Sidebar);
+            Request(RenderDirty.Library);
+        }
+        e.Handled = true;
     }
     private void Pressed(object sender, PointerRoutedEventArgs e)
     {
         if (scene == null || !scene.Ready || PanelOpen || drag != Drag.None) return;
         var pointer = e.GetCurrentPoint(canvas);
         if (!pointer.Properties.IsLeftButtonPressed) return;
-        if (scene.VolumePopup && !scene.VolumeRect.Contains(pointer.Position)) { scene.HideVolume(); Invalidate(); }
+        if (scene.VolumePopup && !scene.VolumeRect.Contains(pointer.Position)) { scene.HideVolume(); Request(RenderDirty.Transport); }
         FocusCanvas();
         moved = false;
         last = start = pointer.Position;
@@ -149,7 +157,7 @@ internal sealed partial class MainWindow
         }
         if (scene.VolumePopup && scene.VolumeRect.Inset(-6).Contains(p)) volumeUntil = Now + .5;
         if (drag != Drag.None) UpdateDrag(p);
-        Invalidate();
+        Request(RenderDirty.Pointer);
     }
     private void UpdateDrag(Point p)
     {
@@ -166,10 +174,12 @@ internal sealed partial class MainWindow
             case Drag.Item when moved && !Focusing && initial >= 0 && lib.View == lib.Local:
                 scene.DropIndex = scene.SongAt(p); break;
         }
-        last = p; Invalidate();
+        last = p;
+        Request(drag is Drag.Seek or Drag.Volume ? RenderDirty.Transport : Focusing ? RenderDirty.Lyrics : RenderDirty.Library);
     }
     private void CancelDrag()
     {
+        if (drag == Drag.None) return;
         bool slider = drag is Drag.Volume or Drag.Seek;
         drag = Drag.None;
         if (scene == null) return;
@@ -177,13 +187,10 @@ internal sealed partial class MainWindow
         if (slider)
         {
             scene.EndSlider(Now);
-            if (Focusing)
-            {
-                Wake();
-            }
+            if (Focusing) Wake();
         }
         scene.Dragging = scene.DraggingThumb = false; scene.DropIndex = -1;
-        Invalidate();
+        Request(slider ? RenderDirty.Transport : Focusing ? RenderDirty.Lyrics : RenderDirty.Library);
     }
     private void Released(object sender, PointerRoutedEventArgs e)
     {
@@ -204,7 +211,6 @@ internal sealed partial class MainWindow
             lib.Move(lib.View, initial, drop); Refresh();
         }
         else if (!moved && action is Drag.Scroll or Drag.Item) Click(start);
-        Invalidate();
     }
     private void Click(Point p)
     {
@@ -223,7 +229,7 @@ internal sealed partial class MainWindow
         if (scene.IsBar(p)) return;
         if (Focusing)
         {
-            if (scene.LyricAt(p) is { } ms)
+            if (scene.LyricAt(p, Now) is { } ms)
             {
                 scene.ResetLyrics();
                 player.Seek((ms - (lib.Current?.AdvanceMs ?? 0)) / 1000d, true);

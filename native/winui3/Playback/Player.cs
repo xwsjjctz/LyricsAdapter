@@ -22,6 +22,8 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
     private double length;
     private int epoch;
     private readonly AudioLevel meter = new();
+    private double sessionRate;
+    public double Rate => Playing ? sessionRate : 0;
     public float Level(float dt) => meter.Read(Playing, dt);
     public bool Playing => intent && ready;
     public bool Pending => intent && !ready;
@@ -51,7 +53,9 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
     {
         if (!ready || media == null) return;
         var session = media.PlaybackSession;
-        if (session.PlaybackState is MediaPlaybackState.Playing or MediaPlaybackState.Paused)
+        var state = session.PlaybackState;
+        sessionRate = state == MediaPlaybackState.Playing ? Math.Max(0, session.PlaybackRate) : 0;
+        if (state is MediaPlaybackState.Playing or MediaPlaybackState.Paused)
             library.Active.Position = Math.Max(0, session.Position.TotalSeconds);
     }
 
@@ -165,6 +169,7 @@ internal sealed class Player(Library library, DispatcherQueue ui) : IDisposable
         loading?.Dispose();
         loading = null;
         ready = intent = false;
+        sessionRate = 0;
         length = 0;
         if (media != null)
         {

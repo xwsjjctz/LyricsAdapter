@@ -51,6 +51,16 @@ D2D_PS_ENTRY(main)
     // The centre stays flat. Smoothly taper both the slope and its derivative
     // at the inner seam so a moving edge never doubles the artwork.
     float slope=edge*edge*(3-2*edge);
+    // A retained highlight needs only the optical profile. Its gradient
+    // moves on the compositor without sampling either blurred input again.
+    if (Light.z < 0)
+    {
+        float rim=saturate(.82*dpi+.5-inset);
+        float sky=saturate(.5-dot(normal,float2(.13,.46)));
+        float base=slope*(rim*(.095+.14*sky+.05*Profile.y)+.025*sky);
+        float alpha=slope*(.042*rim+.014)/max(.5,1-base);
+        return alpha.xxxx;
+    }
     float cosI=sqrt(saturate(1-slope*slope));
     float cosR=sqrt(saturate(1-slope*slope/2.25));
     float bend=.894427*slope*(cosR-cosI/1.5)/max(.001,cosI*cosR+slope*slope/1.5);
