@@ -106,6 +106,10 @@ describe('macOS release prerequisites', () => {
     expect(() => verifyReleaseArtifacts(directory, 'win')).toThrow('.exe.blockmap');
     fs.writeFileSync(path.join(directory, `${name}.blockmap`), 'blockmap');
     expect(() => verifyReleaseArtifacts(directory, 'win')).not.toThrow();
+    fs.writeFileSync(path.join(directory, 'latest.yml'), JSON.stringify({
+      version, files, path: 'LyricsAdapter-win-x64-Setup.exe',
+    }));
+    expect(() => verifyReleaseArtifacts(directory, 'win')).toThrow('Electron NSIS');
   });
 
   it('rejects modified artifacts and missing metadata before upload', () => {
@@ -139,6 +143,8 @@ describe('macOS release prerequisites', () => {
 
     expect(result.edSigned).toBe(true);
     expect(() => verifyReleaseArtifacts(directory, 'mac')).not.toThrow();
+    expect(require('js-yaml').load(fs.readFileSync(path.join(directory, 'latest-mac.yml'), 'utf8')))
+      .toMatchObject({ minimumSystemVersion: '24.0.0' });
 
     const appcast = fs.readFileSync(result.appcastPath, 'utf8');
     expect(appcast).toContain(`<sparkle:shortVersionString>${version}</sparkle:shortVersionString>`);

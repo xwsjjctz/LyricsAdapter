@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Windows + .NET 10: dotnet run --project native/winui3/Tests/Migration -- --preview
 using LyricsAdapter.Core;
+using LyricsAdapter.WinUI;
 using System.Text.Json;
 
 static void Check(bool ok, string message)
@@ -9,6 +10,7 @@ static void Check(bool ok, string message)
 }
 
 Check(OperatingSystem.IsWindows() && Paths.Preview, "Run on Windows with --preview to isolate diagnostics.");
+CheckActivation();
 var temp = Directory.CreateTempSubdirectory("LyricsAdapter-Migration-");
 try
 {
@@ -27,6 +29,24 @@ finally
 {
     if (temp.Parent?.FullName == Path.TrimEndingDirectorySeparator(Path.GetTempPath()) &&
         temp.Name.StartsWith("LyricsAdapter-Migration-", StringComparison.Ordinal)) temp.Delete(recursive: true);
+}
+
+static void CheckActivation()
+{
+    var name = "LyricsAdapter.Test." + Guid.NewGuid().ToString("N");
+    using (var first = new DesktopActivation(name))
+    using (var next = new DesktopActivation(name))
+    {
+        Check(first.Primary && !next.Primary, "Only one player owns the library");
+        Check(!next.Redirect(TimeSpan.Zero), "Do not acknowledge an unready window");
+        using var activated = new ManualResetEventSlim();
+        first.Listen(confirm => { confirm(); activated.Set(); });
+        Check(activated.Wait(TimeSpan.FromSeconds(5)), "Forward launch requests queued during startup");
+        Check(next.Redirect(TimeSpan.FromSeconds(5)), "Restore a running player");
+    }
+    using var reopened = new DesktopActivation(name);
+    Check(reopened.Primary, "Release activation handles on exit");
+    Console.WriteLine("Desktop activation checks passed.");
 }
 
 static void RoundTrip(Fixture f, string slot)

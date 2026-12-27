@@ -115,6 +115,9 @@ async function generateMacUpdateMetadata({
   // macOS installations to auto-update directly into the SwiftUI native bundle.
   const latestMac = {
     version,
+    // electron-updater compares os.release() (Darwin), Sparkle compares macOS.
+    // macOS 15 is Darwin 24. Keep older Macs on the compatible Electron build.
+    minimumSystemVersion: '24.0.0',
     files: [
       { url: zipName, sha512: zipMeta.sha512, size: zipMeta.size },
       { url: dmgName, sha512: dmgMeta.sha512, size: dmgMeta.size },

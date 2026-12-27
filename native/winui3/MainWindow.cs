@@ -44,6 +44,7 @@ internal sealed partial class MainWindow : Window
     private readonly nint hwnd;
     private Scene? scene;
     private bool closed, hidden, dragFiles;
+    private bool firstDraw = true;
     private double savedAt, themeAt;
     private double sampledAt = double.NegativeInfinity;
     private double Now => clock.Elapsed.TotalSeconds;
@@ -165,9 +166,6 @@ internal sealed partial class MainWindow : Window
             }
             if (warning != null) Notify(warning);
             StyleWindow();
-            if (store != null && Environment.GetCommandLineArgs() is [_, "--handoff", var token] &&
-                Guid.TryParseExact(token, "N", out var id))
-                File.WriteAllText(Path.Combine(Paths.Root, $"ready-{id:N}"), "ready");
         };
         canvas.Draw += Render;
         CompositionTarget.SurfaceContentsLost += RestoreSurfaces;
@@ -195,6 +193,14 @@ internal sealed partial class MainWindow : Window
 #endif
     }
 
+    internal bool ShowExisting()
+    {
+        if (closed) return false;
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+            presenter.Restore();
+        Activate();
+        return store != null;
+    }
     private void FocusCanvas()
     {
         if (!closed && !PanelOpen && root.IsLoaded) root.Focus(FocusState.Programmatic);
@@ -239,6 +245,11 @@ internal sealed partial class MainWindow : Window
         SyncTargets();
         chrome.Opacity = 1 - scene.StartupOpacity;
         RenderStats.Current?.End();
+        if (firstDraw && store != null)
+        {
+            firstDraw = false;
+            Program.WindowReady(this);
+        }
         if (hidden) return;
         if (CanCompose) frames.Request(RenderDirty.Content);
         else if (scene.NeedsFrame || player.Playing) canvas.Invalidate();

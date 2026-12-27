@@ -10,5 +10,6 @@
     <Compile Include="../AccountChecks.cs" />
     <Compile Include="../LibraryChecks.cs" />
     <Compile Include="../LyricsChecks.cs" />
+    <Compile Include="../../DesktopActivation.cs" />
   </ItemGroup>
 </Project>

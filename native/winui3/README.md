@@ -58,8 +58,10 @@ npm ci
 
 1. 旧版按原有更新流程安装 NSIS 过渡版。下次启动先备份 `~/.la`、索引和封面，校验原生安装器，安装后逐文件核对，再用匿名管道把账户和插件交给原生迁移进程。原生安装较新或文件校验失败时，保留原安装并打开 Electron。
 2. 在 `%LOCALAPPDATA%\LyricsAdapter.Backups\transition-<id>` 的暂存副本中合并。保留本地路径、已有原生歌单与标签、四个播放槽、兼容偏好、快捷键、歌单覆盖、插件及凭据。已有原生账户和同名插件优先，冲突账户的私有列表不会挂到其他账户。未映射字段和缓存保留在备份中。启用迁入的插件需要明确确认。
-3. 回读校验通过后替换原生数据目录，原目录保留在同一备份下的 `WinUI`。切换中断会在下次打开时检查恢复记录。成功后由 `electron-v1.json` 防止重复导入。旧入口等待新窗口就绪后退出，后续更新交给 Velopack。
+3. 回读校验通过后替换原生数据目录，原目录保留在同一备份下的 `WinUI`。切换中断会在下次打开时检查恢复记录。成功后由 `electron-v1.json` 防止重复导入。旧入口等待原生窗口完成首次绘制后退出。再次打开旧入口会唤回已运行的原生窗口，后续更新交给 Velopack。
 4. 迁移或启动失败时回到 Electron。也可给原 Electron 程序加 `--electron` 手动回退。两端独立保存，之后的编辑不会双向同步。恢复旧原生库前退出两个程序，另存当前数据，再将备份中的 `WinUI` 放回 `%LOCALAPPDATA%\LyricsAdapter.WinUI3`。
+
+切换要求 Windows 10 版本 2004（内部版本 19041）或更高，旧系统继续使用 Electron。发布前 [VerifyTransition.ps1](VerifyTransition.ps1) 核对过渡包内的安装器与原生安装器，以及迁移清单与完整更新包内的每个应用文件。任务栏歌词在没有历史开关记录时默认开启，组件异常退出会自动重试。
 
 在 Windows 上用 `dotnet run --project native/winui3/Tests/Migration -- --preview` 验证隔离迁移、冲突恢复及歌词时序。安装 FFmpeg 后，用 `dotnet run --project native/winui3/Tests/M4A -- --preview` 生成临时样本并验证系统播放与跳转。
 

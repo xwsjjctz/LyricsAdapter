@@ -149,6 +149,11 @@ jobs:
         if: runner.os == 'Windows'
         run: npm run size:win
 
+      - name: Verify Electron handoff against the native update package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./native/winui3/VerifyTransition.ps1
+
       - name: Verify release artifacts and update metadata
         if: runner.os == 'Windows' || steps.mac_signing.outputs.signed == 'true'
         run: npm run release:verify -- ${{ matrix.artifact }}
@@ -250,12 +255,17 @@ jobs:
           fi
           echo "Uploading: ${FILES[*]}"
           if [ "$PRERELEASE" = true ]; then PRE="--prerelease"; else PRE=""; fi
+          NOTES=()
+          if [ -s ".github/release-notes/$TAG.md" ]; then
+            NOTES=(--notes "$(cat ".github/release-notes/$TAG.md")")
+          fi
           # A draft does not create its tag; publishing it tags the built commit.
           gh release create "$TAG" "${FILES[@]}" \
             --draft \
             --target "$GITHUB_SHA" \
             --title "$TAG" \
             --generate-notes \
+            "${NOTES[@]}" \
             $PRE
           # Drafts have no tag yet, so look the draft up by id rather than by tag name.
           RELEASE_ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate \

@@ -14,6 +14,13 @@ function verifyReleaseArtifacts(directory, platform) {
   if (metadata?.version !== version || !Array.isArray(metadata.files) || !metadata.files.length) {
     throw new Error(`${metadataFile}: missing files or version does not match package.json (${version}).`);
   }
+  if (platform === 'win') {
+    const nsis = `LyricsAdapter-Setup-${version}.exe`;
+    if (metadata.files.length !== 1 || metadata.files[0].url !== nsis ||
+        (metadata.path !== undefined && metadata.path !== nsis)) {
+      throw new Error('latest.yml must target only the versioned Electron NSIS installer.');
+    }
+  }
   const extensions = new Set();
   for (const file of metadata.files) {
     const name = typeof file.url === 'string' ? decodeURIComponent(file.url) : '';

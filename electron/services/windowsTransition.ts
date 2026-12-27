@@ -3,6 +3,7 @@ import { app, dialog } from 'electron';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync, backup } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -78,12 +79,15 @@ async function launch(exe: string, profile: string): Promise<void> {
   child.on('error', () => { exited = true; });
   child.on('exit', () => { exited = true; });
   child.unref();
-  for (let i = 0; i < 300 && !exited; i++) {
+  for (let i = 0; i < 300; i++) {
     await delay(100);
+    // A second launch exits as soon as the original window acknowledges it.
+    // Do not lose that receipt when the process exits before our first poll.
     if (fs.existsSync(ready)) {
-      fs.unlinkSync(ready);
+      try { fs.unlinkSync(ready); } catch { /* Cleanup cannot invalidate a successful launch. */ }
       return;
     }
+    if (exited) break;
   }
   throw new Error('Native window unavailable');
 }
@@ -93,6 +97,9 @@ async function launch(exe: string, profile: string): Promise<void> {
 export async function transitionToWindows(source: string, initializeLegacy: () => void): Promise<boolean> {
   if (!app.isPackaged || process.platform !== 'win32' || process.arch !== 'x64' || process.argv.includes('--electron'))
     return false;
+  // Match the native TargetPlatformMinVersion. Older systems keep Electron.
+  const [major = 0, , build = 0] = os.release().split('.').map(Number);
+  if (!(major > 10 || (major === 10 && build >= 19041))) return false;
   const bundle = path.join(process.resourcesPath, 'transition');
   const local = process.env['LOCALAPPDATA'];
   if (!local || !fs.existsSync(bundle)) return false;
@@ -104,7 +111,8 @@ export async function transitionToWindows(source: string, initializeLegacy: () =
   let phase = 'preflight';
   try {
     const manifest: Manifest = JSON.parse(fs.readFileSync(path.join(bundle, 'manifest.json'), 'utf8'));
-    if (manifest.version !== app.getVersion()) throw new Error('Version mismatch');
+    if (manifest.version !== app.getVersion() || !manifest.files['LyricsAdapter.exe'] ||
+        !manifest.files['LyricsAdapter.Core.dll']) throw new Error('Incomplete or mismatched native bundle');
     const version = installedVersion(current);
     if (!fs.existsSync(marker)) {
       if (version && comparePluginVersions(version, manifest.version) > 0) throw new Error('Newer version installed');
@@ -136,8 +144,6 @@ export async function transitionToWindows(source: string, initializeLegacy: () =
       if (!version || version !== manifest.version) await run(setup, ['--silent']);
       if (installedVersion(current) !== manifest.version) throw new Error('Setup did not complete');
       phase = 'verify';
-      if (!manifest.files['LyricsAdapter.exe'] || !manifest.files['LyricsAdapter.Core.dll'])
-        throw new Error('Missing native manifest');
       for (const [name, hash] of Object.entries(manifest.files)) verify(path.join(current, name), hash);
       phase = 'import';
       const payload = Buffer.from(JSON.stringify({ version: 1, id, accounts }));
@@ -153,7 +159,14 @@ export async function transitionToWindows(source: string, initializeLegacy: () =
         detail: en ? 'Existing native accounts take priority. The original profile and its backup are intact.'
           : '原生版已有账户优先。未关联的凭据已单独保存，原始数据和备份均已保留。',
       });
-    } else if (!version) return false; // Respect a later native uninstall.
+    } else {
+      if (!version) return false; // Respect a later native uninstall.
+      // An older shortcut must not reinstall over a newer Velopack update.
+      // Only redirect after the native importer has committed a valid receipt.
+      const receipt = JSON.parse(fs.readFileSync(marker, 'utf8'));
+      if (receipt.version !== 1 || typeof receipt.backup !== 'string' || !/^[a-f0-9]{32}$/.test(receipt.backup))
+        throw new Error('Invalid migration receipt');
+    }
     phase = 'launch';
     await launch(exe, profile);
     return true;
