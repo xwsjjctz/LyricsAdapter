@@ -35,8 +35,8 @@ function Wait-UpgradeStep([string]$Description, [scriptblock]$Ready) {
 function Open-TestPlayer([string]$Argument = '') {
     $start = [Diagnostics.ProcessStartInfo]::new($player)
     $start.WorkingDirectory = $legacy
-    # Hosted Windows sessions have no physical display adapter.
-    $start.ArgumentList.Add('--disable-gpu')
+    $start.ArgumentList.Add('--enable-logging=file')
+    $start.ArgumentList.Add("--log-file=$env:RUNNER_TEMP\electron-smoke.log")
     if ($Argument) { $start.ArgumentList.Add($Argument) }
     return [Diagnostics.Process]::Start($start)
 }
@@ -140,3 +140,7 @@ Start-Sleep -Seconds 5
 Close-TestPlayer $rollback
 if ((Get-FileHash "$profile/library.sqlite").Hash -ne $nativeHash) { throw 'Rollback changed WinUI data.' }
 Write-Host 'Explicit Electron rollback preserved the native database.'
+if (Test-Path "$env:RUNNER_TEMP/electron-smoke.log") {
+    Select-String -Path "$env:RUNNER_TEMP/electron-smoke.log" -Pattern 'FATAL|renderer process|crash|exception' |
+        Select-Object -Last 8 -ExpandProperty Line
+}
