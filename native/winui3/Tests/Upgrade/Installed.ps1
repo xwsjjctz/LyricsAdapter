@@ -41,12 +41,7 @@ function Open-TestPlayer([string]$Argument = '') {
     $start.WorkingDirectory = $legacy
     $start.ArgumentList.Add('--enable-logging=file')
     $start.ArgumentList.Add("--log-file=$env:RUNNER_TEMP\electron-smoke.log")
-    if ($Previous -eq '0.7.3') {
-        $start.ArgumentList.Add('--disable-webgl')
-        $start.ArgumentList.Add('--disable-accelerated-2d-canvas')
-    } else {
-        $start.ArgumentList.Add('--disable-audio-output')
-    }
+    $start.ArgumentList.Add('--lang=zh-CN')
     if ($Argument) { $start.ArgumentList.Add($Argument) }
     return [Diagnostics.Process]::Start($start)
 }
