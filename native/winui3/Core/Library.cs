@@ -48,7 +48,7 @@ public sealed class Preferences
     public bool WordSync { get; set; } = true;
     public bool CheckAutomatically { get; set; } = true;
     public bool DownloadAutomatically { get; set; } = true;
-    public bool Taskbar { get; set; }
+    public bool Taskbar { get; set; } = true;
     public string TaskbarPlacement { get; set; } = "auto";
     public double? TaskbarPosition { get; set; }
     public string Quality { get; set; } = "320";

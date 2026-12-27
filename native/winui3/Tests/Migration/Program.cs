@@ -19,6 +19,7 @@ try
     foreach (var slot in new[] { "local", "cloud", "online", "playlist" })
         RoundTrip(new Fixture(Path.Combine(temp.FullName, slot)), slot);
     FreshInstall(new Fixture(Path.Combine(temp.FullName, "fresh")));
+    FreshInstall(new Fixture(Path.Combine(temp.FullName, "taskbar-disabled")), taskbar: false);
     ExistingAccounts(new Fixture(Path.Combine(temp.FullName, "account-conflict")));
     FailureAndRecovery(new Fixture(Path.Combine(temp.FullName, "recovery")));
 }
@@ -66,7 +67,7 @@ static void RoundTrip(Fixture f, string slot)
     var prefs = lib.Options;
     Check(prefs is { WindowWidth: 385, WindowHeight: 800, Maximized: true }, "Normal bounds and maximize state");
     Check(prefs is { List: true, English: true, Light: true, FontSize: 31, LineGap: 17, AutoMatchLyrics: false,
-        TaskbarPlacement: "manual", TaskbarPosition: .45, Quality: "m4a", CheckAutomatically: false } &&
+        Taskbar: false, TaskbarPlacement: "manual", TaskbarPosition: .45, Quality: "m4a", CheckAutomatically: false } &&
         prefs.DownloadDirectory == f.Root + "-downloads" && prefs.Bindings["native"] == "F11" &&
         prefs.Bindings["next"] == "Ctrl+Right" && prefs.PlaylistNames["provider:qq:81"] == "Favorites" &&
         prefs.HiddenPlaylists.IsSupersetOf([list.Id, "provider:qq:81"]), "Preferences, shortcuts and playlist overrides");
@@ -86,12 +87,14 @@ static void RoundTrip(Fixture f, string slot)
     Console.WriteLine($"Migration passed with {slot} active.");
 }
 
-static void FreshInstall(Fixture f)
+static void FreshInstall(Fixture f, bool? taskbar = null)
 {
-    f.SeedElectron("local");
+    Check(new Preferences().Taskbar, "Taskbar lyrics default on");
+    f.SeedElectron("local", taskbar: taskbar);
     f.Apply();
     using var store = new Store(f.Root);
     var lib = store.Load(seedLocal: false);
+    Check(lib.Options.Taskbar == (taskbar ?? true), "Electron taskbar preference or default");
     Check(!Directory.Exists(f.Previous) && lib.Local.Songs.Count == 2 &&
         lib.Current is { Id: "incoming", Title: "Original", Duration: 70 } && lib.Local.Position == 23.5,
         "Fresh profile without a native database");

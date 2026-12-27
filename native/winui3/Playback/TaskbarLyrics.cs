@@ -25,6 +25,14 @@ internal sealed partial class TaskbarJson : JsonSerializerContext { }
 internal sealed class TaskbarLyrics : IDisposable
 {
     public static readonly string Host = Path.Combine(AppContext.BaseDirectory, "LyricsAdapter.TaskbarHost.exe");
+    public bool Ready => ready;
+    public static bool InUse()
+    {
+        using var current = Process.GetCurrentProcess();
+        var hosts = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Host));
+        try { return hosts.Any(host => host.SessionId == current.SessionId); }
+        finally { foreach (var host in hosts) host.Dispose(); }
+    }
     private readonly Process child = new();
     private readonly Channel<string> messages = Channel.CreateUnbounded<string>(new() { SingleReader = true, SingleWriter = true });
     private readonly DispatcherQueue ui;
@@ -61,7 +69,7 @@ internal sealed class TaskbarLyrics : IDisposable
             child.BeginOutputReadLine();
             _ = Write(child.StandardInput);
         }
-        catch { child.Dispose(); throw; }
+        catch { disposed = true; child.Dispose(); throw; }
     }
     private void Failed() => ui.TryEnqueue(() => { if (!disposed) fault(); });
     private async Task Write(StreamWriter output)

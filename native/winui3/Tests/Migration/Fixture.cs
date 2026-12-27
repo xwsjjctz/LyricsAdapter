@@ -26,6 +26,7 @@ internal sealed class Fixture(string root)
         lib.Playlists.Add(playlist);
         lib.Select(lib.Local, exclusive);
         lib.Options.CheckAutomatically = false;
+        lib.Options.Taskbar = false;
         lib.Options.Quality = "m4a";
         lib.Options.Bindings["native"] = "F11";
         lib.Options.HiddenPlaylists.Add(playlist.Id);
@@ -36,7 +37,7 @@ internal sealed class Fixture(string root)
 
     // Mirror Electron's SQLite v1 records. The application stores cached
     // titles, covers and synchronized lyrics separately from its track IDs.
-    public void SeedElectron(string active, bool invalid = false)
+    public void SeedElectron(string active, bool invalid = false, bool? taskbar = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Source)!);
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -94,6 +95,7 @@ internal sealed class Fixture(string root)
             ["app-shortcuts"] = """{"next":{"currentKey":"CmdOrCtrl+ArrowRight","defaultKey":"F1"}}""",
             ["playlist-overrides"] = """{"qq:81":{"hidden":true,"name":"Favorites"}}"""
         };
+        if (taskbar.HasValue) settings["la_windows_taskbar_lyrics_enabled"] = taskbar.Value ? "true" : "false";
         foreach (var (key, value) in settings) Insert("INSERT INTO settings VALUES($0,$1,0)", key, value);
 
         var cache = Path.Combine(Backup, "lyrics-adapter");

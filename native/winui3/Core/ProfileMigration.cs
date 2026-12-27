@@ -156,6 +156,8 @@ public static class ProfileMigration
         }
         pref.CheckAutomatically = old.Options.CheckAutomatically;
         pref.DownloadAutomatically = old.Options.DownloadAutomatically;
+        // Electron normally has no enabled flag. Keep an explicit opt-out on either side.
+        pref.Taskbar &= old.Options.Taskbar;
         pref.Quality = old.Options.Quality;
         pref.HiddenPlaylists.UnionWith(old.Options.HiddenPlaylists);
         foreach (var (k,v) in old.Options.Bindings) pref.Bindings.TryAdd(k,v);
