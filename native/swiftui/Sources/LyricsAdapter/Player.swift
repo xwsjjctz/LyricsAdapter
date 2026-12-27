@@ -150,6 +150,7 @@ enum Panel {
     @ObservationIgnored private var menuBarLyrics: MenuBarLyrics?
     @ObservationIgnored private var store: LibraryStore?
     @ObservationIgnored private var snapshotURL: URL?
+    var profileReady: Bool { store?.mergeFailed == false }
     private(set) var current: Track?
     private(set) var playing = false
     private(set) var preparing = false
@@ -234,6 +235,11 @@ enum Panel {
                 )
                 saved = try library.read()
                 store = library
+                if library.mergeFailed {
+                    message = "未能合并 Electron 曲库，已保留原曲库，下次启动会重试。"
+                } else if databaseURL == nil, electronDatabaseURL == nil {
+                    ElectronUpdateCache.cleanAfterUpgrade()
+                }
             }
             if let saved {
                 catalog = Catalog(local: saved.local, playlists: saved.playlists ?? [])
@@ -252,7 +258,8 @@ enum Panel {
                 if let track = local.first(where: { $0.id == saved.activeID }) {
                     current = track
                     active = saved.active ?? Route(shelf: .source(.local))
-                    clock.time = max(0, min(saved.time, track.duration))
+                    clock.time = max(0, track.duration == ElectronMigration.placeholderDuration
+                                     ? saved.time : min(saved.time, track.duration))
                 } else {
                     current = local.first
                 }
@@ -344,6 +351,8 @@ enum Panel {
         save()
     }
 
+    @ObservationIgnored private var importedQueues = Set<Shelf>()
+    @ObservationIgnored private var loadedPluginIDs = Set<String>()
     private(set) var playlistRevision = 0
     func retryPlaylistSongs() { playlistRevision += 1 }
     private(set) var playlistFailures: [String] = []
@@ -355,6 +364,11 @@ enum Panel {
         var failures: [String] = []
         do {
             let plugins = try await service.list()
+            let libraries = try await service.importedLibraries()
+            guard !Task.isCancelled else { return }
+            if Set(libraries.keys) != loadedPluginIDs {
+                _ = installQueues(libraries, service: service, resume: false)
+            }
             for plugin in plugins where plugin.canLoadPlaylists {
                 guard !Task.isCancelled else { return }
                 do {
@@ -404,6 +418,7 @@ enum Panel {
             showRemote(list, library: .online)
             play(entry.track)
         } else {
+            importedQueues.remove(.source(.online))
             catalog.replace(list, for: .source(.online))
         }
     }
@@ -411,6 +426,7 @@ enum Panel {
     func showRemote(_ list: RemotePlaylist, library: Library) {
         guard library == .cloud || library == .online else { return }
         if library == .cloud { connectCloud(list, .pan123); return }
+        importedQueues.remove(.source(.online))
         if list.tracks.isEmpty {
             catalog.replace(nil, for: .source(.online))
             if cycleChoice == .source(.online) { cycleChoice = nil }
@@ -422,9 +438,68 @@ enum Panel {
         setFilter(GroupFilter())
     }
 
-    // Restore only the lists belonging to newly imported accounts. Leave the
-    // current browser, playing queue and any existing native lists untouched.
-    func restoreElectronCloud(_ result: ElectronAccounts.Result) -> Int {
+    // Rebuild resolvers, never streams. Only an untouched first-run player can
+    // switch to the imported selection. Manual import must not interrupt audio.
+    func restoreElectronLibrary(_ result: ElectronAccounts.Result, service: PluginService = .shared,
+                                automatic: Bool = false) async throws -> Int {
+        let libraries = try await service.importedLibraries()
+        let resume = automatic && store?.startedFromElectron == true && !playing && !playWhenReady
+            && current?.url.isFileURL != false && shelf == .source(.local)
+        var hidden = preferences.hiddenPlaylists ?? []
+        for (plugin, library) in result.libraries {
+            for edit in library.edits where edit.hidden {
+                hidden.insert(.provider(ProviderPlaylistID(pluginID: plugin, playlistID: edit.id)))
+            }
+        }
+        preferences.hiddenPlaylists = hidden.isEmpty ? nil : hidden
+        let count = restoreElectronCloud(result, resume: resume)
+        let restored = installQueues(libraries, service: service, resume: resume)
+        save()
+        return count + restored
+    }
+
+    @discardableResult
+    private func installQueues(_ libraries: [String: ElectronQueues], service: PluginService, resume: Bool) -> Int {
+        loadedPluginIDs = Set(libraries.keys)
+        catalog.setImportedEdits(libraries)
+        var count = 0
+        for (slot, destination) in [("online", Shelf.source(.online)), ("playlist", .electronPlaylist)] {
+            guard importedQueues.contains(destination) || catalog.remoteList(for: destination) == nil else { continue }
+            var rows: [(String, ElectronQueues.Entry)] = []
+            for (plugin, library) in libraries {
+                for item in library.tracks where item.slot == slot { rows.append((plugin, item)) }
+            }
+            var list = RemotePlaylist()
+            var selected: (Track, Double)?
+            for (plugin, entry) in rows.sorted(by: { $0.1.position < $1.1.position }) {
+                guard let song = entry.song(plugin: plugin, service: service) else { continue }
+                list.append(song)
+                if let time = entry.resume { selected = (song.track, time) }
+            }
+            if list.tracks.isEmpty {
+                importedQueues.remove(destination)
+                catalog.replace(nil, for: destination)
+                if shelf == destination { browse(.source(.local)) }
+                continue
+            }
+            importedQueues.insert(destination)
+            catalog.replace(list, for: destination)
+            count += list.tracks.count
+            if resume, let (track, time) = selected {
+                selectImported(track, in: list, on: destination, time: time)
+            }
+        }
+        return count
+    }
+
+    private func selectImported(_ track: Track, in list: RemotePlaylist, on destination: Shelf, time: Double) {
+        if let current, current.url.isFileURL { localResume = (current, clock.time, active) }
+        streamQueue = list
+        active = Route(shelf: destination)
+        load(track, at: time, autoplay: false)
+    }
+
+    func restoreElectronCloud(_ result: ElectronAccounts.Result, resume: Bool = false) -> Int {
         var count = 0
         if let account = result.webdav, catalog.remoteList(for: .cloud(.pan123)) == nil {
             let songs = result.cloud.compactMap { item in
@@ -432,6 +507,12 @@ enum Panel {
             }
             let list = CloudSettingsState.remotePlaylist(from: songs)
             if !list.tracks.isEmpty { catalog.replace(list, for: .cloud(.pan123)) }
+            if resume, let selected = result.cloud.first(where: { $0.resume != nil }),
+               let time = selected.resume, let path = selected.webdavPath,
+               let song = WebDAVSong.imported(path: path, account: account),
+               let track = CloudSettingsState.remotePlaylist(from: [song]).tracks.first {
+                selectImported(track, in: list, on: .cloud(.pan123), time: time)
+            }
             count += list.tracks.count
         }
         if result.driveFolder != nil, catalog.remoteList(for: .cloud(.gdrive)) == nil {
@@ -443,6 +524,11 @@ enum Panel {
             }
             let list = GDriveClient().remotePlaylist(from: files)
             if !list.tracks.isEmpty { catalog.replace(list, for: .cloud(.gdrive)) }
+            if resume, let selected = result.cloud.first(where: { $0.resume != nil }),
+               let time = selected.resume, let file = files.first(where: { $0.id == selected.gdriveFileId }),
+               let track = GDriveClient().remotePlaylist(from: [file]).tracks.first {
+                selectImported(track, in: list, on: .cloud(.gdrive), time: time)
+            }
             count += list.tracks.count
         }
         return count
@@ -909,7 +995,9 @@ enum Panel {
         if track.url.isFileURL { refreshLyrics() } else { captionSource = "暂无歌词" }
         syncSystem()
         if !track.url.isFileURL {
-            prepareStream(track)
+            // A paused migration must not execute plugin code, resolve a URL
+            // or read credentials until the user explicitly presses play.
+            if autoplay { prepareStream(track) } else { preparing = false }
             return
         }
         loading = Task {

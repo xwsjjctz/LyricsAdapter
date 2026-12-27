@@ -50,6 +50,7 @@ enum ElectronMigration {
     }
 
     private struct ElectronPlaybackSlot: Decodable {
+        let currentTrackIndex: Int?
         let currentTrackId: String?
         let currentTime: Double?
         let volume: Double?
@@ -60,23 +61,28 @@ enum ElectronMigration {
     /// in strict read-only mode. Returns `nil` if the database does not exist,
     /// has no migratable state, or cannot be opened/decoded cleanly.
     static func readSession(from databaseURL: URL) -> Session? {
+        try? validatedSession(from: databaseURL)
+    }
+
+    static func validatedSession(from databaseURL: URL) throws -> Session? {
         guard FileManager.default.fileExists(atPath: databaseURL.path) else { return nil }
 
         var config = Configuration()
         config.readonly = true
-        guard let queue = try? DatabaseQueue(path: databaseURL.path, configuration: config) else {
-            return nil
-        }
-
-        return try? queue.read { db in
+        let queue = try DatabaseQueue(path: databaseURL.path, configuration: config)
+        return try queue.read { db in
+            guard try db.tableExists("tracks") || db.tableExists("settings") else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
             var tracks: [Track] = []
             var seenPaths = Set<String>()
+            var positions: [Int: String] = [:]
             var electronIdToPath: [String: String] = [:]
 
             if try db.tableExists("tracks") {
                 let rows = try Row.fetchCursor(
                     db,
-                    sql: "SELECT track_id, record_json FROM tracks WHERE slot_id = 'local' ORDER BY position ASC"
+                    sql: "SELECT position, track_id, record_json FROM tracks WHERE slot_id = 'local' ORDER BY position ASC"
                 )
                 let decoder = JSONDecoder()
                 while let row = try rows.next() {
@@ -85,11 +91,14 @@ enum ElectronMigration {
                           let data = json.data(using: .utf8),
                           let record = try? decoder.decode(ElectronTrackRecord.self, from: data),
                           let rawPath = record.filePath?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          !rawPath.isEmpty else { continue }
+                          rawPath.hasPrefix("/") else { continue }
 
                     let url = URL(fileURLWithPath: rawPath).standardizedFileURL
-                    guard Importer.formats.contains(url.pathExtension.lowercased()),
-                          seenPaths.insert(url.path).inserted else { continue }
+                    guard Importer.formats.contains(url.pathExtension.lowercased()) else { continue }
+                    positions[try row.decode(forColumn: "position")] = url.path
+                    if !trackId.isEmpty { electronIdToPath[trackId] = url.path }
+                    if let recId = record.id, !recId.isEmpty { electronIdToPath[recId] = url.path }
+                    guard seenPaths.insert(url.path).inserted else { continue }
 
                     let fallbackTitle = url.deletingPathExtension().lastPathComponent
                     let title = record.title?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -110,8 +119,6 @@ enum ElectronMigration {
                         duration: duration
                     )
                     tracks.append(track)
-                    if !trackId.isEmpty { electronIdToPath[trackId] = track.id }
-                    if let recId = record.id, !recId.isEmpty { electronIdToPath[recId] = track.id }
                 }
             }
 
@@ -147,7 +154,7 @@ enum ElectronMigration {
                 applyPlayback(
                     data,
                     electronIdToPath: electronIdToPath,
-                    knownPaths: seenPaths,
+                    positions: positions, knownPaths: seenPaths,
                     preferences: &preferences,
                     activeID: &activeID,
                     time: &resumeTime
@@ -213,64 +220,61 @@ enum ElectronMigration {
     private static func applyPlayback(
         _ data: Data,
         electronIdToPath: [String: String],
-        knownPaths: Set<String>,
+        positions: [Int: String], knownPaths: Set<String>,
         preferences: inout Preferences,
         activeID: inout String,
         time: inout Double
     ) {
-        guard let rawObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        guard var rawObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return
         }
 
-        // Electron stores per-slot JSON strings (e.g. `playback["local"] = "{...}"` or `playback["playback"]`),
-        // or direct playback keys depending on the historical schema revision.
-        var candidateSlots: [ElectronPlaybackSlot] = []
+        // 0.7.x wraps all slots in one JSON string. Indices refer to original
+        // SQLite positions, including skipped formats and duplicate paths.
+        if let nested = rawObject["_json"] as? String,
+           let slots = try? JSONSerialization.jsonObject(with: Data(nested.utf8)) as? [String: Any] {
+            rawObject = slots
+        }
+        // Older snapshots also store individual slots as JSON strings.
         let decoder = JSONDecoder()
-        for key in ["local", "playback", "active"] {
-            if let str = rawObject[key] as? String,
-               let slotData = str.data(using: .utf8),
-               let decoded = try? decoder.decode(ElectronPlaybackSlot.self, from: slotData) {
-                candidateSlots.append(decoded)
-            } else if let dict = rawObject[key] as? [String: Any],
-                      let slotData = try? JSONSerialization.data(withJSONObject: dict),
-                      let decoded = try? decoder.decode(ElectronPlaybackSlot.self, from: slotData) {
-                candidateSlots.append(decoded)
+        func slot(_ value: Any?) -> ElectronPlaybackSlot? {
+            if let text = value as? String {
+                return try? decoder.decode(ElectronPlaybackSlot.self, from: Data(text.utf8))
             }
+            guard let dict = value as? [String: Any],
+                  let bytes = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
+            return try? decoder.decode(ElectronPlaybackSlot.self, from: bytes)
         }
-        if let topLevel = try? decoder.decode(ElectronPlaybackSlot.self, from: data) {
-            candidateSlots.append(topLevel)
+        let local = ["localSlot", "local", "playback"].compactMap { slot(rawObject[$0]) }
+        let legacy = [slot(rawObject["active"]), slot(rawObject)].compactMap { $0 }
+        let active = rawObject["activeSlotId"] as? String
+        let remote = ["cloud", "online", "playlist"].contains(active ?? "")
+        // Volume and mode follow the active slot. Never apply a remote index or
+        // elapsed time to the local queue when starting paused.
+        let selected = active.flatMap { slot(rawObject[$0 + "Slot"]) }
+        let settings = [selected].compactMap { $0 } + local + legacy
+        if let volume = settings.compactMap(\.volume).first, volume.isFinite {
+            preferences.volume = min(1, max(0, volume))
         }
-
-        for slot in candidateSlots {
-            if let vol = slot.volume, vol.isFinite {
-                preferences.volume = min(1, max(0, vol))
-                break
-            }
+        switch settings.compactMap(\.playbackMode).first {
+        case "shuffle": preferences.mode = .shuffle
+        case "repeat-one", "repeatOne": preferences.mode = .repeatOne
+        case "order": preferences.mode = .order
+        default: break
         }
-        for slot in candidateSlots {
-            if let mode = slot.playbackMode {
-                switch mode {
-                case "shuffle": preferences.mode = .shuffle
-                case "repeat-one", "repeatOne": preferences.mode = .repeatOne
-                case "order": preferences.mode = .order
-                default: break
+        for item in remote ? local : local + legacy {
+            var target: String?
+            if let id = item.currentTrackId, !id.isEmpty {
+                target = electronIdToPath[id]
+                if target == nil, id.hasPrefix("/") {
+                    let path = URL(fileURLWithPath: id).standardizedFileURL.path
+                    if knownPaths.contains(path) { target = path }
                 }
-                break
             }
-        }
-        for slot in candidateSlots {
-            guard let id = slot.currentTrackId, !id.isEmpty else { continue }
-            if let mapped = electronIdToPath[id], knownPaths.contains(mapped) {
-                activeID = mapped
-                if let t = slot.currentTime, t.isFinite, t >= 0 { time = t }
-                break
-            }
-            let normalized = URL(fileURLWithPath: id).standardizedFileURL.path
-            if knownPaths.contains(normalized) {
-                activeID = normalized
-                if let t = slot.currentTime, t.isFinite, t >= 0 { time = t }
-                break
-            }
+            guard let path = target ?? item.currentTrackIndex.flatMap({ positions[$0] }) else { continue }
+            activeID = path
+            if let t = item.currentTime, t.isFinite, t >= 0 { time = t }
+            break
         }
     }
 

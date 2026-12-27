@@ -19,8 +19,10 @@ struct ElectronAccounts: Decodable, Sendable {
         let source, manifestData: Data
         let secrets, settings: [String: String]
         let wasEnabled: Bool
+        let library: ElectronQueues?
     }
     struct CloudReference: Decodable, Sendable {
+        let resume: Double?
         let webdavPath, fileName, gdriveFileId, gdriveLrcFileId: String?
     }
     let cloud: [CloudReference]
@@ -36,6 +38,7 @@ struct ElectronAccounts: Decodable, Sendable {
         var cloud: [CloudReference] = []
         var driveFolder: String?
         var driveImported = false
+        var libraries: [String: ElectronQueues] = [:]
         var plugins = 0
         var skipped = 0
         var failed = 0
@@ -62,8 +65,10 @@ struct ElectronAccounts: Decodable, Sendable {
         }
         for plugin in plugins {
             do {
-                if try await service.importIfAbsent(plugin, enablePrevious: enablePrevious) { result.plugins += 1 }
-                else { result.skipped += 1 }
+                if try await service.importIfAbsent(plugin, enablePrevious: enablePrevious) {
+                    result.plugins += 1
+                    result.libraries[plugin.id] = plugin.library
+                } else { result.skipped += 1 }
             } catch { result.failed += 1 }
         }
         return result

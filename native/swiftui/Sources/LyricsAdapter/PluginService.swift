@@ -175,6 +175,10 @@ public actor PluginService {
         }.sorted { $0.id < $1.id }
     }
 
+    func importedLibraries() throws -> [String: ElectronQueues] {
+        try store.importedLibraries()
+    }
+
     func importIfAbsent(_ item: ElectronAccounts.Plugin, enablePrevious: Bool) throws -> Bool {
         let package = try PluginPackage(importing: item)
         let id = package.manifest.id
@@ -199,7 +203,7 @@ public actor PluginService {
         guard try secretStorage.importIfAbsent(pluginID: id, entries: secrets) else { return false }
         do {
             try store.install(package, replacing: nil, importedSettings: settings,
-                              enableImported: enablePrevious && item.wasEnabled)
+                              enableImported: enablePrevious && item.wasEnabled, library: item.library)
         } catch {
             secretStorage.writeSecrets(pluginID: id, entries: secrets.mapValues { _ in "" })
             throw error

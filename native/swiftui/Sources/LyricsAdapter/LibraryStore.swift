@@ -2,10 +2,12 @@
 import Foundation
 import GRDB
 
-/// One profile, independent of the Electron library. Only a missing database
-/// can import JSON; an existing database is authoritative even when empty.
+/// Native sessions own preferences, edits and playback. Electron can contribute
+/// missing local files once, including when a legacy native session exists.
 final class LibraryStore {
     private let queue: DatabaseQueue
+    private(set) var mergeFailed = false
+    private(set) var startedFromElectron = false
 
     // GRDB encodes the nested Codable preferences and routes as JSON columns.
     // Neither the tracks nor the playlist contents belong to this hot row.
@@ -48,8 +50,10 @@ final class LibraryStore {
 
         let files = FileManager.default
         if !files.fileExists(atPath: databaseURL.path) {
-            var initial = try Session.read(sessionURL, previous: previousURL)
-                ?? electronDatabaseURL.flatMap(ElectronMigration.readSession(from:))
+            let native = try Session.read(sessionURL, previous: previousURL)
+            let electron = try electronDatabaseURL.flatMap(ElectronMigration.validatedSession(from:))
+            startedFromElectron = native == nil && electron != nil
+            var initial = native ?? electron
                 ?? Session(local: [], library: .local, activeID: "", time: 0, preferences: Preferences())
             let catalog = Catalog(local: initial.local, playlists: initial.playlists ?? [])
             initial.local = catalog.local
@@ -63,7 +67,10 @@ final class LibraryStore {
             defer { try? files.removeItem(at: staging) }
             let fresh = try DatabaseQueue(path: staging.path)
             try migrator.migrate(fresh)
-            try fresh.write { try Self.write(initial, catalogChanged: true, in: $0) }
+            try fresh.write { db in
+                try Self.write(initial, catalogChanged: true, in: db)
+                if let electron { try Self.merge(electron, in: db) }
+            }
             try fresh.close()
             try files.moveItem(at: staging, to: databaseURL)
         }
@@ -79,6 +86,32 @@ final class LibraryStore {
             return applied.count == migrator.migrations.count
         }
         if !current { try migrator.migrate(queue) }
+        if let electronDatabaseURL, files.fileExists(atPath: electronDatabaseURL.path),
+           try !queue.read({ try $0.tableExists("electronImport") }) {
+            // Validate the complete native profile before attempting any writes.
+            _ = try read()
+            do {
+                if let electron = try ElectronMigration.validatedSession(from: electronDatabaseURL) {
+                    try queue.write { try Self.merge(electron, in: $0) }
+                }
+            }
+            catch { mergeFailed = true } // Keep the native library usable and retry at next launch.
+        }
+    }
+
+    private static func merge(_ source: Session, in db: Database) throws {
+        guard try !db.tableExists("electronImport") else { return }
+        let paths = try String.fetchAll(db, sql: "SELECT id FROM track")
+        var seen = Set(paths.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+        let additions = source.local.filter { seen.insert($0.url.standardizedFileURL.path).inserted }
+        if !additions.isEmpty {
+            let last = try Int.fetchOne(db, sql: "SELECT MAX(position) FROM track") ?? -1
+            guard last <= Int.max - additions.count else { throw CocoaError(.fileReadCorruptFile) }
+            try insert(additions, startingAt: last + 1, in: db)
+        }
+        // Committed with the rows, so a later native deletion stays deleted.
+        try db.execute(sql: "CREATE TABLE electronImport (added INTEGER NOT NULL) STRICT")
+        try db.execute(sql: "INSERT INTO electronImport VALUES (?)", arguments: [additions.count])
     }
 
     func read() throws -> Session {
@@ -114,26 +147,30 @@ final class LibraryStore {
         try queue.write { db in
             if !catalogChanged, !metadataUpdates.isEmpty {
                 let update = try db.makeStatement(sql: """
-                    UPDATE track SET title = ?, artist = ?, album = ? WHERE id = ?
+                    UPDATE track SET title = ?, artist = ?, album = ?, duration = ? WHERE id = ?
                     """)
                 for track in metadataUpdates {
-                    try update.execute(arguments: [track.title, track.artist, track.album, track.id])
+                    try update.execute(arguments: [track.title, track.artist, track.album, track.duration, track.id])
                 }
             }
             try Self.write(session, catalogChanged: catalogChanged, in: db)
         }
     }
 
+    private static func insert(_ tracks: [Track], startingAt start: Int, in db: Database) throws {
+        let insertTrack = try db.makeStatement(sql: """
+            INSERT INTO track (id, position, url, title, artist, album, duration) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """)
+        for (position, track) in tracks.enumerated() {
+            try insertTrack.execute(arguments: [track.id, start + position, track.url, track.title,
+                                                track.artist, track.album, track.duration])
+        }
+    }
+
     private static func write(_ session: Session, catalogChanged: Bool, in db: Database) throws {
         if catalogChanged {
             try db.execute(sql: "DELETE FROM playlist; DELETE FROM track;")
-            let insertTrack = try db.makeStatement(sql: """
-                INSERT INTO track (id, position, url, title, artist, album, duration) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """)
-            for (position, track) in session.local.enumerated() {
-                try insertTrack.execute(arguments: [track.id, position, track.url, track.title,
-                                                    track.artist, track.album, track.duration])
-            }
+            try insert(session.local, startingAt: 0, in: db)
             let insertItem = try db.makeStatement(sql: """
                 INSERT INTO playlistItem (playlistID, position, trackID) VALUES (?, ?, ?)
                 """)

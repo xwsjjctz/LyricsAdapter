@@ -176,6 +176,36 @@ describe('macOS migration assistant', () => {
     expect(() => collectNativeAccountsFromSource(root)).toThrow();
   });
 
+  it('preserves queue positions and playlist edits only for installed plugins', () => {
+    const root = fixture({ 'playlist-overrides': JSON.stringify({
+      'qq:123': { hidden: true, name: 'Mine', coverUrl: 'data:image/png;base64,YQ==' },
+      'qq:456': { name: 'Other', coverUrl: 'https://private.invalid/art' },
+      'orphan:42': { name: 'uninstalled' },
+    }) });
+    plugin(root, 'qq');
+    const db = new DatabaseSync(path.join(root, 'state.sqlite3'));
+    db.exec('CREATE TABLE workspace_state(singleton INTEGER,playback_json TEXT); CREATE TABLE tracks(slot_id TEXT,position INTEGER,record_json TEXT)');
+    db.prepare('INSERT INTO workspace_state VALUES(1,?)').run(JSON.stringify({ _json: JSON.stringify({
+      activeSlotId: 'playlist', playlistSlot: { currentTrackIndex: 2, currentTime: 8.5 },
+    }) }));
+    const insert = db.prepare('INSERT INTO tracks VALUES(?,?,?)');
+    insert.run('playlist', 0, JSON.stringify({ source: 'qq', songmid: 'https://private.invalid/a' }));
+    insert.run('playlist', 2, JSON.stringify({ source: 'qq', songmid: 'two', title: 'Second', headers: { Cookie: 'private' } }));
+    insert.run('online', 1, JSON.stringify({ source: 'qq', songmid: 'one', audioUrl: 'private' }));
+    insert.run('online', 2, JSON.stringify({ source: 'orphan', songmid: 'uninstalled' }));
+    db.close();
+    const data = collectMacAccountsFromSource(root);
+    expect(data.plugins[0]?.library?.tracks).toMatchObject([
+      { slot: 'online', position: 1, mid: 'one' },
+      { slot: 'playlist', position: 2, mid: 'two', resume: 8.5 },
+    ]);
+    expect(data.plugins[0]?.library?.edits).toEqual([
+      { id: '123', hidden: true, name: 'Mine', cover: 'YQ==' },
+      { id: '456', hidden: false, name: 'Other' },
+    ]);
+    expect(JSON.stringify(data)).not.toMatch(/private|uninstalled/);
+  });
+
   it('isolates malformed account fields and never forwards unrelated settings', () => {
     const root = fixture({
       'webdav-config': encrypted(JSON.stringify({ serverUrl: 'https://dav.invalid', username: {}, password: 'bad' })),

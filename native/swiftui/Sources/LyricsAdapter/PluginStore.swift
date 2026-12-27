@@ -6,6 +6,7 @@ struct PluginStore {
     struct Approval: Codable, Equatable {
         let manifestDigest, codeDigest: String
         var enabled: Bool
+        var libraryDigest: String?
     }
 
     let directory: URL
@@ -56,8 +57,22 @@ struct PluginStore {
         return (manifest, code)
     }
 
+    func importedLibraries() throws -> [String: ElectronQueues] {
+        var libraries: [String: ElectronQueues] = [:]
+        for (id, approval) in try approvals() {
+            guard let digest = approval.libraryDigest,
+                  let folder = try? location(id), (try? exists(folder, as: .typeDirectory)) == true,
+                  let bytes = try? PluginPackage.read(folder.appending(path: ".electron-library.json"),
+                                                      limit: 96 * 1024 * 1024),
+                  PluginPackage.digest(bytes) == digest else { continue }
+            libraries[id] = try? JSONDecoder().decode(ElectronQueues.self, from: bytes)
+        }
+        return libraries
+    }
+
     func install(_ package: PluginPackage, replacing previous: Approval?,
-                 importedSettings: [String: String] = [:], enableImported: Bool = false) throws {
+                 importedSettings: [String: String] = [:], enableImported: Bool = false,
+                 library: ElectronQueues? = nil) throws {
         let id = package.manifest.id
         var records = try approvals()
         guard records[id] == previous else { throw PluginError.unavailable }
@@ -74,13 +89,27 @@ struct PluginStore {
 
         try PluginSettingsStorage.stageImportedSettings(importedSettings, in: staging)
 
+        let indexName = ".electron-library.json"
+        var libraryDigest: String?
+        if let library {
+            let bytes = try JSONEncoder().encode(library)
+            try bytes.write(to: staging.appending(path: indexName))
+            libraryDigest = PluginPackage.digest(bytes)
+        } else if let digest = previous?.libraryDigest,
+                  let bytes = try? PluginPackage.read(folder.appending(path: indexName), limit: 96 * 1024 * 1024),
+                  PluginPackage.digest(bytes) == digest {
+            try bytes.write(to: staging.appending(path: indexName))
+            libraryDigest = digest
+        }
+
         // Keep the previous code until the approval has also been committed. Updates start disabled.
         let backup = directory.appending(path: ".previous-\(UUID())")
         if existing { try files.moveItem(at: folder, to: backup) }
         do {
             try files.moveItem(at: staging, to: folder)
             records[id] = Approval(manifestDigest: PluginPackage.digest(package.manifestData),
-                                   codeDigest: package.codeDigest, enabled: enableImported && previous == nil)
+                                   codeDigest: package.codeDigest, enabled: enableImported && previous == nil,
+                                   libraryDigest: libraryDigest)
             do { try save(records) }
             catch {
                 try? files.removeItem(at: folder)

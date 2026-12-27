@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import XCTest
+import GRDB
 @testable import LyricsAdapter
 
 private actor DAVFixtureStore: WebDAVCredentialStore {
@@ -29,15 +30,26 @@ final class ElectronAccountTests: XCTestCase {
         try FileManager.default.removeItem(at: root)
     }
 
-    private func fixture(digest: String? = nil) throws -> ElectronAccounts {
+    private func fixture(digest: String? = nil, withLibrary: Bool = false) throws -> ElectronAccounts {
         let code = Data("throw Error('never evaluated during import')".utf8)
         let manifest = Data(#"{"id":"qq","name":"Test","version":"1.0.0","apiVersion":1,"main":"main.cjs","requiresCookie":true,"capabilities":["search"]}"#.utf8)
+        let track: [String: Any] = ["slot": "playlist", "position": 1, "mid": "m2", "title": "Second",
+                                    "artist": "Artist", "album": "", "duration": 80, "resume": 7.5]
+        var first = track
+        first["position"] = 0
+        first["mid"] = "m1"
+        first["title"] = "First"
+        first.removeValue(forKey: "resume")
+        var online = first
+        online["slot"] = "online"
+        let library: [String: Any] = ["tracks": [track, first, online],
+                                      "edits": [["id": "123", "hidden": true, "name": "Mine"]]]
         let payload: [String: Any] = [
             "version": 1, "skipped": 0,
             "dav": ["serverUrl": "https://dav.invalid/root", "username": "user", "password": "private-password"],
             "drive": ["clientId": "client", "folderId": "folder01", "folderName": "Audio", "clientSecret": "private-client"],
             "tokens": ["refreshToken": "private-refresh", "expiresAt": 1_900_000_000_123, "accountEmail": "a@example.invalid"],
-            "plugins": [["id": "qq", "source": code.base64EncodedString(), "manifestData": manifest.base64EncodedString(),
+            "plugins": [["id": "qq", "library": withLibrary ? library : NSNull() as Any, "source": code.base64EncodedString(), "manifestData": manifest.base64EncodedString(),
                          "digest": digest ?? PluginPackage.digest(code), "wasEnabled": true,
                          "secrets": ["cookie": "private-cookie", "credential": "private-credential"],
                          "settings": ["plugin:qq:storage:page": "3"]]],
@@ -93,6 +105,41 @@ final class ElectronAccountTests: XCTestCase {
         XCTAssertEqual(retained.first?.enabled, false)
     }
 
+
+    @MainActor
+    func testQueueOrderPausedResumeAndPluginLifetime() async throws {
+        let source = try fixture(withLibrary: true)
+        let google = GDriveAuth(configURL: config, secretStore: driveKeys)
+        let service = PluginService(directory: directory, secretStorage: keys)
+        let result = try await source.apply(webDAV: dav, google: google, service: service, enablePrevious: false)
+        let database = root.appending(path: "library.sqlite")
+        let electron = root.appending(path: "state.sqlite3")
+        let db = try DatabaseQueue(path: electron.path)
+        try await db.write { try $0.execute(sql: "CREATE TABLE settings(key TEXT,value TEXT); INSERT INTO settings VALUES('app-language','en')") }
+        let player = Player(databaseURL: database, electronDatabaseURL: electron)
+        defer { player.terminate() }
+        let imported = try await player.restoreElectronLibrary(result, service: service, automatic: true)
+        XCTAssertEqual(imported, 5)
+        XCTAssertEqual(player.catalog.tracks(Shelf.electronPlaylist).map(\.title), ["First", "Second"])
+        XCTAssertEqual(player.catalog.online.tracks.count, 1)
+        XCTAssertEqual(player.current?.title, "Second")
+        XCTAssertEqual(player.clock.time, 7.5)
+        XCTAssertFalse(player.playing)
+        XCTAssertFalse(player.preparing)
+        XCTAssertEqual(player.shelf, .source(.local))
+        let id = Shelf.provider(ProviderPlaylistID(pluginID: "qq", playlistID: "123"))
+        XCTAssertEqual(player.catalog.title(id), "Mine")
+        XCTAssertTrue(player.preferences.hiddenPlaylists?.contains(id) == true)
+        let reopened = Player(databaseURL: database)
+        defer { reopened.terminate() }
+        await reopened.refreshPlaylists(using: service)
+        XCTAssertEqual(reopened.catalog.tracks(Shelf.electronPlaylist).count, 2)
+        XCTAssertTrue(reopened.preferences.hiddenPlaylists?.contains(id) == true)
+        try await service.uninstall("qq")
+        await reopened.refreshPlaylists(using: service)
+        XCTAssertTrue(reopened.catalog.tracks(Shelf.electronPlaylist).isEmpty)
+        XCTAssertTrue(reopened.catalog.online.tracks.isEmpty)
+    }
 
     func testInvalidPluginDoesNotBlockOtherAccountsOrBindOrphanSecrets() async throws {
         let google = GDriveAuth(configURL: config, secretStore: driveKeys)

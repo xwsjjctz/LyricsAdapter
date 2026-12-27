@@ -26,6 +26,7 @@ struct ElectronAssistant: Sendable {
     func load() async throws -> ElectronAccounts {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
+        config.urlCache = nil
         config.urlCredentialStorage = nil
         config.timeoutIntervalForResource = 300
         let session = URLSession(configuration: config)
@@ -38,7 +39,7 @@ struct ElectronAssistant: Sendable {
 
     func unpackAndRead(_ file: URL, verifyOnly: Bool = false) throws -> ElectronAccounts {
         let manager = FileManager.default
-        let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
+        let root = manager.temporaryDirectory.appending(path: "LyricsAdapter-Migration-" + UUID().uuidString)
         try manager.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: root) }
         let archive = root.appending(path: "assistant.zip")

@@ -18,6 +18,8 @@ struct LyricsAdapterApp: App {
                     DispatchQueue.main.async { L10n.localizeMainMenu(language: player.language) }
                     player.installMenuBarLyrics()
                     DispatchQueue.main.async {
+                        UpgradeHandoff.report(ready: player.profileReady)
+                        guard player.profileReady else { return }
                         ElectronImport.offer(to: player)
                         AppUpdater.shared.checkInBackgroundIfNeeded()
                     }
@@ -53,6 +55,13 @@ private struct PlayerCommands: Commands {
                 Button(L10n.resolvedLanguage(for: player.language) == .en
                     ? "Import from Electron…" : "从 Electron 导入账户和插件…") {
                     ElectronImport.offer(to: player, manual: true)
+                }
+            }
+            if Bundle.main.object(forInfoDictionaryKey: "LARecoverySHA256") != nil {
+                Button(L10n.resolvedLanguage(for: player.language) == .en
+                    ? "Restore Electron player…" : "恢复 Electron 播放器…") {
+                    do { try UpgradeHandoff.restore() }
+                    catch { player.message = "无法启动恢复程序，请检查应用是否完整。" }
                 }
             }
             Button(tr("menu.checkUpdates")) { AppUpdater.shared.checkForUpdates() }

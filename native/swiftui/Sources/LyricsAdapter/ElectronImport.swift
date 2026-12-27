@@ -19,8 +19,8 @@ enum ElectronImport {
         let alert = NSAlert()
         alert.messageText = english ? "Import accounts and plugins from Electron?" : "从 Electron 导入账户和插件？"
         alert.informativeText = english
-            ? "Download the signed assistant (about 110 MB) from GitHub to import WebDAV, Google Drive and plugins on this Mac. Existing accounts and plugins are kept. No library or credentials are uploaded. You can retry from the LyricsAdapter menu."
-            : "将从 GitHub 下载签名迁移助手（约 110 MB），在本机导入 WebDAV、Google Drive 和插件登录信息。保留已有账户和同名插件，不上传曲库或凭据。稍后可在 LyricsAdapter 菜单重试。"
+            ? "Download the signed assistant (about 110 MB) from GitHub to import WebDAV, Google Drive, plugins, playlist edits and remote queues on this Mac. Existing accounts and plugins are kept. No library or credentials are uploaded. You can retry from the LyricsAdapter menu."
+            : "将从 GitHub 下载签名迁移助手（约 110 MB），在本机导入 WebDAV、Google Drive、插件登录信息、歌单设置和远程队列。保留已有账户和同名插件，不上传曲库或凭据。稍后可在 LyricsAdapter 菜单重试。"
         alert.addButton(withTitle: english ? "Continue" : "继续")
         alert.addButton(withTitle: english ? "Later" : "稍后")
         UserDefaults.standard.set(true, forKey: offered)
@@ -63,10 +63,10 @@ enum ElectronImport {
                 let result = try await accounts.apply(webDAV: WebDAVKeychain(), google: .shared, service: .shared,
                                                       enablePrevious: choice == .alertThirdButtonReturn)
                 let count = (result.driveImported ? 1 : 0) + (result.webdav != nil ? 1 : 0)
-                let tracks = player.restoreElectronCloud(result)
+                let tracks = try await player.restoreElectronLibrary(result, automatic: !manual)
                 player.message = english
                     ? "Imported \(count) cloud accounts, \(tracks) tracks and \(result.plugins) plugins. Skipped \(result.skipped), failed \(result.failed). Reconnect or sync in Cloud settings to refresh remote files."
-                    : "已导入 \(count) 个云端账户、\(tracks) 首云端曲目和 \(result.plugins) 个插件。跳过 \(result.skipped) 项，失败 \(result.failed) 项。可在云端设置中重新连接或同步文件。"
+                    : "已导入 \(count) 个云端账户、\(tracks) 首远程曲目和 \(result.plugins) 个插件。跳过 \(result.skipped) 项，失败 \(result.failed) 项。可在云端设置中重新连接或同步文件。"
             } catch {
                 player.message = english
                     ? "Could not load the migration assistant or read Electron data. Check the network and Keychain access, then retry from the LyricsAdapter menu."
