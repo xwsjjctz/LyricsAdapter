@@ -205,9 +205,17 @@ npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
 
 ### 构建与发布边界
 
-两台机器可独立打包，由 Mac 汇总发布。也可由 Windows 通过受限 SSH 调用 Mac 签名并统一发布。两种方式都要求两端检出同一份已推送的提交。发布不依赖 GitHub Actions。PR 检查和手动 [Verify Windows](../.github/workflows/verify-windows.yml) 独立保留。
+默认在 Apple Silicon Mac 上启动打包并统一发布。Windows 使用 [Verify Windows](../.github/workflows/verify-windows.yml) 构建，Mac 本机签名、公证并校验两端产物。PR 检查保留依赖、类型、构建、插件和原生模块检查。CI 不运行 Electron 应用的单元测试或端到端测试。本地测试命令保持不变。
 
-#### 独立打包，在 Mac 发布
+#### 推荐方式，在 Mac 上启动双端构建
+
+1. 同步已推送的 `master`，确认工作区干净并使用 `.nvmrc` 指定的 Node，运行 `npm ci`。准备上文的 Apple 和 Sparkle 钥匙串配置、可用的 `uv python find --offline '>=3.9'` 和已登录的 GitHub CLI。账号需要触发和读取 Actions 的权限，发布时还需要仓库写权限。验证构建也可使用 `dev`，合并后须按新提交重建。
+2. 在 Mac 运行 **`npm run release:build`**。它会触发 Windows 工作流，同时在 Mac 本地构建签名包。整个过程保持登录和钥匙串可用。无需 Windows 电脑或 SSH，Apple 和 Sparkle 私钥仅在 Mac 上使用。GitHub Actions 仅上传构建产物，不会创建 Release。
+3. Mac 只接受同一仓库、分支、提交的指定工作流成功运行生成的 `release-win` 和 `release-desktop`。它核对两份 ZIP 的大小及 GitHub SHA-256，按白名单解包，校验 NSIS、Velopack 和 Mac 签名清单后写入 `release/local-<完整提交号>/`。本机保留 `windows-actions.json` 记录来源，`verified.json` 记录待发布文件摘要。两份记录均不公开。
+4. 如下载或签名中断，可用 **`npm run release:build -- <运行编号>`** 接续同一次 Windows 构建。编号见日志或 Actions 运行页 URL 末尾。已取消、失败或产物过期的运行不可复用，重新执行不带编号的命令即可新建运行。已有同一提交的签名包或已验证批次会复核后复用。
+5. 取得发布授权并完成[发布前检查](../AGENTS.md#verification)后，在 Mac 运行 **`npm run release:publish`**。它复查文件，创建或续传草稿，核对附件后统一公开并更新 Sparkle。若仅更新源失败，保留原文件并用 `npm run release:feed` 重试。
+
+#### 备用方式，双端本地打包，在 Mac 发布
 
 无需 SSH 服务。两台机器都先同步要发布的 `master`，确认 `git rev-parse HEAD` 一致、工作区干净、Node 版本与 `.nvmrc` 一致，并运行 `npm ci`。合并产生新提交时，不能复用合并前 `dev` 的包。Windows 安装下节列出的构建工具和 GitHub CLI，需能读取历史发布。Mac 需要本机签名环境、uv 可用的 Python 3.9+ 和已登录且有仓库发布权限的 GitHub CLI。
 
@@ -266,7 +274,7 @@ npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
 | `npm run release:publish` | **直接公开发布**。有同一提交的已验证产物就复核并复用，否则先打包。创建或续传草稿，核对下载内容和全部摘要后公开，最后更新 Sparkle。仅在明确获准且完成[发布前检查](../AGENTS.md#verification)后执行。 |
 | `npm run release:feed` | 只重试已公开版本的 Sparkle 清单更新，要求保留原提交和本地产物。 |
 
-- Windows 保存到 `release/local-<完整提交号>/`，包括 `verified.json`、`desktop/`、`release/` 和 `signed-mac/`。Mac 保存到 `~/.lyricsadapter-ssh/<完整提交号>/`，日志在 `~/.lyricsadapter-ssh/build.log`。当前 Windows 构建未签名。安装包会解包检查，本地流程不会在日常使用的电脑安装历史版本。可按需单独运行 Verify Windows 验证真实升级。
+- Windows 保存到 `release/local-<完整提交号>/`，包括 `verified.json`、`desktop/`、`release/` 和 `signed-mac/`。Mac 保存到 `~/.lyricsadapter-ssh/<完整提交号>/`，日志在 `~/.lyricsadapter-ssh/build.log`。当前 Windows 构建未签名。安装包会解包检查，本地流程不会在日常使用的电脑安装历史版本。手动 [Verify Windows](../.github/workflows/verify-windows.yml) 保留 WinUI 原生迁移测试和安装包校验，不执行旧版安装升级演练。
 - SSH 中断可重试原命令。中途失败的临时目录不会作为已验证版本复用。草稿只续传缺失文件，若摘要冲突、上传未完成或缺少签名清单，先人工核对，不要覆盖产物或手动公开。
 - GitHub 在公开时创建版本标签，禁止自行推送 `v*`。公开后才把已核验的 `appcast.xml` 合并至 `sparkle-feed`，保留正式与预发布通道。若此步失败，保留本地文件，在同一提交上运行 `npm run release:feed`。
 

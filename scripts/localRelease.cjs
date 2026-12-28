@@ -9,6 +9,7 @@ const { pipeline } = require('node:stream/promises');
 const { repository, tag, names, manifestName, manifest, fileInfo, verifyManifest, verifyMacFiles } = require('./macReleaseManifest.cjs');
 const { github, inventory, inspect, publish, windowsFiles, readAsset } = require('./releaseDraft.cjs');
 const { exportWindows, importWindows } = require('./windowsTransfer.cjs');
+const { fromActions, runId } = require('./windowsActions.cjs');
 
 const text = (cmd, args, input) => execFileSync(cmd, args, { input, encoding: 'utf8', windowsHide: true }).trim();
 const git = (...args) => text('git', args);
@@ -131,6 +132,33 @@ async function prepare(ref, directory, { mac = buildMac, windows = buildWindows,
   } finally { fs.rmSync(staging, { recursive: true, force: true }); }
 }
 
+function copyLocalMac(ref, directory, staging, key) {
+  const source = path.join(directory, 'mac-' + ref.sha);
+  verifyMac(source, ref.sha, key);
+  const dest = path.join(staging, 'signed-mac');
+  fs.mkdirSync(dest);
+  for (const name of [manifestName, ...names]) fs.copyFileSync(path.join(source, name), path.join(dest, name));
+}
+
+async function buildOnMac(ref, directory, requested) {
+  const batch = path.join(directory, 'local-' + ref.sha);
+  if (requested !== undefined && fs.existsSync(batch)) {
+    const record = path.join(batch, 'windows-actions.json');
+    if (!fs.existsSync(record) || JSON.parse(fs.readFileSync(record, 'utf8')).id !== runId(requested)) {
+      throw new Error('A different verified batch already exists for this commit.');
+    }
+  }
+  const source = path.join(directory, 'mac-' + ref.sha);
+  return prepare(ref, directory, {
+    check: () => fs.existsSync(source) ? verifyMac(source, ref.sha) : run('node', ['scripts/checkMacRelease.cjs']),
+    mac: async (_, staging) => {
+      if (!fs.existsSync(source)) await run('/usr/bin/caffeinate', ['-di', 'bash', 'scripts/buildMacRelease.sh']);
+      copyLocalMac(ref, directory, staging);
+    },
+    windows: (_, staging) => fromActions(ref, staging, requested, run),
+  });
+}
+
 async function combine(ref, directory, archive, checksum, key) {
   if (fs.existsSync(path.join(directory, 'local-' + ref.sha))) {
     throw new Error('A verified batch already exists. Preserve it for publication or move it aside before importing.');
@@ -140,15 +168,9 @@ async function combine(ref, directory, archive, checksum, key) {
     throw new Error('Windows archive SHA-256 mismatch');
   }
   console.log('Windows transfer ' + digest);
-  const source = path.join(directory, 'mac-' + ref.sha);
-  verifyMac(source, ref.sha, key);
   return prepare(ref, directory, {
     key, check: async () => {},
-    mac: async (_, staging) => {
-      const dest = path.join(staging, 'signed-mac');
-      fs.mkdirSync(dest);
-      for (const name of [manifestName, ...names]) fs.copyFileSync(path.join(source, name), path.join(dest, name));
-    },
+    mac: async (_, staging) => copyLocalMac(ref, directory, staging, key),
     windows: async (_, staging) => importWindows(archive, staging, ref.sha),
   });
 }
@@ -199,7 +221,7 @@ async function publishLocal(api, ref, output, key) {
 
 async function main(mode, archive, checksum) {
   const onMac = process.platform === 'darwin';
-  if (process.env.GITHUB_ACTIONS || !(onMac ? ['import', 'publish', 'feed'] :
+  if (process.env.GITHUB_ACTIONS || !(onMac ? ['build', 'import', 'publish', 'feed'] :
       process.platform === 'win32' ? ['doctor', 'win', 'build', 'publish', 'feed'] : []).includes(mode)) {
     throw new Error('Use Windows for packing and Mac for importing. Publish locally on the machine with verified files.');
   }
@@ -209,6 +231,13 @@ async function main(mode, archive, checksum) {
   const ref = revision(mode === 'feed');
   const directory = path.resolve('release');
   console.log(mode, tag, ref.branch, ref.sha);
+  if (onMac && mode === 'build') {
+    if (archive !== undefined) runId(archive);
+    const output = await buildOnMac(ref, directory, archive);
+    if (!isDeepStrictEqual(ref, revision())) throw new Error('Branch changed during build. Do not publish.');
+    console.log('Verified both platforms. No GitHub Release created:', output);
+    return;
+  }
   if (mode === 'win') {
     const file = await exportWindows(ref, directory, buildWindows);
     console.log('Send this archive and its SHA-256 to the Mac:', file, fileInfo(file).digest);
@@ -221,7 +250,7 @@ async function main(mode, archive, checksum) {
     return;
   }
   if ((onMac || mode === 'feed') && !fs.existsSync(path.join(directory, 'local-' + ref.sha, 'verified.json'))) {
-    throw new Error('Missing verified files. Import the matching Windows archive on Mac or restore the original batch.');
+    throw new Error('Missing verified files. Run npm run release:build or restore the original batch.');
   }
   const output = await prepare(ref, directory);
   console.log('Verified local packages: ' + output);

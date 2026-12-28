@@ -51,8 +51,8 @@
 ## 发布
 
 维护者同步更新 `package.json` 和 `package-lock.json`。按[发布流程](docs/DEBUGGING.md#构建与发布边界)
-从同一提交分别运行 `npm run release:win` 和 `npm run release:mac`，在 Mac 运行 `npm run release:import` 汇总。
-已配置受限 SSH 时也可在 Windows 运行 `npm run release:build`。取得发布授权并完成检查后，在汇总机上运行
+在 Mac 运行 `npm run release:build`，由 GitHub Actions 构建 Windows，Mac 本机签名、公证并校验两端文件。
+可选双端独立打包或受限 SSH 方式。取得发布授权并完成检查后，在汇总机上运行
 `npm run release:publish`，验证通过后自动公开双端版本。
 GitHub 在公开 Release 时创建标签，禁止手动推送 `v*` 标签。
 `v0.*` 和带预发布后缀的版本（如 `v1.0.0-beta.1`）为预发布，其余版本为正式发布。

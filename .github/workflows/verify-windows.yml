@@ -1,17 +1,11 @@
 name: Verify Windows
 
-# Optional clean-machine checks only. Local releases never call this workflow.
+# Mac release:build requests these two artifacts. This workflow cannot publish.
 on:
   workflow_dispatch:
-    inputs:
-      verify_run:
-        description: 'Optional earlier Verify Windows run ID on this branch to retest its installer'
-        type: string
-        default: ''
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   prepare:
@@ -24,18 +18,8 @@ jobs:
           persist-credentials: false
       - name: Verify version and source
         id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERIFY_RUN: ${{ inputs.verify_run }}
         run: |
           TAG="v$(node -p 'require("./package.json").version')"
-          if [[ -n "$VERIFY_RUN" ]]; then
-            [[ "$VERIFY_RUN" =~ ^[0-9]+$ ]]
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN" |
-              jq -e '.event == "workflow_dispatch" and .path == ".github/workflows/verify-windows.yml"
-                and .head_repository.full_name == env.GITHUB_REPOSITORY and .head_branch == env.GITHUB_REF_NAME'
-            echo "Rechecking Windows installer from run $VERIFY_RUN. Publication disabled." >> "$GITHUB_STEP_SUMMARY"
-          fi
           if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" > /dev/null; then
             echo "::error::Tag ${TAG} already exists. Bump package.json before releasing."
             exit 1
@@ -44,7 +28,6 @@ jobs:
 
   build:
     needs: prepare
-    if: inputs.verify_run == ''
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -72,12 +55,9 @@ jobs:
       - name: Install font build tool
         run: python -m pip install uv==0.12.3
 
-      - name: Check Windows migration, recovery and updater behaviour
+      - name: Check native Windows migration and recovery
         shell: pwsh
-        run: |
-          npm test -- windowsTransition.test.ts nativeMigration.test.ts updater.test.ts updaterAvailability.test.ts releaseDraft.test.ts
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          dotnet run --project native/winui3/Tests/Migration -- --preview
+        run: dotnet run --project native/winui3/Tests/Migration -- --preview
 
       - name: Package Windows native installer and updates
         shell: pwsh
@@ -125,67 +105,3 @@ jobs:
             native/winui3/.artifacts/publish-release/installer/LyricsAdapter.Desktop-*.nupkg
             native/winui3/.artifacts/publish-release/installer/releases.win.json
             native/winui3/.artifacts/publish-release/LyricsAdapter-win-x64.7z
-
-  upgrade:
-    needs: [prepare, build]
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' &&
-      (needs.build.result == 'success' || (inputs.verify_run != '' && needs.build.result == 'skipped'))
-    # Exercise the packaged binaries on the older supported Windows image
-    # as well as building and running the native regression suite on latest.
-    runs-on: windows-2022
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        previous: ['0.7.3', '0.7.4']
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.19.0
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-win
-          path: release/
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: ${{ inputs.verify_run || github.run_id }}
-      - name: Fetch and verify published Electron installer
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OLD: ${{ matrix.previous }}
-        run: |
-          $file = "LyricsAdapter-Setup-$env:OLD.exe"
-          $assets = gh release view "v$env:OLD" --json assets | ConvertFrom-Json
-          $hash = ($assets.assets | Where-Object name -CEQ $file).digest
-          if ($hash -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing published installer digest.' }
-          gh release download "v$env:OLD" --pattern $file --dir $env:RUNNER_TEMP
-          if ($LASTEXITCODE -or "sha256:$((Get-FileHash "$env:RUNNER_TEMP/$file").Hash)" -ne $hash) {
-            throw 'Published Electron installer checksum mismatch.'
-          }
-      - name: Setup .NET for next-update rehearsal
-        if: matrix.previous == '0.7.4'
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '10.0.405'
-      - name: Install next-update build tools
-        if: matrix.previous == '0.7.4'
-        shell: pwsh
-        run: |
-          python -m pip install uv==0.12.3
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm ci --ignore-scripts
-      - name: Verify installed Electron updates, migrates and hands off to WinUI
-        shell: pwsh
-        run: |
-          pwsh -NoProfile -File ./native/winui3/Tests/Upgrade/Installed.ps1 -Previous '${{ matrix.previous }}' 2>&1 |
-            Tee-Object -FilePath "$env:RUNNER_TEMP/upgrade.log"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if (Select-String -Quiet -Path "$env:RUNNER_TEMP/upgrade.log" -Pattern 'Renderer process crashed|Renderer close flush timed out') {
-            Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue |
-              Where-Object Message -Match 'LyricsAdapter.exe' | Select-Object -First 2 -ExpandProperty Message
-            throw 'Electron lost its renderer or did not confirm the final save.'
-          }
