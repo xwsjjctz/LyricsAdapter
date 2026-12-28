@@ -54,7 +54,9 @@ QQ 音乐和网易云音乐可从「登录 / Cookie」入口扫码或验证 Cook
 
 正式发布在 Apple Silicon Mac 上使用钥匙串中的 Developer ID、公证配置和 Sparkle 私钥。流程先构建独立的迁移助手和 Electron 恢复版，再把两个 ZIP 的 SHA-256 和 Sparkle 公钥写入主应用。公证后，流程用空数据检查迁移通信，对主应用 ZIP 和本次发版清单分别签名并验签。
 
-专用签名机首次使用时按[Mac 首次配置](../../docs/DEBUGGING.md#mac-首次配置)运行 `npm run release:setup-mac -- "$HOME/Downloads/lyricsadapter_mac.pub"`。配置后由 Windows 触发双端构建，Mac 自动检出指定提交并使用本机钥匙串完成签名和公证。
+在 Mac 仓库根目录运行 `npm run release:build` 即可并行发起 GitHub Actions 的 Windows 打包和本机签名构建。Mac 下载并核对同一提交的产物，取得发布授权后再用 `npm run release:publish` 统一发布。
+
+仅在 Windows 通过 SSH 发起构建时，专用签名机首次使用需按[Mac 首次配置](../../docs/DEBUGGING.md#mac-首次配置)运行 `npm run release:setup-mac -- "$HOME/Downloads/lyricsadapter_mac.pub"`。配置后由 Windows 触发双端构建，Mac 自动检出指定提交并使用本机钥匙串完成签名和公证。
 
 也可在干净的仓库根目录单独运行下列命令。它会向 Apple 提交公证并写入本地 `release/mac-<完整提交 SHA>/`，不会创建 GitHub Release。
 

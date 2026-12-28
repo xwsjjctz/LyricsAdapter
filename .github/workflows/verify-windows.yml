@@ -1,6 +1,6 @@
 name: Verify Windows
 
-# Optional clean-machine checks only. Local releases never call this workflow.
+# Mac release:build requests these two artifacts. This workflow cannot publish.
 on:
   workflow_dispatch:
 
