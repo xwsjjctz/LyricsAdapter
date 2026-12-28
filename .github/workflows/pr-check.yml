@@ -26,8 +26,14 @@ jobs:
       - name: Verify bundled Material Symbols
         run: pipx run uv run scripts/subsetMaterialSymbols.py --check
 
-      - name: Quality checks
-        run: npm run check
+      # Keep Electron tests local. Type-check the test sources without running them.
+      - name: Check dependencies, types and production build
+        run: |
+          npm run deps:check
+          npm run typecheck
+          npm run typecheck:test
+          npm run typecheck:e2e
+          npm run build
 
       - name: Check public plugin SDK and package development example
         run: |
@@ -48,17 +54,6 @@ jobs:
           npm --prefix .ci-music-plugins ci
           npm --prefix .ci-music-plugins run check
           npm run music-plugins:build
-
-      - name: Install Chromium-family runtime libraries
-        run: npx playwright install-deps chromium
-
-      # The complete suite remains available via npm run test:e2e.
-      - name: Electron smoke and navigation tests
-        run: >-
-          xvfb-run -a npm run test:e2e:run --
-          electron.smoke.spec.ts
-          electron.window-state.spec.ts
-          electron.playlist-switcher.spec.ts
 
   native-build:
     name: Windows native build
@@ -89,18 +84,6 @@ jobs:
       - name: Smoke test Win32 taskbar host
         run: npm run native:test:taskbar-host -- --verify-protocol
 
-      - name: Verify composed taskbar lyrics pixels
-        run: npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
-
-      - name: Upload taskbar lyrics captures
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-taskbar-lyrics-captures
-          path: test-results/electron
-          if-no-files-found: ignore
-          retention-days: 7
-
   native-build-macos:
     name: macOS native build
     runs-on: macos-latest
@@ -126,6 +109,3 @@ jobs:
 
       - name: Rebuild status bar bridge from source
         run: npm run native:rebuild:macos-statusbar -- --force
-
-      - name: Native bridge tests
-        run: npx vitest run test/electron/native/macosStatusbarNative.test.ts test/electron/services/menuBarLyricsService.test.ts

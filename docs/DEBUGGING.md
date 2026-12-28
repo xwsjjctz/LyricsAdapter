@@ -205,7 +205,7 @@ npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
 
 ### 构建与发布边界
 
-两台机器可独立打包，由 Mac 汇总发布。也可由 Windows 通过受限 SSH 调用 Mac 签名并统一发布。两种方式都要求两端检出同一份已推送的提交。发布不依赖 GitHub Actions。PR 检查和手动 [Verify Windows](../.github/workflows/verify-windows.yml) 独立保留。
+两台机器可独立打包，由 Mac 汇总发布。也可由 Windows 通过受限 SSH 调用 Mac 签名并统一发布。两种方式都要求两端检出同一份已推送的提交。发布不依赖 GitHub Actions。PR 检查保留依赖、类型、构建、插件和原生模块检查。CI 不运行 Electron 应用的单元测试或端到端测试。本地测试命令保持不变。
 
 #### 独立打包，在 Mac 发布
 
@@ -266,7 +266,7 @@ npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
 | `npm run release:publish` | **直接公开发布**。有同一提交的已验证产物就复核并复用，否则先打包。创建或续传草稿，核对下载内容和全部摘要后公开，最后更新 Sparkle。仅在明确获准且完成[发布前检查](../AGENTS.md#verification)后执行。 |
 | `npm run release:feed` | 只重试已公开版本的 Sparkle 清单更新，要求保留原提交和本地产物。 |
 
-- Windows 保存到 `release/local-<完整提交号>/`，包括 `verified.json`、`desktop/`、`release/` 和 `signed-mac/`。Mac 保存到 `~/.lyricsadapter-ssh/<完整提交号>/`，日志在 `~/.lyricsadapter-ssh/build.log`。当前 Windows 构建未签名。安装包会解包检查，本地流程不会在日常使用的电脑安装历史版本。可按需单独运行 Verify Windows 验证真实升级。
+- Windows 保存到 `release/local-<完整提交号>/`，包括 `verified.json`、`desktop/`、`release/` 和 `signed-mac/`。Mac 保存到 `~/.lyricsadapter-ssh/<完整提交号>/`，日志在 `~/.lyricsadapter-ssh/build.log`。当前 Windows 构建未签名。安装包会解包检查，本地流程不会在日常使用的电脑安装历史版本。手动 [Verify Windows](../.github/workflows/verify-windows.yml) 保留 WinUI 原生迁移测试和安装包校验，不执行旧版安装升级演练。
 - SSH 中断可重试原命令。中途失败的临时目录不会作为已验证版本复用。草稿只续传缺失文件，若摘要冲突、上传未完成或缺少签名清单，先人工核对，不要覆盖产物或手动公开。
 - GitHub 在公开时创建版本标签，禁止自行推送 `v*`。公开后才把已核验的 `appcast.xml` 合并至 `sparkle-feed`，保留正式与预发布通道。若此步失败，保留本地文件，在同一提交上运行 `npm run release:feed`。
 

@@ -52,9 +52,7 @@ npm ci
 
 [本地打包脚本](../../scripts/buildWindowsRelease.ps1) 先调用 [Release.ps1](Release.ps1) 生成原生安装器、便携 7z、`releases.win.json`、完整包和可用的差分包，再打包 Windows x64 Electron 过渡版。首个原生版本提供完整包。后续版本优先下载符合通道条件并带 GitHub SHA-256 摘要的旧完整包作为差分基准，客户端无法使用差分时退回完整包。
 
-手动运行 [Verify Windows](../../.github/workflows/verify-windows.yml) 只构建 Windows 并保存 Actions 产物，不创建草稿、标签或公开版本。可选的 `verify_run` 用于复测同分支之前的验证包。两个独立的 GitHub Windows 测试机分别安装已校验的 0.7.3 和 0.7.4，用本机回环更新源下载本次过渡包，检查退出更新、备份、首次启动、再次打开旧快捷入口、单实例接管和显式回退。安装测试只允许在空白的 GitHub 托管环境运行。
-
-0.7.4 测试机还会用 `Build.ps1 -RehearseNextUpdate -Installer -PreviousPackage <已安装的完整包>` 生成临时的下一补丁版本。测试用相同版本的 Velopack 从本地更新源下载差分包，模拟下载完成后意外退出，检查旧快捷入口能否唤起 WinUI、退出时安装新版本、重启后保留曲库。演练包只写入测试机的 `.artifacts/publish-rehearsal-next`，不进入发布附件。
+手动运行 [Verify Windows](../../.github/workflows/verify-windows.yml) 会运行 WinUI 原生迁移测试，构建并解包核对过渡安装器、原生安装包与更新元数据。产物保存在 Actions 中，不会创建草稿、标签或公开版本。CI 不再运行 Electron 单元测试，也不安装历史版本做端到端升级演练。
 
 按[双端发布流程](../../docs/DEBUGGING.md#构建与发布边界)运行 `npm run release:win` 独立打包，将输出的 `.tar.gz` 文件和 SHA-256 交给同一提交的 Mac 校验并统一发布。已配置 SSH 联动时也可在 Windows 执行 `npm run release:build` 演练。取得发布授权后只在汇总机上运行 `npm run release:publish`。0.x Electron 用户会收到公开的预发布版本，不能用 Pre-release 做内部演练。启用智能应用控制的 Windows 可能拒绝执行未签名的程序，文件摘要校验不能代替代码签名。
 
