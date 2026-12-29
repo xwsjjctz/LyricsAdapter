@@ -8,6 +8,8 @@
     <!-- The installed player has its own hostfxr, not a shared .NET install. -->
     <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- Installed.ps1 passes the app's version. Use the same pin for IDE restores. -->
+    <VelopackVersion Condition="'$(VelopackVersion)' == ''">1.2.161</VelopackVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Velopack" Version="$(VelopackVersion)" />

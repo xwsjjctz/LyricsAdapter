@@ -2,5 +2,6 @@
     "json.schemaDownload.enable": false,
     "css.lint.unknownAtRules": "ignore",
     "git.ignoreLimitWarning": true,
+    "dotnet.defaultSolution": "LyricsAdapter.slnx",
     "swift.autoGenerateLaunchConfigurations": false
 }
