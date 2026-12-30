@@ -174,7 +174,11 @@ npm ci
 npm run electron:dev
 ```
 
-`npm run check` checks only the shared plugin contract and SDK. Use `npm run check:electron` to check, test and build the Electron app. See the [contributing guide](CONTRIBUTING.md).
+Use `npm run check:electron` to check, test and build the Electron app, or `npm run test:electron` for Vitest alone.
+
+### Native checks and tests
+
+`npm run check` builds and tests the native app for your platform. `npm test` runs only the native suite. macOS runs SwiftUI and Windows runs WinUI 3. PR checks cover both. See the [contributing guide](CONTRIBUTING.md).
 
 ## License and credits
 

@@ -174,7 +174,11 @@ npm ci
 npm run electron:dev
 ```
 
-`npm run check` 只检查共享插件契约和 SDK。用 `npm run check:electron` 检查、测试和构建 Electron 主应用。另见[贡献指南](CONTRIBUTING.md)。
+用 `npm run check:electron` 检查、测试和构建 Electron 主应用，或用 `npm run test:electron` 单独运行 Vitest。
+
+### 原生检查与测试
+
+`npm run check` 构建并测试当前平台的原生应用，`npm test` 只运行原生测试。macOS 运行 SwiftUI，Windows 运行 WinUI 3。PR 自动覆盖两个平台。另见[贡献指南](CONTRIBUTING.md)。
 
 ## 许可与致谢
 
