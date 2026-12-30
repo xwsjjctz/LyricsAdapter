@@ -72,7 +72,7 @@ internal sealed partial class LyricStage
             var visual = row.Visual ??= new(host, viewport.Rows, row, width, side, x);
             visual.Move(now, target, snap, motion, delay);
             motionUntil = Max(motionUntil, visual.MovingUntil);
-            var area = new Rect(x - side, row.Offset - row.Gap / 2, width + 2 * side, row.Height + row.Gap);
+            var area = row.Area(x, row.Offset, width, side);
             if (!row.Collapsed) hits.Add((area, row.Line.Start));
             bool hover = !row.Collapsed && !highlighted && view.Contains(cursor) && area.Contains(cursor);
             highlighted |= hover;
