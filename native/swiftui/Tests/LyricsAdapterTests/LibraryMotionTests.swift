@@ -35,6 +35,82 @@ final class LibraryMotionTests: XCTestCase {
         }
     }
 
+    func testLandscapeFlightUsesMountedThumbnailAfterScrollAndCentering() throws {
+        let wall = CGRect(x: 0, y: 0, width: 1728, height: 1006)
+        let list = CGRect(x: 416, y: 208, width: 1128, height: 798)
+        let poster = CGRect(x: 1296, y: -32, width: 432, height: 216)
+        let thumbnail = CGRect(x: 438, y: 286.5, width: 40, height: 40)
+        var frames = LibraryCoverFrames(wall: [.init(id: "song", rect: poster)])
+        LibraryCoverFrames.reduce(value: &frames) {
+            LibraryCoverFrames(rows: [
+                .init(id: "song", rect: thumbnail.offsetBy(dx: 0, dy: -160)),
+                .init(id: "song", rect: thumbnail)
+            ])
+        }
+        let mounted = frames.visible(wallFrame: wall, listFrame: list)
+        XCTAssertEqual(mounted.rows.count, 1)
+        let flight = LibraryFlight(wall: mounted.wall, rows: mounted.rows, top: list.minY, toList: true)
+        let pair = try XCTUnwrap(flight.pairs["song"])
+        XCTAssertEqual(pair.row, thumbnail)
+        let end = pair.geometry(to: try XCTUnwrap(pair.row), at: flight.duration)
+        XCTAssertEqual(poster.midX + end.offset.width, thumbnail.midX, accuracy: 0.001)
+        XCTAssertEqual(poster.midY + end.offset.height, thumbnail.midY, accuracy: 0.001)
+        XCTAssertEqual(end.mask.width * end.scale, thumbnail.width, accuracy: 0.001)
+        XCTAssertEqual(end.mask.height * end.scale, thumbnail.height, accuracy: 0.001)
+    }
+
+    func testWallResizeKeepsVisiblePlayingSongAcrossColumnChanges() throws {
+        let songs = tracks(200)
+        let wide = WallBand.pack(songs.count, columns: 12)
+        let index = 55
+        let tile = try XCTUnwrap(WallBand.bounds(of: index, in: wide, unit: 100))
+        let center = (tile.lowerBound + tile.upperBound) / 2
+        let metrics = LibraryViewport.Metrics(offset: center - 240, width: 1200, height: 800)
+        let anchor = try XCTUnwrap(WallAnchor(songs: songs, bands: wide, viewport: metrics, preferred: songs[index].id))
+        XCTAssertEqual(anchor.index, index)
+        for width: CGFloat in [900, 721, 700, 385, 1200] {
+            let columns = WallBand.columns(for: width)
+            let bands = WallBand.pack(songs.count, columns: columns)
+            let unit = width / CGFloat(columns)
+            let offset = try XCTUnwrap(anchor.offset(songs: songs, bands: bands, unit: unit, height: 800))
+            let target = try XCTUnwrap(WallBand.bounds(of: index, in: bands, unit: unit))
+            XCTAssertEqual((target.lowerBound + target.upperBound) / 2 - offset, 240, accuracy: 0.001)
+        }
+        var reordered = songs
+        reordered.swapAt(index, index + 1)
+        XCTAssertNil(anchor.offset(songs: reordered, bands: wide, unit: 100, height: 800))
+        let nearby = try XCTUnwrap(WallAnchor(songs: songs, bands: wide, viewport: metrics, preferred: songs[0].id))
+        XCTAssertNotEqual(nearby.index, 0)
+    }
+
+    func testPresetHandoffMatchesScaledDestinationInBothDirections() throws {
+        let wall = LibraryViewport()
+        let songs = tracks(120)
+        for (from, to) in [(1200.0, 385.0), (385.0, 1200.0)] {
+            wall.metrics = .init(width: from, height: 800)
+            let size = CGSize(width: to, height: 800)
+            let plan = try XCTUnwrap(WallResize(target: size, songs: songs, viewport: wall, preferred: nil))
+            let start = CGRect(x: 20, y: 60, width: 160, height: 320)
+            let end = CGRect(x: 100, y: 120, width: 220, height: 110)
+            XCTAssertEqual(plan.frame(from: start, to: end, in: plan.source), start)
+            XCTAssertEqual(plan.frame(from: start, to: end, in: size), end)
+            let handoff = CGSize(width: from + (to - from) * 0.9, height: 800)
+            let frame = plan.frame(from: start, to: end, in: handoff)
+            XCTAssertEqual(frame.width, end.width * plan.scale(in: handoff), accuracy: 0.001)
+            XCTAssertEqual(frame.midX, handoff.width / 2 + (end.midX - to / 2) * plan.scale(in: handoff), accuracy: 0.001)
+        }
+    }
+
+    func testVisibleWallAtBottomIncludesOnlyIntersectingTiles() throws {
+        let bands = WallBand.pack(500, columns: 12)
+        let last = try XCTUnwrap(bands.last)
+        let bottom = CGFloat(last.top + last.height) * 100
+        let visible = WallBand.visible(in: bands, unit: 100, offset: bottom - 150, height: 150)
+        XCTAssertFalse(visible.isEmpty)
+        XCTAssertTrue(visible.allSatisfy { $0.index >= last.id && $0.rect.maxY > 0 && $0.rect.minY < 150 })
+        XCTAssertTrue(WallBand.visible(in: bands, unit: 100, offset: bottom, height: 150).isEmpty)
+    }
+
     func testViewportRepackAndShorterListNeverReuseOutOfRangeSlots() {
         let view = LibraryViewport()
         view.frame = CGRect(x: 0, y: 0, width: 1200, height: 800)
@@ -90,7 +166,12 @@ final class LibraryMotionTests: XCTestCase {
     }
 
     func testFanToGridPreservesSlotsAndOnlyRoundsOuterCorners() {
-        let fan = SleeveSlot(rect: .init(x: 600, y: 60, width: 248, height: 80), landscape: true).poses(count: 4)
+        let slot = SleeveSlot(rect: .init(x: 600, y: 60, width: 248, height: 80), landscape: true)
+        let fan = slot.poses(count: 4)
+        let narrow = slot.fitted(to: 385)
+        XCTAssertEqual(narrow.rect.maxX, 385 - LibraryListLayout.gutter)
+        XCTAssertEqual(narrow.rect.size, slot.rect.size)
+        XCTAssertEqual(slot.fitted(to: 1200), slot)
         let grid = SleeveSlot(rect: .init(x: 22, y: 56, width: 112, height: 112), landscape: false).poses(count: 4)
         XCTAssertEqual(fan.map(\.angle), [-9, -3, 4, 10])
         XCTAssertEqual(fan.map(\.center.y), [100, 96, 96, 100])

@@ -19,9 +19,11 @@ CDP 不能代替主进程调试器；9222 和 9229 各自负责不同的运行�
 npm run dev              # 仅浏览器渲染层，不启动 Electron
 npm run electron:dev     # 普通 Electron 开发，不开放调试端口
 npm run electron:debug   # Electron + CDP 9222 + Main Inspector 9229
-npm test -- <path>       # 运行指定 Vitest 用例文件
+npm test                 # macOS 运行 SwiftUI 测试，Windows 运行 WinUI 3 隔离测试
+npm run test:electron -- <path>  # 运行指定 Vitest 用例文件
 npm run typecheck        # 应用类型检查，单测与 E2E 分别用 typecheck:test 和 typecheck:e2e
-npm run check            # 依赖边界、三项类型检查、单元测试和生产构建
+npm run check            # 构建并测试当前平台的原生应用
+npm run check:electron   # Electron 依赖边界、三项类型检查、单元测试和生产构建
 npm run test:e2e -- <spec>      # 构建并运行指定 Electron 测试
 npm run test:e2e:run -- <spec>  # 复用与当前代码一致的应用构建
 npm run test:memory      # 构建并采集内存报告（默认空闲/FocusMode，可选空窗/空库/播放）
@@ -205,7 +207,7 @@ npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
 
 ### 构建与发布边界
 
-默认在 Apple Silicon Mac 上启动打包并统一发布。Windows 使用 [Verify Windows](../.github/workflows/verify-windows.yml) 构建，Mac 本机签名、公证并校验两端产物。PR 检查保留依赖、类型、构建、插件和原生模块检查。CI 不运行 Electron 应用的单元测试或端到端测试。本地测试命令保持不变。
+默认在 Apple Silicon Mac 上启动打包并统一发布。Windows 使用 [Verify Windows](../.github/workflows/verify-windows.yml) 构建，Mac 本机签名、公证并校验两端产物。[PR 检查](../.github/workflows/pr-check.yml) 在两端各运行一次 `npm run check`。macOS 通过 SwiftPM 构建应用并测试。Windows 使用 PowerShell、.NET 10、Windows SDK 和 uv 构建精简 WinUI 3 应用，再用 `--preview` 验证账户、曲库、歌词时序、迁移与恢复。发布时仍构建完整原生包和升级所需的迁移包。
 
 #### 推荐方式，在 Mac 上启动双端构建
 

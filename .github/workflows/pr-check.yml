@@ -6,106 +6,31 @@ on:
       - master
 
 jobs:
-  quality:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24.19.0
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Verify bundled Material Symbols
-        run: pipx run uv run scripts/subsetMaterialSymbols.py --check
-
-      # Keep Electron tests local. Type-check the test sources without running them.
-      - name: Check dependencies, types and production build
-        run: |
-          npm run deps:check
-          npm run typecheck
-          npm run typecheck:test
-          npm run typecheck:e2e
-          npm run build
-
-      - name: Check public plugin SDK and package development example
-        run: |
-          npm run plugins:check
-          npm run plugins:package
-
-      - name: Checkout pinned official plugin integration fixtures
-        uses: actions/checkout@v7
-        with:
-          repository: xwsjjctz/LyricsAdapter-Music-Plugins
-          ref: 13096171cdf9f34f96e31562ee1dff4378b7efb2
-          path: .ci-music-plugins
-
-      - name: Verify official plugins and build protocol fixtures
-        env:
-          LYRICS_ADAPTER_MUSIC_PLUGIN_SOURCE: .ci-music-plugins
-        run: |
-          npm --prefix .ci-music-plugins ci
-          npm --prefix .ci-music-plugins run check
-          npm run music-plugins:build
-
-  native-build:
-    name: Windows native build
-    runs-on: windows-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24.19.0
-          cache: npm
-
-      - name: Setup Python for node-gyp
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.x'
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Build Win32 taskbar host
-        run: npm run native:build:taskbar-host -- --force
-
-      - name: Smoke test Win32 taskbar host
-        run: npm run native:test:taskbar-host -- --verify-protocol
-
-  native-build-macos:
-    name: macOS native build
+  swiftui:
+    name: SwiftUI build and tests
     runs-on: macos-latest
     timeout-minutes: 20
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 24.19.0
-          cache: npm
+          node-version-file: .nvmrc
+      - run: npm run check
 
-      - name: Setup Python for node-gyp
-        uses: actions/setup-python@v7
+  winui3:
+    name: WinUI 3 build and tests
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.405'
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.x'
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Rebuild status bar bridge from source
-        run: npm run native:rebuild:macos-statusbar -- --force
+      - run: python -m pip install uv==0.12.3
+      - run: npm run check

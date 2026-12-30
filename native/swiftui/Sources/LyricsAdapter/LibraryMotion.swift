@@ -2,11 +2,11 @@
 // Adapted from src/components/library/useLibraryLayoutTransition.ts. See NOTICES.md.
 import SwiftUI
 
-/// Keep scrolling out of TrackBrowser's observation scope. Only the thumb reads
-/// the live metrics; a layout switch takes one snapshot of each viewport.
+/// Keep live scroll metrics out of TrackBrowser's observation scope.
 @Observable final class LibraryViewport {
     struct Metrics: Equatable {
         var offset: CGFloat = 0
+        var width: CGFloat = 0
         var height: CGFloat = 0
         var content: CGFloat = 0
         var range: CGFloat { max(0, content - height) }
@@ -17,15 +17,51 @@ import SwiftUI
     var scrolling = false
     var hovered = false
     @ObservationIgnored var frame = CGRect.zero
+    @ObservationIgnored var resizeAnchor: WallAnchor?
+    @ObservationIgnored var clickedPoster: Track.ID?
+
+    // Window resizing can invalidate the surrounding layout many times.
+    // Validate the hint against the live array after filtering or reordering.
+    @ObservationIgnored private var currentIndex: Int?
+    func index(of id: Track.ID, in songs: [Track]) -> Int? {
+        if let currentIndex, songs.indices.contains(currentIndex), songs[currentIndex].id == id {
+            return currentIndex
+        }
+        currentIndex = songs.firstIndex { $0.id == id }
+        return currentIndex
+    }
 
     // Band packing depends on count and columns, not the scroll position, the
     // playing song, the window height or the actual identities in those slots.
-    @ObservationIgnored private var packed: (count: Int, columns: Int, bands: [WallBand])?
+    @ObservationIgnored private var packed: [(count: Int, columns: Int, bands: [WallBand])] = []
     func bands(_ count: Int, columns: Int) -> [WallBand] {
-        if let packed, packed.count == count, packed.columns == columns { return packed.bands }
+        // Keep both ends of a preset switch. Measuring the outgoing wall
+        // must not evict the layout the incoming scroll view just prepared.
+        if let hit = packed.first(where: { $0.count == count && $0.columns == columns }) { return hit.bands }
         let bands = WallBand.pack(count, columns: columns)
-        packed = (count, columns, bands)
+        packed.removeAll { $0.count != count }
+        if packed.count == 2 { packed.removeFirst() }
+        packed.append((count, columns, bands))
         return bands
+    }
+
+    func resizedOffset(from old: Metrics, to next: Metrics, songs: [Track], list: Bool,
+                       preferred: Track.ID?) -> CGFloat? {
+        // A fixed-height list keeps the pixel within its first row even
+        // when the header or sidebar changes the size of its viewport.
+        if list { return min(old.offset, next.range) }
+        if let anchor = resizeAnchor,
+           !songs.indices.contains(anchor.index) || songs[anchor.index].id != anchor.id {
+            resizeAnchor = nil
+        }
+        if resizeAnchor == nil {
+            guard old.offset >= 1 else { return 0 }
+            let previous = bands(songs.count, columns: WallBand.columns(for: old.width))
+            resizeAnchor = WallAnchor(songs: songs, bands: previous, viewport: old, preferred: preferred)
+        }
+        let columns = WallBand.columns(for: next.width)
+        return resizeAnchor?.offset(songs: songs, bands: bands(songs.count, columns: columns),
+                                    unit: next.width / CGFloat(columns), height: next.height)
     }
 
     func visible(_ tracks: [Track], list: Bool) -> [LibraryTile] {
@@ -46,18 +82,10 @@ import SwiftUI
         } else {
             let columns = WallBand.columns(for: frame.width)
             let unit = frame.width / CGFloat(columns)
-            var top = frame.minY - offset
-            for band in bands(tracks.count, columns: columns) {
-                if top >= frame.maxY { break }
-                let height = CGFloat(band.height) * unit
-                if top + height > frame.minY {
-                    for (i, slot) in band.slots.enumerated() {
-                        let rect = CGRect(x: frame.minX + CGFloat(slot.x) * unit, y: top + CGFloat(slot.y) * unit,
-                                          width: CGFloat(slot.w) * unit, height: CGFloat(slot.h) * unit)
-                        if rect.intersects(frame) { result.append(LibraryTile(id: tracks[band.id + i].id, rect: rect)) }
-                    }
-                }
-                top += height
+            let packed = bands(tracks.count, columns: columns)
+            for tile in WallBand.visible(in: packed, unit: unit, offset: offset, height: frame.height) {
+                let rect = tile.rect.offsetBy(dx: frame.minX, dy: frame.minY)
+                result.append(LibraryTile(id: tracks[tile.index].id, rect: rect))
             }
         }
         return result
@@ -67,21 +95,99 @@ import SwiftUI
 extension WallBand {
     static func columns(for width: CGFloat) -> Int { width < 720 ? 6 : max(8, Int((width / 200).rounded()) * 2) }
 
-    static func top(of index: Int, in bands: [Self], unit: CGFloat) -> CGFloat? {
-        var y = 0
-        for band in bands {
-            if band.slots.indices.contains(index - band.id) {
-                return CGFloat(y + band.slots[index - band.id].y) * unit
-            }
-            y += band.height
+    // Binary search skips all bands above the visible window. Coordinates
+    // stay relative to the scroll viewport, including partially visible art.
+    static func visible(in bands: [Self], unit: CGFloat, offset: CGFloat, height: CGFloat)
+        -> [(index: Int, rect: CGRect)] {
+        guard unit > 0, height > 0 else { return [] }
+        var lo = 0, hi = bands.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if CGFloat(bands[mid].top + bands[mid].height) * unit <= offset { lo = mid + 1 } else { hi = mid }
         }
-        return nil
+        var result: [(Int, CGRect)] = []
+        for band in bands.dropFirst(lo) {
+            if CGFloat(band.top) * unit >= offset + height { break }
+            for (i, slot) in band.slots.enumerated() {
+                let rect = CGRect(x: CGFloat(slot.x) * unit, y: CGFloat(band.top + slot.y) * unit - offset,
+                                  width: CGFloat(slot.w) * unit, height: CGFloat(slot.h) * unit)
+                if rect.maxY > 0, rect.minY < height { result.append((band.id + i, rect)) }
+            }
+        }
+        return result
+    }
+
+    static func top(of index: Int, in bands: [Self], unit: CGFloat) -> CGFloat? {
+        bounds(of: index, in: bands, unit: unit)?.lowerBound
+    }
+
+    static func bounds(of index: Int, in bands: [Self], unit: CGFloat) -> ClosedRange<CGFloat>? {
+        var lo = 0, hi = bands.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if bands[mid].id <= index { lo = mid + 1 } else { hi = mid }
+        }
+        guard lo > 0 else { return nil }
+        let band = bands[lo - 1]
+        guard band.slots.indices.contains(index - band.id) else { return nil }
+        let slot = band.slots[index - band.id]
+        let top = CGFloat(band.top + slot.y) * unit
+        return top...(top + CGFloat(slot.h) * unit)
     }
 }
 
-struct LibraryTile {
+/// Hold one song across the entire resize. Re-picking a tile from each
+/// intermediate packing would walk the viewport through the collection.
+struct WallAnchor {
+    let index: Int
+    let id: Track.ID
+    let fraction: CGFloat
+
+    init?(songs: [Track], bands: [WallBand], viewport: LibraryViewport.Metrics, preferred: Track.ID? = nil) {
+        guard viewport.width > 0, viewport.height > 0, !songs.isEmpty else { return nil }
+        let unit = viewport.width / CGFloat(WallBand.columns(for: viewport.width))
+        let middle = viewport.height / 2
+        let visible = WallBand.visible(in: bands, unit: unit, offset: viewport.offset, height: viewport.height)
+        let playing = preferred.flatMap { id in
+            visible.first { songs.indices.contains($0.index) && songs[$0.index].id == id }
+        }
+        let nearest = visible.min { abs($0.rect.midY - middle) < abs($1.rect.midY - middle) }
+        guard let best = playing ?? nearest, songs.indices.contains(best.index) else { return nil }
+        index = best.index
+        id = songs[index].id
+        fraction = min(1, max(0, best.rect.midY / viewport.height))
+    }
+
+    func offset(songs: [Track], bands: [WallBand], unit: CGFloat, height: CGFloat) -> CGFloat? {
+        guard songs.indices.contains(index), songs[index].id == id,
+              let bounds = WallBand.bounds(of: index, in: bands, unit: unit) else { return nil }
+        return max(0, (bounds.lowerBound + bounds.upperBound) / 2 - height * fraction)
+    }
+}
+
+struct LibraryTile: Equatable {
     let id: Track.ID
     let rect: CGRect
+}
+
+/// Collect the mounted covers only while both layouts are being positioned.
+/// The list's sidebar, centered column and scroll target are already reflected
+/// in these bounds, including when the last page cannot scroll to the top.
+struct LibraryCoverFrames: PreferenceKey, Equatable {
+    var wall: [LibraryTile] = []
+    var rows: [LibraryTile] = []
+
+    static var defaultValue: Self { Self() }
+    static func reduce(value: inout Self, nextValue: () -> Self) {
+        let next = nextValue()
+        value.wall += next.wall
+        value.rows += next.rows
+    }
+
+    func visible(wallFrame: CGRect, listFrame: CGRect) -> Self {
+        Self(wall: wall.filter { !$0.rect.isEmpty && $0.rect.intersects(wallFrame) },
+             rows: rows.filter { !$0.rect.isEmpty && $0.rect.intersects(listFrame) })
+    }
 }
 
 /// All cues use a single clock in seconds. Reversing that clock reverses both
@@ -137,6 +243,7 @@ struct LibraryFlight {
 
 extension EnvironmentValues {
     @Entry var libraryFlight: LibraryFlight?
+    @Entry var measuringLibraryCovers: Bool = false
 }
 
 /// Expand the source image before clipping. A wide poster must reveal its
@@ -182,13 +289,30 @@ extension View {
 
 private struct FlightEffect: ViewModifier {
     @Environment(\.libraryFlight) private var flight
+    @Environment(\.measuringLibraryCovers) private var measuring
     let cue: LibraryCue
+
+    private func bounds(_ id: Track.ID, list: Bool) -> some View {
+        GeometryReader { proxy in
+            let tile = LibraryTile(id: id, rect: proxy.frame(in: .named("library")))
+            Color.clear.preference(key: LibraryCoverFrames.self,
+                                   value: list ? LibraryCoverFrames(rows: [tile]) : LibraryCoverFrames(wall: [tile]))
+        }
+    }
 
     @ViewBuilder func body(content: Content) -> some View {
         if let flight {
             content.modifier(FlightFrame(cue: cue, plan: flight, time: flight.time))
         } else {
-            content
+            content.background {
+                if measuring {
+                    switch cue {
+                    case .poster(let id): bounds(id, list: false)
+                    case .thumbnail(let id): bounds(id, list: true)
+                    default: EmptyView()
+                    }
+                }
+            }
         }
     }
 }
@@ -233,7 +357,9 @@ private struct FlightFrame: ViewModifier, Animatable {
             if let pair = plan.pairs[id] {
                 if let row = pair.row {
                     let pose = pair.geometry(to: row, at: time)
-                    content.mask {
+                    // Move the complete tile as a single unit. Its image,
+                    // scrim and labels have their own geometry animations.
+                    content.geometryGroup().mask {
                         RoundedRectangle(cornerRadius: pose.radius, style: .continuous)
                             .frame(width: pose.mask.width, height: pose.mask.height)
                     }
