@@ -174,7 +174,7 @@ npm ci
 npm run electron:dev
 ```
 
-`npm run check` runs checks, tests, and builds for the Electron app. See the [contributing guide](CONTRIBUTING.md).
+`npm run check` checks only the shared plugin contract and SDK. Use `npm run check:electron` to check, test and build the Electron app. See the [contributing guide](CONTRIBUTING.md).
 
 ## License and credits
 

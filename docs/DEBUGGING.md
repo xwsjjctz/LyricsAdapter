@@ -21,7 +21,8 @@ npm run electron:dev     # 普通 Electron 开发，不开放调试端口
 npm run electron:debug   # Electron + CDP 9222 + Main Inspector 9229
 npm test -- <path>       # 运行指定 Vitest 用例文件
 npm run typecheck        # 应用类型检查，单测与 E2E 分别用 typecheck:test 和 typecheck:e2e
-npm run check            # 依赖边界、三项类型检查、单元测试和生产构建
+npm run check            # 只检查共享插件契约和 SDK
+npm run check:electron   # Electron 依赖边界、三项类型检查、单元测试和生产构建
 npm run test:e2e -- <spec>      # 构建并运行指定 Electron 测试
 npm run test:e2e:run -- <spec>  # 复用与当前代码一致的应用构建
 npm run test:memory      # 构建并采集内存报告（默认空闲/FocusMode，可选空窗/空库/播放）

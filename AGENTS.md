@@ -29,8 +29,9 @@ what you did not run and any remaining uncertainty.
 
 - The user requests them. Match the checks to the request.
 - Before opening a GitHub PR into `master` or starting the release workflow,
-  run `npm run check` and affected Electron specs where supported.
-  `npm run test:e2e:run -- <spec>` reuses the build from a successful check.
+  run `npm run check` for the shared plugin contract and SDK.
+  For Electron changes, run `npm run check:electron` and affected Electron
+  specs where supported. `npm run test:e2e:run -- <spec>` reuses that build.
 
 When checks are authorized, cover IPC, preload, storage and native changes at the
 affected integration or platform boundary. Inspect UI changes visually.

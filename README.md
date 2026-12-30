@@ -174,7 +174,7 @@ npm ci
 npm run electron:dev
 ```
 
-`npm run check` 会检查、测试和构建 Electron 主应用。另见[贡献指南](CONTRIBUTING.md)。
+`npm run check` 只检查共享插件契约和 SDK。用 `npm run check:electron` 检查、测试和构建 Electron 主应用。另见[贡献指南](CONTRIBUTING.md)。
 
 ## 许可与致谢
 
