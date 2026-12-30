@@ -31,6 +31,7 @@ internal sealed partial class MainWindow
         bar.PreferredHeightOption = TitleBarHeightOption.Standard;
         bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
         var icon = Symbols.Icon(Symbols.ExpandMore, 16);
+        icon.Margin = new Thickness(0, -1, 0, 1);
         icon.RenderTransformOrigin = new(.5, .5);
         icon.RenderTransform = chevronRotation;
         focusCaption.Style = (Style)Application.Current.Resources["FocusCaptionButton"];
