@@ -63,7 +63,14 @@ struct LibraryView: View {
             }
         }
         .frame(width: size.width, height: size.height)
-        .overlay { if let wallResize { ResizingWallCovers(resize: wallResize) } }
+        .overlay {
+            if let wallResize {
+                ResizingWallCovers(resize: wallResize, size: size)
+                    .frame(width: size.width, height: size.height)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .clipped()
         .coordinateSpace(name: "library")
         .environment(\.measuringLibraryCovers, swap?.animate == true && flight == nil)

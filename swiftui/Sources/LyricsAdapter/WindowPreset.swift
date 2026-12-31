@@ -100,8 +100,14 @@ enum WindowPreset {
         }
 
         func start(on screen: NSScreen) {
-            link = screen.displayLink(target: self, selector: #selector(tick))
-            link?.add(to: .main, forMode: .common)
+            let displayLink = screen.displayLink(target: self, selector: #selector(tick))
+            let hz = Float(screen.maximumFramesPerSecond)
+            if hz > 0 {
+                displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, hz),
+                                                                       maximum: hz, preferred: hz)
+            }
+            link = displayLink
+            displayLink.add(to: .main, forMode: .common)
         }
 
         @objc private func tick(_ link: CADisplayLink) {
@@ -110,7 +116,7 @@ enum WindowPreset {
             let start = began ?? link.targetTimestamp
             began = start
             let elapsed = link.targetTimestamp - start
-            let frame = WindowPreset.interpolatedFrame(from: from, to: to, progress: elapsed / 0.68)
+            let frame = WindowPreset.interpolatedFrame(from: from, to: to, progress: elapsed / 0.4)
             if frame == to || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 window.setFrame(to, display: false)
                 stop()

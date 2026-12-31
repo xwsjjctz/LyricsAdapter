@@ -71,7 +71,7 @@ internal sealed partial class MainWindow
             return;
         }
         var (from, to, _, start) = transition;
-        float progress = Phase((Now - start) / .68);
+        float progress = Phase((Now - start) / .4);
         float t = progress * progress * (3 - 2 * progress);
         int Between(int a, int b) => a + (int)Math.Round((b - a) * t);
         int width = Between(from.Width, to.Width), height = Between(from.Height, to.Height);

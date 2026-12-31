@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
+import QuartzCore
 
 /// The scroll view lays out the destination once. Only the covers that were
 /// on screen before the resize need to travel over it during the window zoom.
-struct WallResize {
+final class WallResize {
     struct Tile {
         let image: CGImage
         let from: CGRect
@@ -38,14 +39,15 @@ struct WallResize {
         let landing = WallBand.visible(in: bands, unit: unit, offset: min(next.range, offset), height: next.height)
         // An index identifies an occurrence even in playlists with repeats.
         let destinations = Dictionary(uniqueKeysWithValues: landing.map { ($0.index, $0.rect) })
-        tiles = visible.compactMap { item in
+        let captured: [Tile] = visible.compactMap { item in
             let song = songs[item.index]
             guard let image = Artwork.shared.cached(song, pixels: 896)
                 ?? Artwork.shared.cached(song, pixels: 512)
                 ?? Artwork.shared.cached(song, pixels: 128) else { return nil }
             return Tile(image: image, from: item.rect, to: destinations[item.index])
         }
-        fullyCached = !tiles.isEmpty && tiles.count == visible.count
+        tiles = captured
+        fullyCached = !captured.isEmpty && captured.count == visible.count
     }
 
     func progress(at width: CGFloat) -> CGFloat {
@@ -84,34 +86,69 @@ struct WallResize {
     }
 }
 
-struct ResizingWallCovers: View {
+/// Upload each cached cover once. During the resize, Core Animation only
+/// needs a new rectangle and opacity for each visible tile.
+struct ResizingWallCovers: NSViewRepresentable {
     let resize: WallResize
+    let size: CGSize
 
-    var body: some View {
-        Canvas { context, size in
-            let t = resize.progress(at: size.width)
-            guard t < 1, !resize.tiles.isEmpty else { return }
+    final class CoverView: NSView {
+        private var plan: WallResize?
+        private var covers: [CALayer] = []
+        private var lastSize = CGSize.zero
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func present(_ resize: WallResize, in size: CGSize) {
+            guard plan !== resize || lastSize != size else { return }
+            lastSize = size
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+
+            if plan !== resize {
+                plan = resize
+                covers = resize.tiles.map { tile in
+                    let cover = CALayer()
+                    cover.contents = tile.image
+                    cover.contentsGravity = .resizeAspectFill
+                    cover.masksToBounds = true
+                    return cover
+                }
+                layer?.sublayers = covers
+            }
             let bounds = CGRect(origin: .zero, size: size)
-            for tile in resize.tiles {
-                var layer = context
+            let t = resize.progress(at: size.width)
+            for (tile, cover) in zip(resize.tiles, covers) {
                 let rect: CGRect
+                let opacity: CGFloat
                 if let end = tile.to {
                     rect = resize.frame(from: tile.from, to: end, in: size)
-                    layer.opacity = Double(min(1, (1 - t) / (1 - WallResize.handoff)))
+                    opacity = min(1, (1 - t) / (1 - WallResize.handoff))
                 } else {
                     rect = tile.from.offsetBy(dx: (size.width - resize.source.width) / 2, dy: 0)
-                    layer.opacity = Double(max(0, 1 - t * 1.6))
+                    opacity = max(0, 1 - t * 1.6)
                 }
-                guard layer.opacity > 0, rect.intersects(bounds) else { continue }
-                let w = CGFloat(tile.image.width), h = CGFloat(tile.image.height)
-                let fit = max(rect.width / w, rect.height / h)
-                layer.clip(to: Path(rect))
-                layer.draw(Image(decorative: tile.image, scale: 1),
-                           in: CGRect(x: rect.midX - w * fit / 2, y: rect.midY - h * fit / 2,
-                                      width: w * fit, height: h * fit))
+                cover.isHidden = opacity <= 0 || !rect.intersects(bounds)
+                if !cover.isHidden {
+                    cover.frame = rect
+                    cover.opacity = Float(opacity)
+                }
             }
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    }
+
+    func makeNSView(context: Context) -> CoverView {
+        let view = CoverView(frame: .zero)
+        let root = CALayer()
+        root.isGeometryFlipped = true
+        root.masksToBounds = true
+        view.layer = root
+        view.wantsLayer = true
+        return view
+    }
+
+    func updateNSView(_ view: CoverView, context: Context) {
+        view.present(resize, in: size)
     }
 }
