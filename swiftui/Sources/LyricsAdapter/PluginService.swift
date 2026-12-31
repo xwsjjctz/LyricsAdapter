@@ -156,7 +156,7 @@ public actor PluginService {
             do {
                 let manifest = try store.load(id, approved: approval).manifest
                 let blocked = manifest.blocked
-                let hasCookie = !secretStorage.readSecret(pluginID: id, name: "cookie").isEmpty
+                let hasCookie = secretStorage.containsSecret(pluginID: id, name: "cookie")
                 let isMusicSource = !manifest.isPlatform || manifest.providerTypes.contains("music.source")
                 return PluginInfo(id: id, name: manifest.name, version: manifest.version, enabled: approval.enabled,
                                   requiresCookie: manifest.requiresCookie, hasCookie: hasCookie,
@@ -411,7 +411,7 @@ public actor PluginService {
     }
 
     public func hasSecretConfiguration(pluginID: String, key: String) -> Bool {
-        !secretStorage.readSecret(pluginID: pluginID, name: key).isEmpty
+        secretStorage.containsSecret(pluginID: pluginID, name: key)
     }
 
     public func saveConfiguration(pluginID: String, values: [String: String], secrets: [String: String]) async throws {

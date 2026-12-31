@@ -132,7 +132,7 @@ final class ElectronAccountTests: XCTestCase {
         XCTAssertTrue(player.preferences.hiddenPlaylists?.contains(id) == true)
         let reopened = Player(databaseURL: database)
         defer { reopened.terminate() }
-        await reopened.refreshPlaylists(using: service)
+        await reopened.refreshPlaylists(using: service, loadRemote: false)
         XCTAssertEqual(reopened.catalog.tracks(Shelf.electronPlaylist).count, 2)
         XCTAssertTrue(reopened.preferences.hiddenPlaylists?.contains(id) == true)
         try await service.uninstall("qq")

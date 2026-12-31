@@ -201,6 +201,28 @@ final class PluginTests: XCTestCase {
         XCTAssertTrue(files.fileExists(atPath: file.path))
     }
 
+    func testListingPluginsAndSavedFieldsDoesNotReadSecretValues() async throws {
+        struct ProtectedSecrets: PluginSecretStorage {
+            func containsSecret(pluginID: String, name: String) -> Bool {
+                pluginID == "fixture" && ["cookie", "token"].contains(name)
+            }
+            func readSecret(pluginID: String, name: String) -> String {
+                XCTFail("Checking login state must not request password data")
+                return ""
+            }
+            func writeSecrets(pluginID: String, entries: [String: String]) { XCTFail("Unexpected write") }
+            func importIfAbsent(pluginID: String, entries: [String: String]) throws -> Bool {
+                throw PluginError.unavailable
+            }
+        }
+        let target = PluginService(directory: directory, secretStorage: ProtectedSecrets())
+        try await installEnabled(target, at: write())
+        let installed = try await target.list()
+        let saved = await target.hasSecretConfiguration(pluginID: "fixture", key: "token")
+        XCTAssertTrue(try XCTUnwrap(installed.first).hasCookie)
+        XCTAssertTrue(saved)
+    }
+
     @MainActor
     func testSignedInPlaylistsAreBrowsableAndSeparateFromOnlineSearch() async throws {
         let code = Self.source
@@ -219,6 +241,10 @@ final class PluginTests: XCTestCase {
         await player.refreshPlaylists(using: service)
         XCTAssertEqual(player.catalog.shelves, [.source(.local)])
         await service.saveCookie(pluginID: "fixture", cookie: "fixture-cookie")
+        await player.refreshPlaylists(using: service, loadRemote: false)
+        XCTAssertTrue(player.catalog.playlistShelves.isEmpty)
+        let plugins = try await service.list()
+        XCTAssertTrue(try XCTUnwrap(plugins.first).canLoadPlaylists)
         await player.refreshPlaylists(using: service)
         let shelf = Shelf.provider(ProviderPlaylistID(pluginID: "fixture", playlistID: "a"))
         XCTAssertEqual(player.catalog.playlistShelves, [shelf])

@@ -214,6 +214,14 @@ public struct PluginSettingsView: View {
                 Text(tr("plugins.installed.title", zh: "已安装插件", en: "Installed Plugins"))
                     .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 Spacer()
+                #if DEBUG
+                if installed.contains(where: \.canLoadPlaylists) {
+                    Button(tr("plugins.installed.loadPlaylists", zh: "加载在线歌单", en: "Load playlists")) {
+                        NotificationCenter.default.post(name: PluginService.playlistsChanged, object: service)
+                    }
+                    .controlSize(.small)
+                }
+                #endif
                 Button(tr("plugins.installed.installLocal", zh: "安装本地插件", en: "Install Local Plugin"), action: choosePackage)
                     .controlSize(.small)
             }

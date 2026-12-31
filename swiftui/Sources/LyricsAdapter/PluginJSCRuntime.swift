@@ -11,6 +11,7 @@ import zlib
 // MARK: - Per-plugin secret and settings storage
 
 protocol PluginSecretStorage: Sendable {
+    func containsSecret(pluginID: String, name: String) -> Bool
     func readSecret(pluginID: String, name: String) -> String
     func writeSecrets(pluginID: String, entries: [String: String])
     func importIfAbsent(pluginID: String, entries: [String: String]) throws -> Bool
@@ -44,6 +45,19 @@ struct KeychainPluginSecrets: PluginSecretStorage {
             added[name] = ""
         }
         return true
+    }
+
+    // Listing plugins needs only the item's existence. Never request password
+    // data just to show a login badge or a saved configuration placeholder.
+    func containsSecret(pluginID: String, name: String) -> Bool {
+        guard PluginManifest.validID(pluginID), Self.validName(name) else { return false }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.servicePrefix + pluginID,
+            kSecAttrAccount as String: name,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
     }
 
     func readSecret(pluginID: String, name: String) -> String {
@@ -106,6 +120,10 @@ final class InMemoryPluginSecrets: PluginSecretStorage, @unchecked Sendable {
 
     init(initial: [String: [String: String]] = [:]) {
         storage = initial
+    }
+
+    func containsSecret(pluginID: String, name: String) -> Bool {
+        lock.withLock { storage[pluginID]?[name]?.isEmpty == false }
     }
 
     func readSecret(pluginID: String, name: String) -> String {

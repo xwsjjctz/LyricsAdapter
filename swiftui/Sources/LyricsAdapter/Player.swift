@@ -392,16 +392,17 @@ enum Panel {
     private(set) var loadingSongs: ProviderPlaylistID?
     private(set) var failedSongs: ProviderPlaylistID?
 
-    func refreshPlaylists(using service: PluginService = .shared) async {
+    func refreshPlaylists(using service: PluginService = .shared, loadRemote: Bool = true) async {
         var lists: [ProviderPlaylist] = []
         var failures: [String] = []
         do {
-            let plugins = try await service.list()
             let libraries = try await service.importedLibraries()
             guard !Task.isCancelled else { return }
             if Set(libraries.keys) != loadedPluginIDs {
                 _ = installQueues(libraries, service: service, resume: false)
             }
+            guard loadRemote else { return }
+            let plugins = try await service.list()
             for plugin in plugins where plugin.canLoadPlaylists {
                 guard !Task.isCancelled else { return }
                 do {
