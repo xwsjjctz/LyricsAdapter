@@ -223,7 +223,8 @@ enum Panel {
     @ObservationIgnored private var playWhenReady = false
 
     var local: [Track] { catalog.local }
-    var filter: GroupFilter { preferences.list ? filters[shelf] ?? GroupFilter() : GroupFilter() }
+    var listFilter: GroupFilter { filters[shelf] ?? GroupFilter() }
+    var filter: GroupFilter { preferences.list ? listFilter : GroupFilter() }
     var browser: Route { Route(shelf: shelf, filter: filter) }
     var tracks: [Track] { catalog.tracks(browser) }
     private var queue: [Track] {

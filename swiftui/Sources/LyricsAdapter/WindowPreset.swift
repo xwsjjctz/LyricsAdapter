@@ -116,7 +116,7 @@ enum WindowPreset {
             let start = began ?? link.targetTimestamp
             began = start
             let elapsed = link.targetTimestamp - start
-            let frame = WindowPreset.interpolatedFrame(from: from, to: to, progress: elapsed / 0.4)
+            let frame = WindowPreset.interpolatedFrame(from: from, to: to, progress: elapsed / 0.5)
             if frame == to || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 window.setFrame(to, display: false)
                 stop()

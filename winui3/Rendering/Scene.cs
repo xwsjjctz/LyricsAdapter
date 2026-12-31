@@ -102,6 +102,7 @@ internal sealed partial class Scene : IDisposable
     {
         resizeExtent = new(width, height);
         lyrics.ResizingWindow = resizeExtent != Vector2.Zero;
+        if (!lyrics.ResizingWindow) wallResize = null;
     }
     public float ControlOpacity => Focus.Open
         ? controls * (Focus.Glass ? Phase(Focus.Fraction(now), l.Portrait ? .48 : .56, .92) : (float)Focus.Fraction(now))
@@ -175,7 +176,7 @@ internal sealed partial class Scene : IDisposable
                 }
                 if (p > 0) DrawFocus(draw, p);
             }
-            if (p <= 0) DrawLocate(draw, scene);
+            if (p <= 0 && wallResize == null) DrawLocate(draw, scene);
             if (Selecting && p <= 0) DrawSelection(draw, scene);
         }
         if (!direct && !directLibrary) ds.DrawImage(CompositeTarget);

@@ -13,6 +13,7 @@ struct WallPoster: View {
     let palette: CollectionPalette?
     let current: Bool
     let transitioning: Bool
+    var detailsOpacity: Double = 1
     let activate: () -> Void
 
     private var hovering: Bool { inside && !transitioning }
@@ -24,13 +25,15 @@ struct WallPoster: View {
     var body: some View {
         Button(action: activate) {
             artwork
-                .overlay { if player.selecting { SelectionBadge(selected: player.selection.contains(track.id)) } }
+                .overlay {
+                    if player.selecting {
+                        SelectionBadge(selected: player.selection.contains(track.id)).opacity(detailsOpacity)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusable(false)
-        .onHover { value in
-            withAnimation(reduced ? nil : .easeOut(duration: 0.2)) { inside = value }
-        }
+        .onHover { inside = $0 }
         .accessibilityLabel("\(player.selecting ? "选择" : "播放") \(track.title) · \(track.artist)")
         .accessibilityAddTraits(player.selecting && player.selection.contains(track.id) ? .isSelected : [])
     }
@@ -51,14 +54,17 @@ struct WallPoster: View {
                         .init(color: .black.opacity(0.92), location: 1)
                     ], startPoint: .top, endPoint: .bottom)
                     if current && !player.selecting {
-                        PosterFrame(accent: accent, animated: !reduced && !transitioning)
+                        // The label cue already fades the entire overlay, including the glow.
+                        PosterFrame(accent: accent, animated: !reduced)
                     }
                 }
                 .overlay(alignment: .bottomLeading) { caption.padding(gutter) }
                 .clipped()
                 .libraryCue(.label(track.id))
+                .opacity(detailsOpacity)
             }
             .scaleEffect(x: 1 + 2 * lift / max(1, size.width), y: 1 + 2 * lift / max(1, size.height))
+            .animation(reduced ? nil : .easeOut(duration: 0.2), value: hovering)
     }
 
     private var wash: some View {

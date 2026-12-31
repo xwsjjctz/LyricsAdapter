@@ -71,7 +71,8 @@ internal sealed partial class Scene
         else if (changed && index == wall.Active) overPoster.DrawCaption(this, true);
     }
 
-    private bool CanGlow => !Reduced && !Selecting && !Focus.Open && flight == null && player.Rate > 0 && P.Gain > 0;
+    // DrawPosterDetails fades the glow with the caption during a layout flight.
+    private bool CanGlow => !Reduced && !Selecting && !Focus.Open && player.Rate > 0 && P.Gain > 0;
     internal bool MeteringPoster => playingPoster.Width > 0 && CanGlow;
 
     // AudioLevel already applies fast attack and slower release to this
