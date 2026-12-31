@@ -1,10 +1,14 @@
 # 贡献指南
 
-## 开发环境
+## 从源码启动
 
-按 [.nvmrc](.nvmrc) 选择 Node.js 版本，运行 `npm ci` 安装锁定的依赖。
-用 `npm run electron:dev` 启动桌面版，或用 `npm run dev` 只调试浏览器界面。
-桌面开发版与安装版共享曲库和设置。调试端口与隔离环境见[调试指南](docs/DEBUGGING.md)。
+活跃客户端是 [SwiftUI](swiftui/README.md) 和 [WinUI 3](winui3/README.md)。共享功能、快捷键和界面文案同步维护两端，平台实验可单独验证。冻结的 [Electron 源码](legacy/electron/) 用于旧版兼容。改动插件、迁移、恢复或安装器时仍需检查旧版入口。
+
+按 [.nvmrc](.nvmrc) 选择 Node.js 24.19.0，在仓库根目录运行 `npm ci`。启动前先看[数据隔离](docs/DEBUGGING.md)，以免在个人曲库中做实验。
+
+- macOS 15+ 安装 Swift 6.1+ 和配套 Xcode 命令行工具，运行 `npm run swift:dev`。
+- Windows x64 安装 .NET 10 SDK、Windows SDK 10.0.26100.0（含 FXC）、uv、MSVC x64，运行 `npm run winui:dev`。
+- 两端的开发命令都编译并启动 Debug 版。修改后退出应用，重新执行命令。
 
 ## Git 工作流
 
@@ -34,23 +38,24 @@
 
 ## 代码边界
 
-- 按[状态所有权](docs/architecture/overview.md#曲库状态的写入方)放置变更。更新 React 或
-  store 中的共享状态时保留旧快照，避免原地修改导致订阅者漏掉更新。
-- 在接收用户输入或外部数据的边界验证内容。能恢复的错误就地处理，其余保留原因交给调用方。
-  需要用户处理时，界面说明影响和可选操作。用对应进程的 logger 记录诊断信息，避免重复记录或泄露凭据。
-- 渲染进程通过 `src/services/desktopAdapter.ts` 的 `getDesktopAPI()`、`getDesktopAPIAsync()`
-  或 `isDesktop()` 访问桌面能力。浏览器模式下处理好桥接不可用的情况。
-  修改 IPC 时核对[契约与调用链](docs/architecture/overview.md#preload-桥)。
+1. 从[原生架构](docs/architecture/overview.md)定位用户操作、状态的读写方与可观察结果。改动持久化格式前同时检查两端的读写、导入与恢复逻辑。
+2. 浏览歌单时保留播放队列，重启恢复暂停。区分本地与远程标识，按需打开音频，复用封面缓存。视图转换与歌词时钟见[播放流程](docs/architecture/playback-flow.md)和[渲染说明](docs/architecture/rendering.md)。
+3. 为图标控件提供辅助功能名称，必要提示直接显示在界面中。外部数据在入口校验，错误保留原因并给用户下一步操作。日志和复现材料请去掉凭据、播放链接和私人曲库信息。
+4. [插件 SDK](packages/plugin-sdk/) 和[共享运行时](packages/plugin-runtime/)分开维护。变更契约时对照 [JavaScriptCore 与 Node 支持范围](docs/plugins/README.md)，保留旧格式兼容。
+
+## 检查范围
+
+用 `npm test` 运行本机原生测试。提 PR 到 `master` 或发版前运行 `npm run check`。macOS 通过 SwiftPM 构建和测试，Windows 编译精简版再执行迁移套件。插件、任务栏和完整安装器需要[专项验证](docs/DEBUGGING.md)。界面改动请检查横竖屏、交互过渡与减少动态效果。代理按 [AGENTS.md](AGENTS.md#verification) 的授权范围执行。
 
 ## Pull Request
 
 说明改动解决了什么问题、影响哪些行为、如何验证，以及尚未覆盖的环境。
-代理按[验证规则](AGENTS.md#verification)执行检查。
+附上相关截图或复现操作，列出未运行的专项验证。
 合入 `master` 前，等待 [CI](.github/workflows/pr-check.yml) 通过，并由至少一人完成评审。
 
 ## 发布
 
-维护者同步更新 `package.json` 和 `package-lock.json`。按[发布流程](docs/DEBUGGING.md#构建与发布边界)
+维护者同步更新 `package.json` 和 `package-lock.json`。按[发布流程](docs/release.md#构建与发布边界)
 在 Mac 运行 `npm run release:build`，由 GitHub Actions 构建 Windows，Mac 本机签名、公证并校验两端文件。
 可选双端独立打包或受限 SSH 方式。取得发布授权并完成检查后，在汇总机上运行
 `npm run release:publish`，验证通过后自动公开双端版本。

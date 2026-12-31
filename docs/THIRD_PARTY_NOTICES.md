@@ -8,12 +8,13 @@ LyricsAdapter. It supplements, and does not replace, the project-wide
 
 LyricsAdapter bundles a subset of Google's Material Symbols Rounded icon font from the
 [`material-symbols` npm package](https://github.com/marella/material-symbols).
-LyricsAdapter removes unused glyphs and ligatures with `scripts/subsetMaterialSymbols.py`.
+LyricsAdapter removes unused glyphs and ligatures with `scripts/native/subsetMaterialSymbols.py`.
 The font and package are distributed under the Apache License, Version 2.0.
 
 The complete upstream license is preserved in
-[`public/licenses/material-symbols-LICENSE.txt`](../public/licenses/material-symbols-LICENSE.txt)
-and ships with the renderer at `dist/licenses/material-symbols-LICENSE.txt`.
+[`assets/player/licenses/material-symbols-LICENSE.txt`](../assets/player/licenses/material-symbols-LICENSE.txt)
+and ships with WinUI 3 at `Assets/material-symbols-LICENSE.txt` and the
+legacy renderer at `dist/licenses/material-symbols-LICENSE.txt`.
 
 ## FluentFlyout
 
@@ -49,14 +50,14 @@ were independently implemented for this repository.
 The acknowledgement applies principally to these LyricsAdapter implementation
 targets and their later revisions:
 
-- `electron/services/system-lyrics/windowsTaskbarLyricsService.ts`
-- `electron/services/system-lyrics/systemLyricsCoordinator.ts`
-- `electron/native/windowsTaskbarHost.ts`
-- `native/windows-taskbar-host/`
+- `legacy/electron/electron/services/system-lyrics/windowsTaskbarLyricsService.ts`
+- `legacy/electron/electron/services/system-lyrics/systemLyricsCoordinator.ts`
+- `legacy/electron/electron/native/windowsTaskbarHost.ts`
+- `winui3/Playback/TaskbarLyrics.cs`
+- `winui3/windows-taskbar-host/`
 
-The Windows surface combines Electron playback coordination with an
-independently implemented, native Win32 taskbar host connected by
-a private newline-delimited JSON stdio channel. It does not use FluentFlyout
+Both WinUI 3 and the legacy Electron client coordinate playback with the
+same Win32 taskbar host over a private newline-delimited JSON stdio channel. It does not use FluentFlyout
 binaries or branding. FluentFlyout is licensed under GPL-3.0-or-later, and
 LyricsAdapter is distributed under GPL version 3; the adapted design and
 mechanism references are therefore kept under compatible GPL terms. Existing
@@ -68,7 +69,7 @@ incorporated into LyricsAdapter by this acknowledgement.
 
 ## AMLL TTML DB
 
-When a local song has no lyrics, LyricsAdapter can look them up in
+When a local song has no lyrics, the legacy Electron client can look them up in
 [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db), a community
 collection of word-by-word lyrics. The collection's own contributions are
 shared under CC0 1.0; data that originates elsewhere keeps its provider's
@@ -79,7 +80,7 @@ files of matched songs are downloaded at run time.
 
 The complete preferred form for modifying LyricsAdapter is maintained in the
 [LyricsAdapter source repository](https://github.com/xwsjjctz/LyricsAdapter),
-including the Electron service, stdio bridge, and C++ Win32 and fallback WPF host sources. For
+including the native clients, legacy Electron service, stdio bridge, and C++ Win32 and fallback WPF host sources. For
 a distributed binary, use the source revision or source
 archive associated with that release. If the matching source cannot be located,
 open an issue in the source repository.

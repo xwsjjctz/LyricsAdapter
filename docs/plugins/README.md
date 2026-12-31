@@ -1,17 +1,28 @@
-# LyricsAdapter 插件 API
+# 插件开发
 
-本文档对应当前源码实现的核心 API **1.1.0**。插件安装在应用数据目录的 `plugin/<plugin-id>/`，默认是 `~/.la/plugin`。没有插件也可以启动应用。
+当前 [SDK 包](../../packages/plugin-sdk/package.json)为 **1.4.0**，公共核心 **1.1.0**，扩展为 `music.source@1.0.0` 和 `lyrics.translation@1.3.0`。插件清单使用 `manifestVersion: 1`，旧音乐插件的 `apiVersion: 1` 继续兼容。包版本、协议版本与宿主界面能力分别核对。
 
-- [快速开始](getting-started.md)：构建、打包、安装并验证一个插件。
-- [API 参考](api.md)：清单、生命周期、核心服务和两个可用扩展点。
-- [版本演进与旧接口迁移](versioning.md)：兼容范围、可选能力、弃用规则和音乐源迁移。
-- [插件更新与分发](updates.md)：声明来源、生成清单、发布新版和失败恢复。
-- [完整 TypeScript 契约](../../src/shared/plugin.ts)、[可打包 SDK](../../packages/plugin-sdk/index.ts)。
-- [可运行的对照译文示例](../../examples/plugins/lyric-translation/index.ts)。该示例演示按行返回文本，不调用真实翻译服务。
-- [大语言模型歌词翻译插件](../../examples/plugins/llm-translation/README.md)：调用 OpenAI 兼容接口或 Claude 翻译歌词，并把译文按歌曲缓存在本地，演示核心 1.1 的缓存、凭据配置和自定义接口地址。
+- [第一个插件](getting-started.md)涵盖准备环境、打包、安装与实际调用。
+- [API 参考](api.md)和[版本与迁移](versioning.md)说明注册、权限、网络、配置、缓存和旧版兼容。
+- [音乐源安装与目录](../music-source-plugins.md)、[编写音乐源](../development/music-plugin-development.md)、[分发与更新](updates.md)分别面向使用者、插件作者和发布者。
 
-当前扩展点是 `music.source@1.0.0` 和 `lyrics.translation@1.3.0`。新音乐源接口延续已有音乐数据模型，界面的音乐源选择仍接入 QQ/网易云；第三方自定义音乐源 ID 可以在宿主层注册和调用，但尚未进入搜索、播放槽和登录 UI。翻译插件则可以使用自定义 ID，启用后供专注模式使用。
+## 宿主支持范围
 
-播放器控制、媒体库写入、命令、任意页面/React 组件注入、桌面歌词扩展目前没有公开 API。后续在有实际需求时逐项增加独立扩展点，避免让第三方依赖内部组件、私有状态或 Electron IPC。
+| 项目 | macOS SwiftUI | Windows WinUI 3 |
+| --- | --- | --- |
+| 运行环境 | [JavaScriptCore](../../swiftui/Sources/LyricsAdapter/PluginJSCRuntime.swift)，内置有限的兼容接口 | [Node 子进程](../../winui3/Core/Plugins/PluginGuest.cs)，首次按需下载并核验运行时 |
+| 管理入口 | [PluginSettingsView](../../swiftui/Sources/LyricsAdapter/PluginSettingsView.swift)，官方目录和本地包 | [PluginSettings](../../winui3/PluginSettings.cs)，官方目录、本地包和旧版候选项。预览模式禁用插件 |
+| 音乐源 | [PluginService](../../swiftui/Sources/LyricsAdapter/PluginService.swift) 负责能力、登录、歌单和播放解析 | [OnlineProvider](../../winui3/Core/Plugins/OnlineProvider.cs) 通过 [guest](../../winui3/Plugins/guest.mjs) 请求提供者 |
+| 歌词翻译 | 可校验和注册提供者，当前播放器没有发起翻译的界面入口 | [Online.Translation](../../winui3/Online.cs) 选择提供者和中、英、日、韩目标语言，确认后发送当前歌词与时间 |
+| 私有存储 | 应用支持目录下的 `Plugins/`，凭据用钥匙串，`context.cache` 只在运行时内存中 | 本地应用数据目录下的 `Plugins/`，凭据使用 DPAPI，`context.cache` 由插件私有目录保存 |
+| 版本替换 | 使用官方目录可用版本或本地安装包，替换后检查启用状态 | 官方目录过滤已安装项，可通过本地安装包替换并重新核对授权 |
 
-每个插件运行在独立的 Electron utilityProcess 中：插件阻塞事件循环或崩溃不会卡住主进程，请求会超时，无响应的进程会被结束并在下次调用时重启，连续崩溃的插件会被标记为失败。安装仍意味着信任插件代码：SDK 服务限制只作用于 SDK 调用，Node 插件仍能直接使用 Node API，因此运行时不是安全沙箱，也不能强制阻止插件绕过网络白名单。`storage.get`、`secrets.get`、`configuration.get` 读取的是主进程随每次请求附带的快照，写入异步回传主进程保存；`cache` 则由插件进程直接读写插件私有数据目录。
+[公共类型](../../packages/plugin-runtime/shared/plugin.ts) 由 [SDK](../../packages/plugin-sdk/index.ts) 导出。修改跨端能力时检查 JavaScriptCore 的清单解析、桥接实现、Windows 的 Node 适配及消费端。SDK 声明的可选字段和管理接口不保证每个应用都提供按钮。
+
+## 权限和排障
+
+只安装可信插件。使用 `permissions.network` 声明请求地址，凭据走 `permissions.secrets`，不要把 Cookie、令牌和完整歌词写到日志。插件内部只依赖公开 SDK，自包含打包，避免依赖本机模块、文件系统、应用私有 IPC 或进程全局变量。
+
+先核对插件 ID、清单版本和启用状态，再检查提供者注册、账户、目标服务和请求取消。Windows 宿主适配器静默处理插件日志，查看运行时下载提示和[原生诊断](../DEBUGGING.md#windows)。SwiftUI 在 [PluginPackage](../../swiftui/Sources/LyricsAdapter/PluginPackage.swift) 与运行时激活入口设置断点。区分安装成功和首次实际调用成功。
+
+[逐行示例](../../examples/plugins/lyric-translation/index.ts) 不请求外部翻译服务。[大语言模型示例](../../examples/plugins/llm-translation/README.md) 演示密钥、端点和缓存，真实调用可能向所配置的服务发送歌词。

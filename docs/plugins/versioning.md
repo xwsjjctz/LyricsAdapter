@@ -1,13 +1,13 @@
 # 版本演进与兼容迁移
 
-## 四种版本各管什么
+## 版本边界
 
 | 字段/版本 | 当前 | 迭代约定 |
 | --- | --- | --- |
 | `manifestVersion` | 1 | 清单解析和包语义；不兼容结构才增加版本 |
 | `coreApi` | 1.1.0 | 生命周期和基础服务；插件声明要求范围 |
 | `extensionApis[type]` | music.source 1.0.0 / lyrics.translation 1.3.0 | 每个扩展独立演进，音乐变化不强迫翻译插件升级 |
-| 插件 `version` / SDK 包版本 | 插件自行维护 / SDK 1.3.0 | 插件发布版本、开发工具版本；不能代替宿主能力判断 |
+| 插件 `version` / SDK 包版本 | 插件自行维护 / SDK 1.4.0 | 插件发布版本、开发工具版本；不能代替宿主能力判断 |
 | 更新清单 `schemaVersion` | 1 | 分发信息独立演进，不改变已有运行时 API |
 
 API 的 patch 修正实现而不改契约；minor 只增加可选字段、新方法或新能力，不删除字段、不改变已有单位/默认行为/语义；major 才允许不兼容变化。新必需服务方法通过 `coreApi: "^1.1.0"` 声明最低版本，而不是假设用户都安装最新宿主。扩展点也声明自己的最低版本。
@@ -46,7 +46,7 @@ if (context.apiVersions.extensionApis['lyrics.translation']) {
 }
 ```
 
-宿主继续调用 `createPlugin(host)`，保留 readSecret/writeSecrets、全部音乐方法、QQ/网易云旧 IPC 登录动作、历史凭据和启用设置。旧插件更新继续使用重启生效行为，避免改变其未提供清理接口的运行语义。新格式音乐插件则使用 `activate`，停用时释放注册，更新后下次请求加载新入口。
+旧版调用 `createPlugin(host)`，保留 `readSecret`、`writeSecrets` 与音乐方法。新格式调用 `activate` 注册提供者。替换包后重新核对插件状态和实际调用，避免依赖旧进程仍存活。
 
 迁移可以复用原 provider，不必重写服务协议：
 
@@ -68,16 +68,18 @@ export function activate(context: PluginContext) {
 
 清单替换为 `manifestVersion: 1`、`coreApi: "^1.0.0"`、`extensionApis: { "music.source": "^1.0.0" }`、对应 provider 声明，并加上 `permissions.secrets: "own"`。ID 维持 `qq` 或 `netease` 时凭据继续使用已有映射。API 格式更换不等于旧 music.source 数据模型取消兼容。
 
-| 包格式 | 构造入口 | 当前支持 | 更新生效 |
+| 包格式 | 构造入口 | 当前支持 | 验证 |
 | --- | --- | --- | --- |
-| 旧 apiVersion: 1 | createPlugin(host) | 保留 | 重启 |
-| manifestVersion: 1 + 可协商 API | activate(context) | 支持 | 下次请求 |
+| 旧 apiVersion: 1 | createPlugin(host) | 保留 | 重启后验证登录与播放 |
+| manifestVersion: 1 + 可协商 API | activate(context) | 支持 | 检查激活和首次请求 |
 | 更高 manifestVersion / 不支持的必需 API | 不执行 | 显示不兼容原因 | 需更新宿主或兼容包 |
 | 不支持的可选扩展 | 基本功能仍可激活 | 跳过可选扩展 | 无需阻断基本功能 |
 
 旧 API 目前标记为兼容接口，没有移除日期。后续弃用应先在文档/发布说明中声明替代接口和迁移窗口，至少覆盖两个后续宿主 minor 版本；真正移除必须经过明确的宿主/API major 决策。此为维护约定，当前实现不会自动到期关闭旧插件。
 
-## 初始变更记录
+## 契约变更记录
+
+以下为 SDK 历史。当前界面实际能力请对照[宿主矩阵](README.md#宿主支持范围)。
 
 - Core 1.0.0：版本协商、惰性激活、注册清理、Scoped storage/secrets/configuration、受限 SDK 文本请求。
 - music.source 1.0.0：保留旧音乐 DTO 和行为，将源 ID 扩展为 string 并增加通用注册入口。

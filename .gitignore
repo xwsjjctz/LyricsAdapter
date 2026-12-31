@@ -64,18 +64,15 @@ __pycache__/
 FRONTEND.md
 *jpg
 # Bundled default cover (app-icon crop) ships with the renderer.
-!/public/default-cover.jpg
-!/public/wall-background.jpg
-!/native/swiftui/Sources/LyricsAdapter/Covers/wall-background.jpg
+!/assets/player/default-cover.jpg
+!/assets/player/wall-background.jpg
+!/swiftui/Sources/LyricsAdapter/Covers/wall-background.jpg
 *.whl
 talk.md
 /release
 /dist-electron
-/native/windows-taskbar-host/bin/
-/native/windows-taskbar-host/obj/
-/native/windows-taskbar-host/publish/
-/native/macos-statusbar-native/build/
-/native/macos-statusbar-native/prebuilds/
+/legacy/electron/native/macos-statusbar-native/build/
+/legacy/electron/native/macos-statusbar-native/prebuilds/
 todolist.md
 problem.md
 problems.md
