@@ -20,12 +20,13 @@ internal sealed class FocusBackdrop(CanvasDevice device) : IDisposable
     private string? track;
     private bool flowing;
     private int blur;
-    private double changedAt = -2, phase;
+    private const double FadeDuration = 1.5;
+    private double changedAt = -FadeDuration, phase;
     private double brightness = .12, previousBrightness = .12, artworkBrightness = .12;
     private float energy, mean, kick, velocity;
     public bool AnimatingFlow { get; private set; }
     public bool Blending => previous != null;
-    public double BlendEnd => changedAt + 1;
+    public double BlendEnd => changedAt + FadeDuration;
     public bool Animating => AnimatingFlow || Blending;
     public bool LightControls { get; private set; }
 
@@ -85,7 +86,7 @@ internal sealed class FocusBackdrop(CanvasDevice device) : IDisposable
         draw.DrawImage(fx, Vector2.Zero, output.Bounds);
     }
 
-    private float Blend(double now) => Phase(now - changedAt);
+    public float Blend(double now) => Phase((now - changedAt) / FadeDuration);
     private void Transition(double now)
     {
         if (current == null) return;

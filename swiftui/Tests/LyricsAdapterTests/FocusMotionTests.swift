@@ -80,6 +80,13 @@ final class FocusMotionTests: XCTestCase {
         XCTAssertFalse(idle.visible)
     }
 
+    func testTrackBackdropFadeUsesOneAndAHalfSeconds() {
+        XCTAssertEqual(BackdropFade.progress(elapsed: -0.1), 0)
+        XCTAssertEqual(BackdropFade.progress(elapsed: 0.75), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(BackdropFade.progress(elapsed: 1.5), 1)
+        XCTAssertEqual(BackdropFade.progress(elapsed: 2), 1)
+    }
+
     func testBackdropOverscanScaleAndPixelLimit() {
         let plan = BackdropPlan(window: desktop.size)
         XCTAssertEqual(plan.width, 700)

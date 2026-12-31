@@ -37,7 +37,7 @@ internal sealed class Fixture(string root)
 
     // Mirror Electron's SQLite v1 records. The application stores cached
     // titles, covers and synchronized lyrics separately from its track IDs.
-    public void SeedElectron(string active, bool invalid = false, bool? taskbar = null)
+    public void SeedElectron(string active, bool invalid = false, bool? taskbar = null, bool includeLyricSettings = true)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Source)!);
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -88,13 +88,17 @@ internal sealed class Fixture(string root)
         var settings = new Dictionary<string, string>
         {
             ["app-language"] = "en", ["app-theme"] = "light", ["la_library_layout"] = "list",
-            ["la_focus_lyrics_font_size"] = "31", ["la_focus_lyric_line_spacing"] = "17",
             ["la_window_state"] = """{"width":385,"height":800,"maximized":true}""",
             ["la_lyrics_auto_match"] = "false", ["la_download_path"] = root + "-downloads",
             ["la_windows_taskbar_lyrics_placement"] = """{"mode":"manual","position":0.45}""",
             ["app-shortcuts"] = """{"next":{"currentKey":"CmdOrCtrl+ArrowRight","defaultKey":"F1"}}""",
             ["playlist-overrides"] = """{"qq:81":{"hidden":true,"name":"Favorites"}}"""
         };
+        if (includeLyricSettings)
+        {
+            settings["la_focus_lyrics_font_size"] = "31";
+            settings["la_focus_lyric_line_spacing"] = "17";
+        }
         if (taskbar.HasValue) settings["la_windows_taskbar_lyrics_enabled"] = taskbar.Value ? "true" : "false";
         foreach (var (key, value) in settings) Insert("INSERT INTO settings VALUES($0,$1,0)", key, value);
 

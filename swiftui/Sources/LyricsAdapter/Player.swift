@@ -37,7 +37,7 @@ struct Preferences: Codable {
     var mode = PlayMode.order
     var list = false
     var lyricSize = 42.0
-    var lineGap = 30.0
+    var lineGap = 36.0
     var blur = 80.0
     var blurLyrics = true
     var wordSync = true

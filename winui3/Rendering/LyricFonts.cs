@@ -8,8 +8,7 @@ namespace LyricsAdapter.WinUI.Rendering;
 // switch an entire mixed-language line to a different typeface.
 internal static class LyricFonts
 {
-    // At the default 40 px, surrounding lines, backing vocals and the main
-    // translation read as 36, 28 and 22 px respectively.
+    // Surrounding lines, backing vocals and translations scale with the main lyric.
     public const float InactiveScale = .90f;
     public const float BackingScale = .70f;
     public const float TranslationScale = .55f;

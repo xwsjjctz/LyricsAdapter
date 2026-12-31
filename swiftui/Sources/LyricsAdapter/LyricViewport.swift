@@ -31,9 +31,7 @@ struct LyricViewport: View, Equatable {
 
     private var lyrics: some View {
         Group {
-            // MelismaKit 1.2 fixes vertical padding at 0.4em. Keep the native
-            // spacing control functional for users who customized it.
-            if MelismaFocus.enabled && player.preferences.lineGap == Preferences().lineGap {
+            if MelismaFocus.enabled && player.preferences.lineGap == MelismaFocus.fixedLineGap {
                 MelismaLyrics(layout: layout, visible: visible)
             } else {
                 LegacyLyricViewport(anchor: layout.lyricAnchor)

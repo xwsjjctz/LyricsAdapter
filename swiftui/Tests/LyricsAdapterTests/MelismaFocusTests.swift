@@ -46,6 +46,9 @@ final class MelismaFocusTests: XCTestCase {
 
     func testFocusConfigurationAndPreferenceChanges() {
         var preferences = Preferences()
+        XCTAssertEqual(preferences.lineGap, 36)
+        XCTAssertNotEqual(preferences.lineGap, MelismaFocus.fixedLineGap)
+        preferences.lineGap = MelismaFocus.fixedLineGap
         let wide = MelismaFocus.configuration(layout: desktop, preferences: preferences, reduceMotion: false)
         XCTAssertEqual(wide.layout.focusAnchor, .center)
         XCTAssertEqual(wide.typography.fontSize, 42)

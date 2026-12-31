@@ -64,7 +64,7 @@ public static partial class ElectronImport
         p.Taskbar = Flag("la_windows_taskbar_lyrics_enabled", p.Taskbar);
         p.BlurLines = Number("la_focus_inactive_lyric_blur", p.BlurLines ? 1 : 0) > 0;
         p.Blur = (int)Math.Round(Math.Clamp(Number("la_focus_bg_blur_radius", p.Blur), 40, 80));
-        p.FontSize = (int)Math.Round(Math.Clamp(Number("la_focus_lyrics_font_size", p.FontSize), 24, 40));
+        p.FontSize = (int)Math.Round(Math.Clamp(Number("la_focus_lyrics_font_size", p.FontSize), 24, 48));
         double gap = Number("la_focus_lyric_line_spacing", Number("la_focus_lyrics_line_gap", p.LineGap));
         p.LineGap = (int)Math.Round(Math.Clamp(gap, 12, 48));
         p.BackdropOpacity = Number("la_bg_blur_trans", p.BackdropOpacity);

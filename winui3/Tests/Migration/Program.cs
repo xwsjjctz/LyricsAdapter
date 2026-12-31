@@ -110,12 +110,13 @@ static void RoundTrip(Fixture f, string slot)
 static void FreshInstall(Fixture f, bool? taskbar = null)
 {
     Check(new Preferences().Taskbar, "Taskbar lyrics default on");
-    Check(new Preferences().FontSize == 40, "Focus Mode defaults to 40 px");
-    f.SeedElectron("local", taskbar: taskbar);
+    Check(new Preferences() is { FontSize: 42, LineGap: 36 }, "Focus Mode lyric defaults");
+    f.SeedElectron("local", taskbar: taskbar, includeLyricSettings: false);
     f.Apply();
     using var store = new Store(f.Root);
     var lib = store.Load(seedLocal: false);
     Check(lib.Options.Taskbar == (taskbar ?? true), "Electron taskbar preference or default");
+    Check(lib.Options is { FontSize: 42, LineGap: 36 }, "Missing lyric settings keep native defaults");
     Check(!Directory.Exists(f.Previous) && lib.Local.Songs.Count == 2 &&
         lib.Current is { Id: "incoming", Title: "Original", Duration: 70 } && lib.Local.Position == 23.5,
         "Fresh profile without a native database");
