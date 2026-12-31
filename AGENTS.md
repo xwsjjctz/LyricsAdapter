@@ -4,6 +4,8 @@ Electron + React + Vite music player. `@/` maps to `src/`.
 
 ## Working agreements
 
+- Keep Electron in sync with SwiftUI and WinUI 3 when changing shared features,
+  keyboard shortcuts or user-facing text.
 - User instructions take precedence over local guidance within allowed permissions.
   Reuse existing authorization and preserve unrelated edits. Before changing behavior,
   identify the affected files, state readers and writers, and observable success criteria.
@@ -27,12 +29,15 @@ what you did not run and any remaining uncertainty.
 
 **Run tests, typechecks or builds only in these cases.**
 
-- The user requests them. Match the checks to the request.
+- The user requests them. For a general test request, run `npm test` for the
+  local native app only.
 - Before opening a GitHub PR into `master` or starting the release workflow,
   run `npm run check` on macOS or Windows. It builds and tests the local
   native app. PR Check covers both SwiftUI and WinUI 3.
-  `npm test` runs only the local native suite. Run Electron or plugin
-  checks separately only when requested.
+
+Run Electron or plugin checks only on explicit request, even when updating
+Electron code. A request for Electron tests alone excludes E2E. Run Electron
+E2E only if the user specifically requests it.
 
 When checks are authorized, cover IPC, preload, storage and native changes at the
 affected integration or platform boundary. Inspect UI changes visually.
