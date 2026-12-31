@@ -7,6 +7,16 @@
     <language>zh-Hans</language>
     <item>
       <sparkle:channel>prerelease</sparkle:channel>
+      <title>Version 0.8.1</title>
+      <link>https://github.com/xwsjjctz/LyricsAdapter/releases/tag/v0.8.1</link>
+      <pubDate>Thu, 31 Dec 2026 17:35:47 GMT</pubDate>
+      <sparkle:version>0.8.1</sparkle:version>
+      <sparkle:shortVersionString>0.8.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/xwsjjctz/LyricsAdapter/releases/download/v0.8.1/LyricsAdapter-0.8.1-mac-arm64.zip" length="7113654" type="application/octet-stream" sparkle:edSignature="imdG6Ir5y/BaQK9bXlPEHf9mFR7b3UTUSdwK0kPmg8ZrkIAZKfRvzYhXyLRQnuDWLUbj7kd2OdZhyVec0Up2Dg==" />
+    </item>
+  <item>
+      <sparkle:channel>prerelease</sparkle:channel>
       <title>Version 0.8.0</title>
       <link>https://github.com/xwsjjctz/LyricsAdapter/releases/tag/v0.8.0</link>
       <pubDate>Mon, 28 Dec 2026 20:19:31 GMT</pubDate>
