@@ -18,6 +18,7 @@ interface UseShortcutsProps {
   setVolume: (volume: number) => void;
   handleToggleMute: () => void;
   handleTogglePlaybackMode: () => void;
+  toggleLibraryLayoutRef?: React.RefObject<(() => void) | null>;
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
   /** Cmd+K toggles the command palette; Cmd+F opens it on the music search. */
   toggleCommandPalette?: () => void;
@@ -42,6 +43,7 @@ export const useShortcuts = ({
   handleToggleMute,
   handleTogglePlaybackMode,
   searchInputRef: _searchInputRef,
+  toggleLibraryLayoutRef,
   toggleCommandPalette,
   openMusicSearch,
   currentTime,
@@ -140,6 +142,7 @@ export const useShortcuts = ({
         if (action === 'toggleWindowOrientation' && (!getDesktopAPI()?.toggleWindowOrientation || event.repeat)) return;
         logger.debug('[Shortcuts] Matched action:', action);
         event.preventDefault();
+        if (action === 'toggleLibraryLayout' && event.repeat) return;
         handleAction(action as ShortcutAction);
         return;
       }
@@ -222,6 +225,10 @@ export const useShortcuts = ({
 
       case 'toggleFocusMode':
         setIsFocusMode(!isFocusMode);
+        break;
+
+      case 'toggleLibraryLayout':
+        toggleLibraryLayoutRef?.current?.();
         break;
 
       case 'toggleWindowOrientation':

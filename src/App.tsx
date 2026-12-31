@@ -445,7 +445,9 @@ const AppContent: React.FC = () => {
     if (libraryReady && !importDisabled) handleImportClick();
   }, [libraryReady, importDisabled, handleImportClick]);
   const showShortcuts = useCallback(() => openSettings('shortcuts'), [openSettings]);
+  const toggleLibraryLayoutRef = React.useRef<(() => void) | null>(null);
   useShortcuts({
+    toggleLibraryLayoutRef,
     isFocusMode,
     isPlaying,
     setIsFocusMode,
@@ -487,6 +489,7 @@ const AppContent: React.FC = () => {
   return (
     <LibraryStateProvider value={libraryState}>
     <AppShell
+      toggleLibraryLayoutRef={toggleLibraryLayoutRef}
       ui={ui}
       library={library}
       player={player}

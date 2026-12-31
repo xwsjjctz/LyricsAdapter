@@ -23,6 +23,7 @@ export type ShortcutAction =
   | 'toggleMute'
   | 'togglePlaybackMode'
   | 'toggleFocusMode'
+  | 'toggleLibraryLayout'
   | 'toggleWindowOrientation'
   | 'toggleCommandPalette'
   | 'cyclePlaylists'
@@ -150,6 +151,14 @@ export const DEFAULT_SHORTCUTS: Record<ShortcutAction, ShortcutConfig> = {
     description: 'shortcut.toggleFocusModeDesc',
     defaultKey: 'CmdOrCtrl+Enter',
     currentKey: 'CmdOrCtrl+Enter',
+    scope: 'navigation'
+  },
+  toggleLibraryLayout: {
+    id: 'toggleLibraryLayout',
+    name: 'shortcut.toggleLibraryLayout',
+    description: 'shortcut.toggleLibraryLayoutDesc',
+    defaultKey: 'CmdOrCtrl+L',
+    currentKey: 'CmdOrCtrl+L',
     scope: 'navigation'
   },
   toggleWindowOrientation: {

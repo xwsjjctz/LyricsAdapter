@@ -7,6 +7,7 @@ struct CommandPaletteView: View {
     static let defaultShortcutGlyphs: [String: String] = [
         "importMusic": "⌘I",
         "toggleFocusMode": "⌘↩",
+        "toggleLibraryLayout": "⌘L",
         "toggleWindowOrientation": "⇧⌘O",
         "togglePlaybackMode": "Tab",
         "toggleMute": "M",
@@ -142,11 +143,10 @@ struct CommandPaletteView: View {
             PaletteAction("view.toggleList", pageGroup,
                           player.preferences.list
                               ? tr("menu.switchWall", fallback: "切换到瀑布流")
-                              : tr("menu.switchList", fallback: "切换到旧版列表"),
-                          player.preferences.list ? "square.grid.2x2" : "list.bullet",
-                          keywords: ["list", "wall", "grid", "列表", "瀑布流"]) {
-                player.preferences.list.toggle()
-                player.focus = false
+                              : tr("menu.switchList", fallback: "切换到列表视图"),
+                          player.preferences.list ? "square.grid.2x2" : "list.bullet", shortcutLabel("toggleLibraryLayout"),
+                          keywords: ["list", "wall", "grid", "layout", "列表视图", "瀑布流", "布局"]) {
+                player.toggleLibraryLayout()
             },
             PaletteAction("navigation.orientation", pageGroup,
                           tr("shortcut.toggleWindowOrientation", fallback: "切换横竖屏"),

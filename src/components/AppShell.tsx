@@ -56,7 +56,8 @@ interface AppShellProps {
   // the library store; the props below are view wiring.
   pendingSlotLocate: { slot: SlotId; token: number } | null | undefined;
   handleSlotLocatePrepared: (token: number) => void;
-  // The classic list view reports its own entrance, scroll offset and category.
+  toggleLibraryLayoutRef?: React.RefObject<(() => void) | null>;
+  // The list view reports its own entrance, scroll offset and category.
   handleSlotContentReady: (slot: SlotId) => void;
   handleLibraryScrollPositionChange: (position: number) => void;
   handleCategoryChange: (selection: string | null) => void;
@@ -79,6 +80,7 @@ const AppShell: React.FC<AppShellProps> = ({
   handleLibraryScrollPositionChange,
   handleCategoryChange,
   libraryContentRef,
+  toggleLibraryLayoutRef,
   audioElement,
   isLinux,
 }) => {
@@ -256,8 +258,8 @@ const AppShell: React.FC<AppShellProps> = ({
   const switchLibraryLayout = useCallback((layout: 'wall' | 'list') => {
     prepareLayout(layout);
     setLibraryLayout(layout);
-    if (viewMode !== ViewMode.WALL) handleNavigate(ViewMode.WALL);
-  }, [handleNavigate, prepareLayout, setLibraryLayout, viewMode]);
+    if (viewMode !== ViewMode.WALL || isFocusMode || settingsSection) handleNavigate(ViewMode.WALL);
+  }, [handleNavigate, isFocusMode, prepareLayout, setLibraryLayout, settingsSection, viewMode]);
 
   const playAll = useCallback(() => selectViewTrack(0), [selectViewTrack]);
   const shuffleAll = useCallback(() => {
@@ -307,6 +309,9 @@ const AppShell: React.FC<AppShellProps> = ({
     switchCloudSource, switchSource, toggleFocusMode, viewSlot, viewTracks.length,
   ]);
   const { commands, visiblePlaylists } = useAppCommands(commandHandlers);
+  React.useImperativeHandle(toggleLibraryLayoutRef, () => () => {
+    void commands.find(command => command.shortcut === 'toggleLibraryLayout')?.run?.();
+  }, [commands]);
   const switcherItems = useMemo<PlaylistSwitchItem[]>(() => [
     {
       id: 'source:local',

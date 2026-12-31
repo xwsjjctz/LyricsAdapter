@@ -43,7 +43,7 @@
 "menu.exitFocus" = "退出专注模式";
 "menu.locateCurrent" = "定位到当前播放";
 "menu.switchWall" = "切换到瀑布流";
-"menu.switchList" = "切换到旧版列表";
+"menu.switchList" = "切换到列表视图";
 "menu.playMode" = "播放模式";
 "menu.credits" = "来源、许可证与对应源码";
 "menu.portrait" = "竖屏";
@@ -176,6 +176,7 @@
 "shortcut.volumeDown10" = "音量减少10%";
 "shortcut.toggleMute" = "静音切换";
 "shortcut.togglePlaybackMode" = "切换播放顺序";
+"shortcut.toggleLibraryLayout" = "切换曲库视图";
 "shortcut.toggleWindowOrientation" = "切换横竖屏";
 "shortcut.toggleFocusMode" = "进入/退出专注模式";
 "shortcut.focusSearch" = "聚焦搜索框";

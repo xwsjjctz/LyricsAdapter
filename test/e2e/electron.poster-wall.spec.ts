@@ -260,7 +260,7 @@ test('poster wall is the home page, plays in place and switches sources from the
     await expect(page.locator('.wall-tile')).toHaveCount(3);
     await expect(page.locator('aside')).toHaveCount(0);
 
-    // The classic list stays one palette command away, and the choice is remembered.
+    // The list view stays one palette command away, and the choice is remembered.
     const listRows = page.locator('.library-view .library-track-row');
     const runFeature = async (query: string, title: string, reduced = false) => {
       await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
@@ -292,7 +292,7 @@ test('poster wall is the home page, plays in place and switches sources from the
       ]);
       await expect(page.locator('.command-palette')).toHaveCount(0);
     };
-    await runFeature('classic list', 'Switch to classic list view');
+    await runFeature('list view', 'Switch to list view');
     await expect(listRows).toHaveCount(3);
     await expect(page.locator('.wall-tile')).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath('classic-list.png') });
@@ -302,7 +302,7 @@ test('poster wall is the home page, plays in place and switches sources from the
     await runFeature('poster wall view', 'Switch to poster wall view');
     await expect(page.locator('.wall-tile')).toHaveCount(3);
     await expect(page.locator('.library-view')).toHaveCount(0);
-    await runFeature('classic list', 'Switch to classic list view', true);
+    await runFeature('list view', 'Switch to list view', true);
     await expect(page.locator('.library-view .library-track-row')).toHaveCount(3);
     expect(await page.locator('.wall-tile').count()).toBe(0);
 

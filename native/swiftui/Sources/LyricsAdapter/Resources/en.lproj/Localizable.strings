@@ -43,7 +43,7 @@
 "menu.exitFocus" = "Exit Focus Mode";
 "menu.locateCurrent" = "Locate Current Track";
 "menu.switchWall" = "Switch to Poster Wall";
-"menu.switchList" = "Switch to Classic List";
+"menu.switchList" = "Switch to List View";
 "menu.playMode" = "Playback Mode";
 "menu.credits" = "Sources, Licenses & Corresponding Source";
 "menu.portrait" = "Portrait";
@@ -176,6 +176,7 @@
 "shortcut.volumeDown10" = "Volume Down 10%";
 "shortcut.toggleMute" = "Toggle Mute";
 "shortcut.togglePlaybackMode" = "Toggle Playback Mode";
+"shortcut.toggleLibraryLayout" = "Switch Library View";
 "shortcut.toggleWindowOrientation" = "Switch Window Orientation";
 "shortcut.toggleFocusMode" = "Enter/Exit Focus Mode";
 "shortcut.focusSearch" = "Focus Search";

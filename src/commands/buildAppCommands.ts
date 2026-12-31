@@ -262,8 +262,8 @@ function navigationCommands(deps: AppCommandDeps, t: TFunction): PaletteCommand[
   const commands: PaletteCommand[] = [
     {
       id: 'navigation.layout', title: t(onList ? 'palette.command.useWallLayout' : 'palette.command.useListLayout'),
-      icon: onList ? 'auto_awesome_mosaic' : 'view_list', group: 'navigation',
-      keywords: ['wall', 'list', 'poster', 'cover', 'grid', 'classic', 'legacy', 'traditional', 'rows', 'layout', 'home', 'library', 'back', '瀑布流', '旧版列表'],
+      icon: onList ? 'auto_awesome_mosaic' : 'view_list', group: 'navigation', shortcut: 'toggleLibraryLayout',
+      keywords: ['wall', 'list', 'poster', 'cover', 'grid', 'classic', 'legacy', 'traditional', 'rows', 'layout', 'home', 'library', 'back', '瀑布流', '列表视图', '布局', 'classic list'],
       run: () => deps.setLibraryLayout(onList ? 'wall' : 'list'),
     },
   ];

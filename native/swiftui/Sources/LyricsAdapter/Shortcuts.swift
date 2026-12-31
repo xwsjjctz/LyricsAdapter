@@ -37,6 +37,7 @@ enum ShortcutAction: String, CaseIterable, Codable, Identifiable, Sendable {
     case toggleMute
     case togglePlaybackMode
     case toggleFocusMode
+    case toggleLibraryLayout
     case toggleWindowOrientation
     case toggleCommandPalette
     case focusSearch
@@ -59,7 +60,7 @@ enum ShortcutAction: String, CaseIterable, Codable, Identifiable, Sendable {
              .volumeUp, .volumeDown, .volumeUp10, .volumeDown10,
              .toggleMute, .togglePlaybackMode:
             return .player
-        case .toggleFocusMode, .toggleWindowOrientation, .focusSearch, .gotoSettings, .cyclePlaylists:
+        case .toggleFocusMode, .toggleLibraryLayout, .toggleWindowOrientation, .focusSearch, .gotoSettings, .cyclePlaylists:
             return .navigation
         case .toggleCommandPalette, .importMusic:
             return .global
@@ -82,6 +83,7 @@ enum ShortcutAction: String, CaseIterable, Codable, Identifiable, Sendable {
         case .toggleMute: return ShortcutBinding(key: "m")
         case .togglePlaybackMode: return ShortcutBinding(key: "tab")
         case .toggleFocusMode: return ShortcutBinding(key: "return", command: true)
+        case .toggleLibraryLayout: return ShortcutBinding(key: "l", command: true)
         case .toggleWindowOrientation: return ShortcutBinding(key: "o", command: true, shift: true)
         case .toggleCommandPalette: return ShortcutBinding(key: "k", command: true)
         case .focusSearch: return ShortcutBinding(key: "f", command: true)

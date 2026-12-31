@@ -32,6 +32,7 @@ final class ShortcutsTests: XCTestCase {
     }
 
     func testDefaultBindingsAndDisplayStrings() {
+        XCTAssertEqual(ShortcutAction.toggleLibraryLayout.defaultBinding.displayString, "⌘L")
         XCTAssertEqual(ShortcutAction.toggleWindowOrientation.defaultBinding.displayString, "⇧⌘O")
         XCTAssertEqual(ShortcutAction.toggleCommandPalette.defaultBinding.displayString, "⌘K")
         XCTAssertEqual(ShortcutAction.seekForward30s.defaultBinding.displayString, "⌥→")
@@ -58,6 +59,9 @@ final class ShortcutsTests: XCTestCase {
         let optRight = try keyEvent(keyCode: 124, characters: "", modifiers: [.option, .capsLock])
         XCTAssertTrue(ShortcutAction.seekForward30s.defaultBinding.matches(optRight))
         XCTAssertFalse(ShortcutAction.seekForward5s.defaultBinding.matches(optRight))
+
+        let cmdL = try keyEvent(keyCode: 37, characters: "l", modifiers: [.command])
+        XCTAssertTrue(ShortcutAction.toggleLibraryLayout.defaultBinding.matches(cmdL))
 
         let cmdComma = try keyEvent(keyCode: 43, characters: ",", modifiers: [.command])
         XCTAssertTrue(ShortcutAction.gotoSettings.defaultBinding.matches(cmdComma))

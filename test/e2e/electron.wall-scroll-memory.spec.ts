@@ -91,13 +91,7 @@ test('the poster wall restores the browsing position and hands it to the respons
 
     // The wall keeps flying to the rows while the four header covers fan out.
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.keyboard.press('ControlOrMeta+K');
-    const input = page.locator('.command-palette__input');
-    await expect(input).toBeFocused();
-    await page.keyboard.press('Shift+Tab');
-    await input.fill('classic list');
-    await expect(page.getByRole('option').first()).toContainText('Switch to classic list view');
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+L');
     await page.waitForFunction(() => {
       const sleeves = document.querySelectorAll('.library-collection-header__sleeve');
       return sleeves.length === 4 && [...sleeves].every(node => node.getAnimations().length > 0)

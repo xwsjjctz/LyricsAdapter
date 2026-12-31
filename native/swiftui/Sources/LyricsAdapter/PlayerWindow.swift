@@ -194,11 +194,11 @@ struct PlayerWindow: View {
             .playPause, .skipBackward, .skipForward,
             .seekBackward5s, .seekForward5s, .seekBackward30s, .seekForward30s,
             .volumeUp, .volumeDown, .volumeUp10, .volumeDown10,
-            .toggleMute, .togglePlaybackMode, .toggleFocusMode, .toggleWindowOrientation,
+            .toggleMute, .togglePlaybackMode, .toggleFocusMode, .toggleLibraryLayout, .toggleWindowOrientation,
             .toggleCommandPalette, .focusSearch, .importMusic, .gotoSettings
         ]
         guard let action = shortcuts.action(matching: event, in: allowed) else { return false }
-        if (action == .playPause || action == .toggleWindowOrientation) && event.isARepeat { return true }
+        if (action == .playPause || action == .toggleLibraryLayout || action == .toggleWindowOrientation) && event.isARepeat { return true }
         return perform(action)
     }
 
@@ -221,6 +221,8 @@ struct PlayerWindow: View {
             guard player.current != nil else { return false }
             player.panel = nil
             player.focus.toggle()
+        case .toggleLibraryLayout:
+            player.toggleLibraryLayout()
         case .toggleWindowOrientation:
             WindowPreset.apply()
         case .toggleCommandPalette:

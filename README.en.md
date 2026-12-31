@@ -68,7 +68,9 @@ The Electron app checks embedded lyrics and matching LRC files first. When autom
 
 ### Switch between the poster wall and list
 
-Press `⌘K` or `Ctrl+K`, use `Tab` to switch to **Features**, and choose the classic list or poster wall. The list has a sidebar for libraries and playlists, with columns for title, artist, album, and duration. A blue row marks the current track. If you scroll away, use the locate button to return to it.
+Press `⌘L` on macOS or `Ctrl+L` on Windows to switch between the poster wall and list view. You can also choose either view under **Features** in the command palette.
+
+The list has a sidebar for libraries and playlists, with columns for title, artist, album, and duration. A blue row marks the current track. If you scroll away, use the locate button to return to it.
 
 ![The library sidebar and track list with the current track highlighted](docs/images/list.webp)
 
@@ -144,6 +146,7 @@ Switch between light and dark themes from **Features** in the command palette. U
 | Mute/unmute | `M` |
 | Change playback mode | `Tab` |
 | Enter/exit Focus Mode | `⌘ / Ctrl` + `Enter` |
+| Switch library view | `⌘ / Ctrl` + `L` |
 | Command palette | `⌘ / Ctrl` + `K` |
 | Switch playlist | `⌘ / Ctrl` + `` ` `` |
 | Search music | `⌘ / Ctrl` + `F` |

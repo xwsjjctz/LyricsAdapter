@@ -52,8 +52,9 @@ internal sealed partial class MainWindow
         string library = Tr("曲库", "Library"), playback = Tr("播放", "Playback");
         string appearance = Tr("外观", "Appearance"), settings = Tr("设置", "Settings");
         yield return new(Tr("页面", "Pages"),
-            Pref.List ? Tr("切换到瀑布流", "Switch to poster wall view") : Tr("切换到旧版列表", "Switch to classic list view"),
-            Pref.List ? Symbols.Wall : Symbols.ViewList, ToggleLayout, Keywords: "wall list poster cover grid layout 经典 海报墙 布局");
+            Pref.List ? Tr("切换到瀑布流", "Switch to poster wall view") : Tr("切换到列表视图", "Switch to list view"),
+            Pref.List ? Symbols.Wall : Symbols.ViewList, ToggleLayout, Keys: DisplayBinding("layout"),
+            Keywords: "wall list poster cover grid layout 列表视图 瀑布流 海报墙 布局");
         yield return new(Tr("页面", "Pages"), Tr("切换横竖屏", "Switch window orientation"),
             Symbols.Rotate, ToggleWindowOrientation, Keys: DisplayBinding("toggleWindowOrientation"),
             Keywords: "横屏 竖屏 窗口 portrait landscape orientation window");

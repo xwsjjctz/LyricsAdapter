@@ -884,6 +884,11 @@ enum Panel {
         preferences.muted = false
     }
 
+    func toggleLibraryLayout() {
+        preferences.list.toggle()
+        focus = false
+    }
+
     func locate() {
         if let track = current, !track.url.isFileURL,
            !catalog.tracks(active).contains(where: { $0.id == track.id }) {

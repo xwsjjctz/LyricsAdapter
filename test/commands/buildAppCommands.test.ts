@@ -100,6 +100,7 @@ describe('buildAppCommands', () => {
     const setLibraryLayout = vi.fn();
     const onWall = buildAppCommands(deps({ setLibraryLayout }), t);
     expect(onWall.filter(command => command.group === 'navigation')).toHaveLength(1);
+    expect(byId(onWall, 'navigation.layout')?.shortcut).toBe('toggleLibraryLayout');
     expect(byId(onWall, 'navigation.layout')?.title).toBe('palette.command.useListLayout');
     void byId(onWall, 'navigation.layout')?.run?.();
     expect(setLibraryLayout).toHaveBeenLastCalledWith('list');

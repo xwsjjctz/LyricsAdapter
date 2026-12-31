@@ -105,9 +105,9 @@ private struct PlayerCommands: Commands {
             .disabled(player.current == nil)
             Button(tr("menu.locateCurrent")) { player.locate() }
             Button(player.preferences.list ? tr("menu.switchWall") : tr("menu.switchList")) {
-                player.preferences.list.toggle()
-                player.focus = false
+                player.toggleLibraryLayout()
             }
+            .optionalShortcut(key(.toggleLibraryLayout))
             Picker(tr("menu.playMode"), selection: $player.preferences.mode) {
                 ForEach(PlayMode.allCases, id: \.self) { Text(modeTitle($0)).tag($0) }
             }

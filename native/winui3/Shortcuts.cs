@@ -34,7 +34,7 @@ internal sealed partial class MainWindow
         new("focusSearch", "聚焦搜索框", "Focus Search", "Ctrl+F"),
         new("gotoSettings", "转到设置", "Go to Settings", "Ctrl+,"),
         new("importFolder", "导入文件夹", "Import folder", "Ctrl+Shift+I"),
-        new("layout", "切换布局", "Change layout", "Ctrl+L"),
+        new("layout", "切换曲库视图", "Switch library view", "Ctrl+L"),
         new("locate", "定位当前歌曲", "Locate track", "Ctrl+O")
     ];
     private Action<string>? recording;
