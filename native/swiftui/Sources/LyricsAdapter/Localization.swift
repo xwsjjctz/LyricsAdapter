@@ -231,7 +231,7 @@ enum L10n {
     private static func findLprojBundle(for localeCode: String) -> Bundle? {
         let candidateLocaleCodes: [String]
         if localeCode == "zh-Hans" {
-            candidateLocaleCodes = ["zh-Hans", "zh_CN", "zh-CN", "zh"]
+            candidateLocaleCodes = ["zh-Hans", "zh-hans", "zh_CN", "zh-CN", "zh"]
         } else {
             candidateLocaleCodes = [localeCode]
         }
@@ -273,6 +273,14 @@ enum L10n {
         let mainBundle = Bundle.main
         let classBundle = Bundle(for: BundleFinder.self)
 
+        // XCTest and the command-line executable can find the runner's own
+        // localizations first. SwiftPM knows the target's exact resource path.
+        // Build.command copies the tables directly into the packaged app.
+        #if SWIFT_PACKAGE
+        if mainBundle.bundleURL.pathExtension != "app" {
+            appendBundle(.module)
+        }
+        #endif
         appendBundle(mainBundle)
         appendBundle(classBundle)
 
