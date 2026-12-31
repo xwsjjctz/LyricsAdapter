@@ -53,7 +53,7 @@ foreach ($setup in "$Bundle/Setup.exe", "$Native/installer/LyricsAdapter-win-x64
 }
 $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath "$Native/installer/$package").Path)
 try {
-    $list = Get-Content -LiteralPath "$Native/win-x64.files.txt" -Encoding utf8
+    $list = Get-Content -LiteralPath "$Native/win-x64-system.files.txt" -Encoding utf8
     if (!$list.Count -or $list.Count -ne $manifest.files.Count) { throw 'Incomplete native file list.' }
     foreach ($file in $list) {
         $name = $file.Replace('\', '/')

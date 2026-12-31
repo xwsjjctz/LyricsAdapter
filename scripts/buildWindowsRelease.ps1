@@ -28,4 +28,3 @@ foreach ($file in 'latest.yml', "LyricsAdapter-Setup-$version.exe", "LyricsAdapt
     Copy-Item -LiteralPath "release/$file" -Destination "$OutputDir/release"
 }
 Copy-Item -LiteralPath "$native/installer" -Destination "$OutputDir/desktop/installer" -Recurse
-Copy-Item -LiteralPath "$native/LyricsAdapter-win-x64.7z" -Destination "$OutputDir/desktop"

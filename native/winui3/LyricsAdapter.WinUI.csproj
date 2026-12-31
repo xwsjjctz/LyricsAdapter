@@ -43,6 +43,12 @@
     <OutputPath>bin\$(Platform)\$(Configuration)\system-winui\</OutputPath>
     <IntermediateOutputPath>obj\$(Platform)\$(Configuration)\system-winui\</IntermediateOutputPath>
   </PropertyGroup>
+  <!-- Velopack upgrades bypass Setup.exe. Initialize explicitly so an old
+       self-contained installation can acquire the runtime before loading XAML. -->
+  <PropertyGroup Condition="'$(InstalledBuild)'=='true'">
+    <WindowsAppSdkAutoInitialize>false</WindowsAppSdkAutoInitialize>
+    <DefineConstants>$(DefineConstants);INSTALLED_BUILD</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(SelfContained)'=='true' And '$(Configuration)'=='Release'">
     <PublishTrimmed>true</PublishTrimmed>
     <TrimMode>partial</TrimMode>
@@ -57,7 +63,7 @@
          by reflection in the third-party metadata and lyric parsers. -->
     <TrimmableAssembly Include="Microsoft.InteractiveExperiences.Projection" />
   </ItemGroup>
-  <!-- The portable Release package has no PDBs or attached debugger.
+  <!-- The trimmed Release build has no PDBs or attached debugger.
        Exclude only debugger/dump helpers, including the versioned DAC copy,
        before the SDK writes its dependency manifest. -->
   <Target Name="ExcludeRuntimeDebugTools" AfterTargets="ResolveRuntimePackAssets"
@@ -73,6 +79,8 @@
     </ItemGroup>
   </Target>
   <ItemGroup>
+    <Compile Remove="Setup\**\*.cs" />
+    <Compile Include="Setup\RuntimeDependency.cs" Condition="'$(InstalledBuild)'=='true'" />
     <ProjectReference Include="Core\LyricsAdapter.Core.csproj" />
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
     <!-- Provides framework identity for -SystemWinUI. Keep one restore graph for both packages. -->

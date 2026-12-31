@@ -21,6 +21,7 @@
     "swift:build": "./native/swiftui/Build.command --package-only",
     "winui:dev": "powershell.exe -NoProfile -File native/winui3/Build.ps1 -Configuration Debug -Run",
     "winui:build": "powershell.exe -NoProfile -File native/winui3/Build.ps1",
+    "winui:pack": "pwsh.exe -NoProfile -File native/winui3/Build.ps1 -Installer",
     "native:build:taskbar-host": "node scripts/buildWindowsTaskbarHost.cjs",
     "native:test:taskbar-host": "node scripts/smokeWindowsTaskbarHost.cjs --attach --expected-width-dip=210 --verify-lyric-end",
     "native:rebuild:macos-statusbar": "node scripts/rebuildMacosStatusbarNative.cjs",

@@ -176,7 +176,7 @@ npm run winui:dev
 npm run winui:build
 ```
 
-`winui:build` 将文件输出到 `native/winui3/bin/x64/Release/` 下，并打印可执行文件路径。使用 `npm run winui:build -- -Publish` 可生成自包含的便携版。
+`winui:build` 将文件输出到 `native/winui3/bin/x64/Release/` 下，并打印可执行文件路径。安装 PowerShell 7 后运行 `npm run winui:pack`，在 `native/winui3/.artifacts/publish/installer/` 获取 LZMS 压缩的安装器及自动更新文件。
 
 使用 `npm run winui:dev -- -Preview` 可预览界面，不保存曲库和设置。更多参数见 [WinUI 构建说明](native/winui3/README.md)。
 

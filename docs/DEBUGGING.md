@@ -221,7 +221,7 @@ npm run test:e2e -- windows-taskbar-lyrics.visual.spec.ts
 
 无需 SSH 服务。两台机器都先同步要发布的 `master`，确认 `git rev-parse HEAD` 一致、工作区干净、Node 版本与 `.nvmrc` 一致，并运行 `npm ci`。合并产生新提交时，不能复用合并前 `dev` 的包。Windows 安装下节列出的构建工具和 GitHub CLI，需能读取历史发布。Mac 需要本机签名环境、uv 可用的 Python 3.9+ 和已登录且有仓库发布权限的 GitHub CLI。
 
-1. Windows 执行 `npm run release:win`。脚本从提交单独导出源码，测试、打包并解包检查。把输出的 `release/LyricsAdapter-v<版本>-win-x64-<完整提交号>.tar.gz` 原样传给 Mac，同时通过可信渠道提供命令打印的 SHA-256。包内包含 NSIS、Velopack、便携版、更新元数据和 `windows-release.json`。不要只传安装器。
+1. Windows 执行 `npm run release:win`。脚本从提交单独导出源码，测试、打包并解包检查。把输出的 `release/LyricsAdapter-v<版本>-win-x64-<完整提交号>.tar.gz` 原样传给 Mac，同时通过可信渠道提供命令打印的 SHA-256。这份内部传输包包含 LZMS 压缩的原生安装器、Velopack 更新包、NSIS 过渡安装器、更新元数据和 `windows-release.json`。不要只传安装器。
 2. Mac 可同时运行 `npm run release:mac`，在 `release/mac-<完整提交号>/` 生成七个签名分发文件和清单。
 3. Mac 运行 `npm run release:import -- "/path/to/Windows.tar.gz" <SHA256>`，按文件名白名单解包，核对提交号、依赖锁、版本、摘要、更新元数据和 Mac 签名清单。只导入可信 Windows 构建机提供的文件。Windows 包未签名，传输摘要用于检查文件完整性。通过后生成 `release/local-<完整提交号>/verified.json` 及双端文件。已有批次不会被覆盖。以上三步都不会创建草稿或公开版本。
 4. 获得发布授权、完成[发布前检查](../AGENTS.md#verification)后，在 Mac 执行 **`npm run release:publish`**。命令复核同一提交的文件，自动创建或续传草稿、公开两个平台的安装包并更新 Sparkle。传输压缩包和 Windows 内部清单不作为附件发布。如果仅更新源失败，保留原文件，使用 `npm run release:feed` 重试。

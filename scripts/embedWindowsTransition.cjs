@@ -13,10 +13,10 @@ module.exports = function embedWindowsTransition(context, native = path.join(__d
   if (!feed.Assets.some(a => a.PackageId === 'LyricsAdapter.Desktop' && a.Type === 'Full' && a.Version === version))
     throw new Error('Native and Electron versions must agree')
   const files = {}
-  for (const line of fs.readFileSync(path.join(native, 'win-x64.files.txt'), 'utf8').trim().split(/\r?\n/)) {
+  for (const line of fs.readFileSync(path.join(native, 'win-x64-system.files.txt'), 'utf8').trim().split(/\r?\n/)) {
     const name = line.replaceAll('\\', '/')
     if (path.isAbsolute(name) || name.split('/').includes('..')) throw new Error('Invalid native file')
-    files[name] = sha256(path.join(native, 'win-x64', name))
+    files[name] = sha256(path.join(native, 'win-x64-system', name))
   }
   for (const file of ['LyricsAdapter.exe', 'LyricsAdapter.Core.dll', 'LyricsAdapter.TaskbarHost.exe', 'Plugins/guest.mjs']) {
     if (!files[file]) throw new Error('Incomplete native app: ' + file)

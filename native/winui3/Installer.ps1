@@ -21,8 +21,12 @@ if (!(Test-Path -LiteralPath $vpk)) {
 
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot/.artifacts").Path
 $folder = (Resolve-Path -LiteralPath $Folder).Path
-if (!$folder.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase) -or (Split-Path -Leaf $folder) -ne 'win-x64') {
-    throw 'Expected a self-contained Windows publish folder.'
+if (!$folder.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase) -or (Split-Path -Leaf $folder) -ne 'win-x64-system') {
+    throw 'Expected the framework-dependent Windows installer payload.'
+}
+$runtime = ($project.Project.ItemGroup.PackageReference | Where-Object Include -eq 'Microsoft.WindowsAppSDK.Runtime').Version
+if ($runtime -notmatch '^\d+\.\d+\.\d+$' -or !(Select-String -LiteralPath "$PSScriptRoot/Setup/RuntimeDependency.cs" -SimpleMatch "Version = `"$runtime`";" -Quiet)) {
+    throw 'Update the Microsoft runtime download pin and bootstrap version before packaging.'
 }
 $id = 'LyricsAdapter.Desktop'
 $out = Join-Path (Split-Path -Parent $folder) 'installer'
@@ -39,7 +43,9 @@ try {
         [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dest))
         [IO.File]::Copy((Join-Path $folder $name), $dest)
     }
-    foreach ($file in 'LyricsAdapter.exe','Velopack.dll','Microsoft.ui.xaml.dll','LyricsAdapter.TaskbarHost.exe','Plugins/guest.mjs') {
+    if (Test-Path -LiteralPath "$stage/Microsoft.ui.xaml.dll") { throw 'Unexpected app-local WinUI in installer.' }
+    $bootstrap = 'Microsoft.WindowsAppRuntime.Bootstrap.dll'
+    foreach ($file in 'LyricsAdapter.exe','Velopack.dll',$bootstrap,'Microsoft.WindowsAppRuntime.Bootstrap.Net.dll','LyricsAdapter.TaskbarHost.exe','Plugins/guest.mjs') {
         if (!(Test-Path -LiteralPath (Join-Path $stage $file))) { throw "Missing $file" }
     }
     if ($PreviousPackage) {
@@ -70,11 +76,42 @@ try {
             throw "Package verification failed for $file"
         }
     }
+    # The outer launcher runs on the inbox .NET Framework and only downloads
+    # the Windows App Runtime if the real x64 bootstrap probe fails.
+    $launcher = Join-Path $work 'LyricsAdapter-win-x64-Setup.exe'
+    $compiler = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    # Compress only the outer installer's resources. Never rewrite the signed
+    # Velopack bundle or the full/delta packages referenced by the feed.
+    $packer = Join-Path $work 'Lzms.exe'
+    & $compiler /nologo /target:exe /platform:x64 /optimize+ /define:PACK_TOOL "/out:$packer" "$PSScriptRoot\Setup\Lzms.cs"
+    if ($LASTEXITCODE) { throw 'Cannot compile the LZMS packer.' }
+    Copy-Item -LiteralPath $setup[0].FullName -Destination "$work\Setup.exe"
+    Copy-Item -LiteralPath "$stage\$bootstrap" -Destination $work
+    & $packer pack "$work\Setup.exe" "$work\$bootstrap"
+    if ($LASTEXITCODE) { throw 'LZMS compression failed.' }
+    $assemblyVersion = ($Version -split '-')[0]
+    if ($assemblyVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid installer version.' }
+    [IO.File]::WriteAllText("$work/Version.cs", "[assembly:System.Reflection.AssemblyFileVersion(`"$assemblyVersion.0`")]")
+    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /r:System.Net.Http.dll /r:System.Windows.Forms.dll `
+        "/out:$launcher" "/win32icon:$PSScriptRoot\..\..\assets\app-icon\icon-win.ico" `
+        "/resource:$work\Setup.exe.lzms,Setup.exe.lzms" "/resource:$work\$bootstrap.lzms,$bootstrap.lzms" `
+        "$PSScriptRoot\Setup\Lzms.cs" `
+        "$PSScriptRoot\Setup\Launcher.cs" "$PSScriptRoot\Setup\RuntimeDependency.cs" "$work\Version.cs"
+    if ($LASTEXITCODE) { throw 'Cannot compile the Windows App Runtime launcher.' }
+    if ($env:VPK_SIGN_PARAMS) {
+        $signTool = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe'
+        $signArgs = $env:VPK_SIGN_PARAMS.Split(' ')
+        & $signTool sign @signArgs $launcher
+        if ($LASTEXITCODE) { throw 'Cannot sign the Windows App Runtime launcher.' }
+    }
+    & $packer $launcher "$work\Setup.exe" "$work\$bootstrap"
+    if ($LASTEXITCODE) { throw 'LZMS installer verification failed.' }
+    Write-Host ('Verified LZMS installer: {0:N2} MiB' -f ((Get-Item -LiteralPath $launcher).Length / 1MB))
     [void][IO.Directory]::CreateDirectory($out)
     foreach ($asset in $feed.Assets) {
         Copy-Item -LiteralPath (Join-Path $releases $asset.FileName) -Destination $out -Force
     }
-    Copy-Item -LiteralPath $setup[0].FullName -Destination "$out/LyricsAdapter-win-x64-Setup.exe" -Force
+    Copy-Item -LiteralPath $launcher -Destination $out -Force
     [IO.File]::WriteAllText("$out/releases.win.json", ($feed | ConvertTo-Json -Depth 16), [Text.UTF8Encoding]::new($false))
     Write-Host "LyricsAdapter $Version installer and update feed: $out"
 } finally {

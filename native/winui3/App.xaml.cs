@@ -6,6 +6,21 @@ namespace LyricsAdapter.WinUI;
 
 internal static class Program
 {
+#if INSTALLED_BUILD
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int MessageBox(nint window, string message, string title, uint flags);
+
+    private static int InitializeRuntime()
+    {
+        // Same version and architecture check as the SDK's module initializer,
+        // without opening its download prompt.
+        Microsoft.Windows.ApplicationModel.DynamicDependency.Bootstrap.TryInitialize(
+            Microsoft.WindowsAppSDK.Release.MajorMinor, Microsoft.WindowsAppSDK.Release.VersionTag,
+            new Microsoft.Windows.ApplicationModel.DynamicDependency.PackageVersion(Microsoft.WindowsAppSDK.Runtime.Version.UInt64),
+            Microsoft.Windows.ApplicationModel.DynamicDependency.Bootstrap.InitializeOptions.None, out int hr);
+        return hr;
+    }
+#endif
     private static DesktopActivation? desktop;
     private static string? receipt;
 
@@ -28,6 +43,13 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+#if INSTALLED_BUILD
+        if (args is ["--check-runtime"])
+        {
+            Environment.ExitCode = InitializeRuntime();
+            return;
+        }
+#endif
         if (args is ["--migrate-electron"])
         {
             try
@@ -45,6 +67,16 @@ internal static class Program
         // Electron launch. Keep this instance alive and apply on orderly exit.
         if (!args.Contains("--preview", StringComparer.OrdinalIgnoreCase))
             Velopack.VelopackApp.Build().SetAutoApplyOnStartup(receipt == null).Run();
+#if INSTALLED_BUILD
+        try { RuntimeDependency.Ensure(InitializeRuntime, RuntimeDependency.Install); }
+        catch (Exception error)
+        {
+            Paths.Log("Windows App Runtime", error);
+            MessageBox(0, RuntimeDependency.Failure(error), "LyricsAdapter", 0x10);
+            Environment.ExitCode = 21;
+            return;
+        }
+#endif
         using var instance = Paths.Preview ? null : new DesktopActivation("LyricsAdapter.Desktop");
         if (instance is { Primary: false })
         {
