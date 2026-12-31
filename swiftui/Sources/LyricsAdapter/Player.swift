@@ -1052,6 +1052,17 @@ enum Panel {
         updateTime(clock.time, discontinuity: true)
     }
 
+    // Opening the file and priming the decoder can block the first frames
+    // of a poster expansion. Hand the new player to the main actor only once.
+    private nonisolated static func openLocalAudio(_ url: URL, autoplay: Bool) async throws -> sending AVAudioPlayer {
+        try Task.checkCancellation()
+        let sound = try AVAudioPlayer(contentsOf: url)
+        try Task.checkCancellation()
+        if autoplay { sound.prepareToPlay() }
+        try Task.checkCancellation()
+        return sound
+    }
+
     private func load(_ track: Track?, at time: Double, autoplay: Bool) {
         loading?.cancel()
         captions?.cancel()
@@ -1086,12 +1097,12 @@ enum Panel {
         }
         loading = Task {
             do {
-                guard !Task.isCancelled else { return }
-                let sound = try AVAudioPlayer(contentsOf: track.url)
+                let sound = try await Self.openLocalAudio(track.url, autoplay: autoplay)
+                guard !Task.isCancelled, current?.id == track.id else { return }
                 sound.delegate = self
                 sound.isMeteringEnabled = true
                 sound.volume = outputVolume
-                sound.currentTime = clock.time
+                if clock.time > 0 { sound.currentTime = clock.time }
                 audio = sound
                 preparing = false
                 if playWhenReady { resume() }

@@ -317,11 +317,15 @@ struct PosterCrop: ViewModifier {
     let image: CGSize
 
     func body(content: Content) -> some View {
-        let fit = max(box.width / image.width, box.height / image.height)
-        let painted = min(image.width, image.height) * fit
-        let ratio = min(box.width, box.height) / max(1, painted)
-        content.frame(width: image.width * fit, height: image.height * fit)
-            .scaleEffect(1 + progress * (ratio - 1))
+        // The poster already knows its endpoint. Keep the image layout fixed
+        // while SwiftUI interpolates only the uniform scale and clipping box.
+        // Normalizing both thumbnail resolutions also avoids a zoom on decode.
+        let unit = 512 / max(image.width, image.height)
+        let width = image.width * unit, height = image.height * unit
+        let fill = max(box.width / width, box.height / height)
+        let square = min(box.width, box.height) / min(width, height)
+        content.frame(width: width, height: height)
+            .scaleEffect(fill + progress * (square - fill))
             .frame(width: box.width, height: box.height)
     }
 

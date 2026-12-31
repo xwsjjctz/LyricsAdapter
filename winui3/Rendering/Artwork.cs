@@ -56,7 +56,12 @@ internal sealed class Artwork(CanvasDevice device, Action invalidate) : IDisposa
     {
         var src = song?.Cover;
         if (string.IsNullOrEmpty(src)) return FileImage(Asset("default.webp"), 320) ?? FileImage(Icon, 320);
-        return FileImage(src, edge, song?.Remote?.Art) ?? (edge > 320 ? FileImage(src, 320, song?.Remote?.Art) : null) ?? FileImage(Asset("default.webp"), 320);
+        var image = FileImage(src, edge, song?.Remote?.Art);
+        if (image != null) return image;
+        // Keep the previous poster visible while its new resolution decodes.
+        if (edge is 512 or 896 && cache.TryGetValue((src, edge == 512 ? 896 : 512), out var poster))
+            return poster.Image;
+        return (edge > 320 ? FileImage(src, 320, song?.Remote?.Art) : null) ?? FileImage(Asset("default.webp"), 320);
     }
     public CanvasBitmap? FileImage(string file, int edge, string? url = null)
     {

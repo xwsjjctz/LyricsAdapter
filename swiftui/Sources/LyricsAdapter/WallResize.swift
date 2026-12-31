@@ -112,7 +112,7 @@ struct ResizingWallCovers: View {
         .frame(width: plan.target.width, height: plan.target.height)
         .overlay {
             if let tile = frame.moving {
-                Cover(track: plan.songs[tile.id], pixels: 896, poster: true)
+                Cover(track: plan.songs[tile.id], pixels: 896, posterSize: tile.rect.size)
                     .frame(width: tile.rect.width, height: tile.rect.height)
                     .position(x: tile.rect.midX, y: tile.rect.midY)
             }

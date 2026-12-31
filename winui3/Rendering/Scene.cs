@@ -387,6 +387,7 @@ internal sealed partial class Scene : IDisposable
     {
         disposed = true;
         ReleaseLayers();
+        ClearMovingCaptions();
         lyrics.Dispose(); fx.Dispose(); backdrop.Dispose(); symbols.Dispose(); art.Dispose();
         focusTitle?.Dispose(); focusArtist?.Dispose(); composed?.Dispose(); scene?.Dispose();
     }

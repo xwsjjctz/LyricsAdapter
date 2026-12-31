@@ -108,6 +108,7 @@ internal sealed partial class Scene
         songs.Clear(); shelves.Clear();
         scrollTarget = null; flight = null;
         hoveredPoster = leavingPoster = ClickedPoster = -1;
+        ClearMovingCaptions();
         wallSource = null;
         wallAnchor = null;
         wallResize = null;
@@ -145,6 +146,7 @@ internal sealed partial class Scene
         wall.Arrange(l.Width, Visible.Count, index, now, follow && !Reduced);
         if (resizing && wallAnchor is { } anchor)
             library.View.Scroll = wall.Target(anchor.Index).MidY() - anchor.Fraction * l.Height;
+        if (changed || !wall.Moving) ClearMovingCaptions();
         NeedsFrame |= wall.Moving;
         if (!follow || !changed || index < 0 || library.Active != library.View) return;
         var target = wall.Target(index);
@@ -558,7 +560,8 @@ internal sealed partial class Scene
             if (r.Top > l.Height || r.Bottom < 0) continue;
             var song = Visible[i];
             float travel = 0;
-            var image = art.Get(song, Max(r.Width, r.Height) * ds.Dpi / 96 > 512 ? 896 : 512);
+            var destination = wall.Moving ? wall.Target(i) : r;
+            var image = art.Get(song, Max(destination.Width, destination.Height) * ds.Dpi / 96 > 512 ? 896 : 512);
             float posterAlpha = 1;
             if (flight != null)
             {
@@ -638,11 +641,65 @@ internal sealed partial class Scene
             new CanvasGradientStop { Position = 1, Color = Black(.92) }
         ]) { StartPoint = new(0, r.Y()), EndPoint = new(0, r.Bottom.F()) };
         ds.FillRectangle(r, gradient);
+        bool moving = wall.Moving && wallResize == null && flight == null;
+        var target = moving ? wall.Target(i) : r;
+        string? line = current && Min(target.Width, target.Height) >= 228 && !Selecting
+            ? (indicator == null || wall.Moving ? PosterLine() : posterLyric) : null;
+        if (moving) DrawMovingCaption(ds, i, r, target, line);
+        else DrawPosterText(ds, r, song, current, hover, line);
+
+        if (current && !Selecting)
+        {
+            ds.DrawRectangle(r.Inset(1.5), Black(.52), 3);
+            ds.DrawRectangle(r.Inset(1), wallTint.Main, 2);
+            if (indicator == null || wall.Moving) DrawPosterGlow(ds, r, ReadPosterGlow());
+        }
+        if (DropIndex == i) ds.DrawRectangle(r.Inset(1.5), Rgb(247, 158, 214), 3);
+        if (Selecting)
+        {
+            if (selected) ds.DrawRectangle(r.Inset(1.5), Rgb(241, 155, 209), 3);
+            else ds.FillRectangle(r, Black(.4));
+            SelectionMark(ds, Box(r.Right - 19, r.Top + 19, 22, 22), selected);
+        }
+    }
+
+    // Record text once per visible occurrence at its final wrap width.
+    // Keep only the live frame, gradients and meter on the per-frame path.
+    private readonly Dictionary<int, (CanvasCommandList Drawing, string? Line)> movingCaptions = [];
+
+    private void ClearMovingCaptions()
+    {
+        if (movingCaptions.Count == 0) return;
+        foreach (var item in movingCaptions.Values) item.Drawing.Dispose();
+        movingCaptions.Clear();
+    }
+
+    private void DrawMovingCaption(CanvasDrawingSession ds, int i, Rect r, Rect target, string? line)
+    {
+        var bounds = new Rect(0, 0, target.Width, target.Height);
+        if (!movingCaptions.TryGetValue(i, out var caption) || caption.Line != line)
+        {
+            caption.Drawing?.Dispose();
+            var drawing = new CanvasCommandList(ds);
+            using (var draw = drawing.CreateDrawingSession())
+                DrawPosterText(draw, bounds, Visible[i], i == wall.Active, false, line);
+            movingCaptions[i] = caption = (drawing, line);
+        }
+        float scale = Min(1.25f, Min(r.W() / target.W(), r.H() / target.H()));
+        var transform = ds.Transform;
+        ds.Transform = Matrix3x2.CreateScale(scale) *
+            Matrix3x2.CreateTranslation(r.X(), r.Bottom.F() - target.H() * scale) * transform;
+        ds.DrawImage(caption.Drawing, Vector2.Zero, bounds);
+        ds.Transform = transform;
+    }
+
+    private static void DrawPosterText(CanvasDrawingSession ds, Rect r, Song song, bool current, bool hover, string? line)
+    {
         bool compact = Min(r.Width, r.Height) < 150, featured = Min(r.Width, r.Height) >= 228;
         int pad = PosterPadding(r), spacing = featured ? 5 : 2;
         float x = r.X() + pad, width = r.W() - 2 * pad, bottom = r.Bottom.F() - pad;
         float titleSize = Clamp(Min(r.W() * .098f, r.H() * .11f), 15, current ? 36 : 28);
-        if (current && featured && !Selecting && (indicator == null || wall.Moving ? PosterLine() : posterLyric) is { } line)
+        if (line != null)
         {
             using var lyric = MetadataText(ds, line, 16, 600, CanvasHorizontalAlignment.Left, width, 2);
             bottom -= Min(lyric.LayoutBounds.H(), (float)lyric.RequestedSize.Height);
@@ -661,21 +718,8 @@ internal sealed partial class Scene
         float top = bottom - Min(title.LayoutBounds.H(), (float)title.RequestedSize.Height);
         ds.DrawTextLayout(title, x, top + 1, Black(.42));
         ds.DrawTextLayout(title, x, top, White());
-
-        if (current && !Selecting)
-        {
-            ds.DrawRectangle(r.Inset(1.5), Black(.52), 3);
-            ds.DrawRectangle(r.Inset(1), wallTint.Main, 2);
-            if (indicator == null || wall.Moving) DrawPosterGlow(ds, r, ReadPosterGlow());
-        }
-        if (DropIndex == i) ds.DrawRectangle(r.Inset(1.5), Rgb(247, 158, 214), 3);
-        if (Selecting)
-        {
-            if (selected) ds.DrawRectangle(r.Inset(1.5), Rgb(241, 155, 209), 3);
-            else ds.FillRectangle(r, Black(.4));
-            SelectionMark(ds, Box(r.Right - 19, r.Top + 19, 22, 22), selected);
-        }
     }
+
     private Rect SelectionBox => Box(l.Width / 2, l.Height - 141, Min(P.English ? 360 : 304, l.Width - 20), 46);
     private void DrawSelection(CanvasDrawingSession ds, CanvasRenderTarget background)
     {

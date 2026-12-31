@@ -311,6 +311,7 @@ private struct TrackBrowser: View {
     @State private var dragToken = UUID().uuidString
     @State private var dropIndex: Int?
     @State private var bannerEntering = false
+    @State private var posterReflow: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     @Environment(\.libraryColors) private var colors
@@ -366,7 +367,15 @@ private struct TrackBrowser: View {
         guard viewport.expandedPoster != index else { return }
         let motion: Animation? = animated && !reduced && !transitioning && !player.focus
             ? .smooth(duration: 0.56) : nil
-        withAnimation(motion) { viewport.expandedPoster = index }
+        // Tiles moving underneath a stationary pointer must not start a
+        // competing hover lift. Only the most recent expansion can end it.
+        let token = motion == nil ? nil : UUID()
+        withAnimation(motion, completionCriteria: .removed) {
+            posterReflow = token
+            viewport.expandedPoster = index
+        } completion: {
+            if let token, posterReflow == token { posterReflow = nil }
+        }
     }
 
     private var heading: some View {
@@ -511,7 +520,7 @@ private struct TrackBrowser: View {
                 let current = viewport.expandedPoster == position && player.current?.id == song.id
                 entry(index: position) {
                     WallPoster(track: song, size: rect.size, gap: slot.gap, palette: palette,
-                               current: current, transitioning: transitioning,
+                               current: current, transitioning: transitioning || posterReflow != nil,
                                detailsOpacity: resize?.incomingDetails ?? 1) { activate(position) }
                         .frame(width: rect.width, height: rect.height)
                         .libraryCue(.poster(song.id))

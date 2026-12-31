@@ -496,5 +496,16 @@ internal sealed partial class MainWindow
         int pausedDraws = stats.LibraryDraws;
         await WaitFor(() => stats.LibraryDraws > pausedDraws && !stage.NeedsFrame, "Paused poster locate");
         Check(!stage.MeteringPoster, "Paused poster meter");
+        // Retarget while the previous panel is still changing size.
+        foreach (int index in new[] { 0, 2, 1 })
+        {
+            stage.ClickedPoster = index;
+            player.Play(lib.View, stage.Visible[index], stage.Visible);
+            Request(RenderDirty.Library);
+            await Task.Delay(100);
+        }
+        await WaitFor(() => lib.Current?.Id == stage.Visible[1].Id && player.Rate > 0 &&
+            !stage.NeedsFrame && (stage.Reduced || stage.MeteringPoster), "Interrupted poster expansion");
+        player.Pause();
     }
 }

@@ -16,7 +16,7 @@ struct WallPoster: View {
     var detailsOpacity: Double = 1
     let activate: () -> Void
 
-    private var hovering: Bool { inside && !transitioning }
+    private var hovering: Bool { !transitioning && inside }
     private var featured: Bool { min(size.width, size.height) >= 228 }
     private var compact: Bool { min(size.width, size.height) < 150 }
     private var accent: Color { CollectionPalette.color(palette?.main ?? 33) }
@@ -39,32 +39,50 @@ struct WallPoster: View {
     }
 
     private var artwork: some View {
-        let raised = hovering && !player.selecting && !reduced
-        let lift = raised ? gap * 0.94 : 0
-        let pixels = max(size.width, size.height) * displayScale <= 512 ? 512 : 896
-        return Cover(track: track, pixels: pixels, poster: true)
-            .overlay {
-                ZStack {
-                    wash.opacity(current || hovering ? 0 : scheme == .dark ? 0.29 : 0.18)
-                    LinearGradient(stops: [
-                        .init(color: .black.opacity(0.09), location: 0),
-                        .init(color: .clear, location: 0.32),
-                        .init(color: .black.opacity(current ? 0.26 : 0.17), location: 0.53),
-                        .init(color: .black.opacity(current ? 0.72 : 0.56), location: 0.76),
-                        .init(color: .black.opacity(0.92), location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
-                    if current && !player.selecting {
-                        // The label cue already fades the entire overlay, including the glow.
-                        PosterFrame(accent: accent, animated: !reduced)
-                    }
-                }
-                .overlay(alignment: .bottomLeading) { caption.padding(gutter) }
-                .clipped()
-                .libraryCue(.label(track.id))
-                .opacity(detailsOpacity)
+        let pixels: Int = max(size.width, size.height) * displayScale <= 512 ? 512 : 896
+        let scale = hoverScale
+        let motion: Animation? = reduced ? nil : .easeOut(duration: 0.2)
+        return Cover(track: track, pixels: pixels, posterSize: size)
+            .overlay { details }
+            .animation(motion) { view in
+                view.scaleEffect(x: scale.width, y: scale.height)
             }
-            .scaleEffect(x: 1 + 2 * lift / max(1, size.width), y: 1 + 2 * lift / max(1, size.height))
-            .animation(reduced ? nil : .easeOut(duration: 0.2), value: hovering)
+    }
+
+    private var hoverScale: CGSize {
+        guard hovering, !player.selecting, !reduced else { return CGSize(width: 1, height: 1) }
+        let expansion: CGFloat = 2 * gap * 0.94
+        return CGSize(width: 1 + expansion / max(1, size.width),
+                      height: 1 + expansion / max(1, size.height))
+    }
+
+    private var details: some View {
+        let tint: Double = current || hovering ? 0 : (scheme == .dark ? 0.29 : 0.18)
+        return ZStack {
+            wash.opacity(tint)
+            shading
+            if current && !player.selecting {
+                PosterFrame(accent: accent, animated: !reduced)
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            caption.padding(gutter)
+                .modifier(PosterCaptionScale(target: size, displayed: size))
+        }
+        .clipped()
+        .libraryCue(.label(track.id))
+        .opacity(detailsOpacity)
+    }
+
+    private var shading: LinearGradient {
+        let stops: [Gradient.Stop] = [
+            .init(color: .black.opacity(0.09), location: 0),
+            .init(color: .clear, location: 0.32),
+            .init(color: .black.opacity(current ? 0.26 : 0.17), location: 0.53),
+            .init(color: .black.opacity(current ? 0.72 : 0.56), location: 0.76),
+            .init(color: .black.opacity(0.92), location: 1)
+        ]
+        return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
     }
 
     private var wash: some View {
@@ -94,6 +112,24 @@ struct WallPoster: View {
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.42), radius: 3, y: 1)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Lay out the title and artist at the destination width once. Interpolate
+/// only their scale, so wrapping cannot flip back and forth during a reflow.
+private struct PosterCaptionScale: ViewModifier, Animatable {
+    let target: CGSize
+    var displayed: CGSize
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { .init(displayed.width, displayed.height) }
+        set { displayed = CGSize(width: newValue.first, height: newValue.second) }
+    }
+
+    func body(content: Content) -> some View {
+        let scale = min(1.25, displayed.width / max(1, target.width), displayed.height / max(1, target.height))
+        content.frame(width: target.width, height: target.height, alignment: .bottomLeading)
+            .transaction { $0.animation = nil }
+            .scaleEffect(scale, anchor: .bottomLeading)
     }
 }
 
