@@ -184,6 +184,16 @@ struct LibraryCoverFrames: PreferenceKey, Equatable {
         value.rows += next.rows
     }
 
+    // Lazy stacks can report just part of a viewport. Preserve real bounds
+    // (especially the portrait header inset) and fill only missing songs.
+    func fillingGaps(wall posters: [LibraryTile], rows thumbnails: [LibraryTile]) -> Self {
+        func fill(_ mounted: [LibraryTile], from estimated: [LibraryTile]) -> [LibraryTile] {
+            let measured = Set(mounted.map(\.id))
+            return mounted + estimated.filter { !measured.contains($0.id) }
+        }
+        return Self(wall: fill(wall, from: posters), rows: fill(rows, from: thumbnails))
+    }
+
     func visible(wallFrame: CGRect, listFrame: CGRect) -> Self {
         Self(wall: wall.filter { !$0.rect.isEmpty && $0.rect.intersects(wallFrame) },
              rows: rows.filter { !$0.rect.isEmpty && $0.rect.intersects(listFrame) })
@@ -235,9 +245,40 @@ struct LibraryFlight {
         time = toList ? 0 : duration
     }
 
+    // Sample a single monotonic clock for every mounted cue, including lazy
+    // rows that join after the first frame. A reversal keeps both endpoints.
+    struct Run {
+        let start: LibraryFlight
+        let toList: Bool
+        let began: TimeInterval
+
+        var duration: TimeInterval { toList ? start.duration - start.time : start.time }
+
+        func frame(at now: TimeInterval) -> LibraryFlight {
+            let elapsed = min(duration, max(0, now - began))
+            var frame = start
+            frame.time += toList ? elapsed : -elapsed
+            return frame
+        }
+
+        func reversed(at now: TimeInterval) -> Self {
+            Self(start: frame(at: now), toList: !toList, began: now)
+        }
+    }
+
     static func curve(_ x: Double) -> Double {
         let t = min(1, max(0, x))
         return t * t * t * (10 + t * (-15 + 6 * t))
+    }
+}
+
+struct LibraryFlightTimeline: ViewModifier {
+    let run: LibraryFlight.Run?
+
+    func body(content: Content) -> some View {
+        TimelineView(.animation(paused: run == nil)) { _ in
+            content.environment(\.libraryFlight, run?.frame(at: CACurrentMediaTime()))
+        }
     }
 }
 
@@ -259,22 +300,13 @@ struct PosterCrop: ViewModifier {
         let painted = min(image.width, image.height) * fit
         let ratio = min(box.width, box.height) / max(1, painted)
         content.frame(width: image.width * fit, height: image.height * fit)
-            .modifier(Zoom(time: flight?.time ?? 0, pair: flight?.pairs[id], ratio: ratio))
+            .scaleEffect(1 + progress * (ratio - 1))
             .frame(width: box.width, height: box.height)
     }
 
-    private struct Zoom: ViewModifier, Animatable {
-        var time: Double
-        let pair: LibraryFlight.Pair?
-        let ratio: CGFloat
-        var animatableData: Double {
-            get { time }
-            set { time = newValue }
-        }
-        func body(content: Content) -> some View {
-            let t = pair?.row == nil ? 0 : pair?.progress(at: time) ?? 0
-            content.scaleEffect(1 + t * (ratio - 1))
-        }
+    private var progress: Double {
+        guard let flight, let pair = flight.pairs[id], pair.row != nil else { return 0 }
+        return pair.progress(at: flight.time)
     }
 }
 
@@ -302,7 +334,7 @@ private struct FlightEffect: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         if let flight {
-            content.modifier(FlightFrame(cue: cue, plan: flight, time: flight.time))
+            content.modifier(FlightFrame(cue: cue, plan: flight))
         } else {
             content.background {
                 if measuring {
@@ -317,14 +349,10 @@ private struct FlightEffect: ViewModifier {
     }
 }
 
-private struct FlightFrame: ViewModifier, Animatable {
+private struct FlightFrame: ViewModifier {
     let cue: LibraryCue
     let plan: LibraryFlight
-    var time: Double
-    var animatableData: Double {
-        get { time }
-        set { time = newValue }
-    }
+    private var time: Double { plan.time }
 
     private func ease(_ start: Double, _ span: Double) -> Double { LibraryFlight.curve((time - start) / span) }
 
@@ -370,7 +398,7 @@ private struct FlightFrame: ViewModifier, Animatable {
                     let t = ease(pair.delay + 0.14 * travel, 0.64 * travel)
                     content.scaleEffect(1 - 0.2 * t).opacity(1 - t)
                 }
-            } else { content.opacity(0) }
+            } else { content.opacity(1 - ease(0, travel * 0.75)) }
         }
     }
 }

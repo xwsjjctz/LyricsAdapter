@@ -35,6 +35,44 @@ final class LibraryMotionTests: XCTestCase {
         }
     }
 
+    func testPortraitHandoffFillsPartialLazyMeasurementsAfterScrolling() throws {
+        let songs = tracks(100)
+        let wall = LibraryViewport()
+        wall.frame = CGRect(x: 0, y: 0, width: 385, height: 800)
+        wall.metrics.offset = 1090
+        let posters = wall.visible(songs, list: false)
+        let list = LibraryViewport()
+        list.frame = CGRect(x: 0, y: 208, width: 385, height: 592)
+        list.metrics.offset = LibraryListLayout.rowHeight * 14
+        let rows = list.visible(songs, list: true)
+        let first = try XCTUnwrap(rows.first)
+        let measured = LibraryTile(id: first.id, rect: first.rect.offsetBy(dx: 0, dy: 0.5))
+        let frames = LibraryCoverFrames(wall: Array(posters.prefix(1)), rows: [measured])
+            .fillingGaps(wall: posters, rows: rows)
+        XCTAssertEqual(frames.rows.count, rows.count)
+        let plan = LibraryFlight(wall: frames.wall, rows: frames.rows, top: list.frame.minY, toList: true)
+        XCTAssertEqual(plan.pairs[first.id]?.row, measured.rect)
+        XCTAssertEqual(plan.pairs[songs[15].id]?.row, rows[1].rect)
+    }
+
+    func testReversingTwicePreservesFlightPositionAndRemainingTime() throws {
+        let poster = CGRect(x: 128, y: 0, width: 256, height: 128)
+        let plan = LibraryFlight(wall: [.init(id: "a", rect: poster)], rows: [.init(id: "a", rect: row)],
+                                 top: 178, toList: true)
+        let run = LibraryFlight.Run(start: plan, toList: true, began: 10)
+        let back = run.reversed(at: 10.4)
+        XCTAssertEqual(back.duration, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(back.start.time, run.frame(at: 10.4).time)
+        XCTAssertEqual(back.frame(at: 11).time, 0)
+        let forward = back.reversed(at: 10.55)
+        XCTAssertEqual(forward.start.time, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(forward.duration, plan.duration - 0.25, accuracy: 0.0001)
+        XCTAssertEqual(forward.frame(at: 12).time, plan.duration, accuracy: 0.0001)
+        let pair = try XCTUnwrap(forward.start.pairs["a"])
+        let pose = pair.geometry(to: row, at: forward.start.time)
+        XCTAssertEqual(pose.offset, pair.geometry(to: row, at: back.frame(at: 10.55).time).offset)
+    }
+
     func testLandscapeFlightUsesMountedThumbnailAfterScrollAndCentering() throws {
         let wall = CGRect(x: 0, y: 0, width: 1728, height: 1006)
         let list = CGRect(x: 416, y: 208, width: 1128, height: 798)

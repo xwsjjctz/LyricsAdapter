@@ -22,16 +22,16 @@ struct LibraryView: View {
     @State private var displayed: BrowserPage?
     @State private var swap: Swap?
     @State private var covers = LibraryCoverFrames()
-    @State private var flight: LibraryFlight?
+    @State private var flight: LibraryFlight.Run?
     @State private var wallResize: WallResize?
     @State private var visible = false
     let size: CGSize
 
     private struct Swap: Identifiable {
-        let id = UUID()
+        var id = UUID()
         let from: BrowserPage
         let to: BrowserPage
-        let anchor: Track.ID
+        let anchor: Track.ID?
         let animate: Bool
     }
 
@@ -68,16 +68,26 @@ struct LibraryView: View {
         .onPreferenceChange(LibraryCoverFrames.self) { frames in
             if swap?.animate == true && flight == nil { covers = frames }
         }
-        .environment(\.libraryFlight, flight)
+        .modifier(LibraryFlightTimeline(run: flight))
         .environment(\.libraryColors, colors)
         .background { MelismaVisibility(visible: $visible).allowsHitTesting(false) }
         .onChange(of: requested, initial: true) { previous, next in
-            finish()
             displayed = next
+            if let change = swap, change.animate, next == change.from || next == change.to {
+                // Keep the scrollers mounted and their original anchor intact.
+                // A second toggle during measurement simply restores the source.
+                guard let flight else { finish(); return }
+                self.flight = flight.reversed(at: CACurrentMediaTime())
+                swap?.id = UUID()
+                return
+            }
+            finish()
             guard previous.list != next.list, previous.route.shelf == next.route.shelf else { return }
             let source = viewport(previous)
-            let tiles = source.visible(player.catalog.tracks(previous.route), list: previous.list)
-            guard let anchor = tiles.first(where: { $0.rect.midY >= source.frame.minY })?.id else { return }
+            let songs = player.catalog.tracks(previous.route)
+            guard !songs.isEmpty else { return }
+            let tiles = source.visible(songs, list: previous.list)
+            let anchor = (tiles.first { $0.rect.midY >= source.frame.minY } ?? tiles.first)?.id
             swap = Swap(from: previous, to: next, anchor: anchor,
                         animate: visible && !reduceMotion && !player.focus)
         }
@@ -89,7 +99,7 @@ struct LibraryView: View {
                                     viewport: wallViewport, preferred: player.current?.id)
         }
         .onChange(of: size) {
-            if swap != nil { finish() }
+            if flight != nil { finish() }
             if let target = wallResize?.target, abs(target.width - size.width) < 1 { wallResize = nil }
         }
         .task(id: wallResize?.id) {
@@ -114,7 +124,13 @@ struct LibraryView: View {
 
     @MainActor private func animate(_ change: Swap) async {
         let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel]) { event in
-            if event.window?.isMainWindow == true, swap?.id == change.id { finish() }
+            guard event.window?.isMainWindow == true, swap?.id == change.id else { return event }
+            if event.type == .scrollWheel {
+                // A trackpad may keep sending inertia from before the shortcut.
+                if !event.momentumPhase.isEmpty { return nil }
+                if event.scrollingDeltaY == 0 { return event }
+            }
+            finish()
             return event
         }
         defer {
@@ -126,36 +142,36 @@ struct LibraryView: View {
             try? await Task.sleep(for: .milliseconds(change.to.list ? 70 : 40))
             return
         }
-        // A lazy stack can publish its first page before scrollTo resolves.
-        // Wait for the shared song and stable bounds, with a bounded fallback
-        // for filtered lists where that song may not exist.
+        if flight == nil {
+            guard let plan = await prepareFlight(change), swap?.id == change.id else { return }
+            flight = LibraryFlight.Run(start: plan, toList: change.to.list, began: CACurrentMediaTime())
+        }
+        guard let flight else { return }
+        let remaining = flight.began + flight.duration - CACurrentMediaTime()
+        if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
+    }
+
+    @MainActor private func prepareFlight(_ change: Swap) async -> LibraryFlight? {
+        let list = change.to.list ? change.to : change.from
+        let wall = change.to.list ? change.from : change.to
+        let rows = player.catalog.tracks(list.route)
+        let posters = player.catalog.tracks(wall.route)
+        // Lazy stacks may omit some preferences while hidden. Check settled
+        // scroll geometry on each pass instead of waiting out the timeout.
         var frames = LibraryCoverFrames()
-        for _ in 0..<12 {
+        let deadline = CACurrentMediaTime() + 0.2
+        repeat {
             try? await Task.sleep(for: .milliseconds(16))
-            guard !Task.isCancelled, swap?.id == change.id else { return }
+            guard !Task.isCancelled, swap?.id == change.id else { return nil }
             let next = covers.visible(wallFrame: wallViewport.frame, listFrame: listViewport.frame)
+                .fillingGaps(wall: wallViewport.visible(posters, list: false),
+                             rows: listViewport.visible(rows, list: true))
             if next == frames, next.wall.contains(where: { $0.id == change.anchor }),
                next.rows.contains(where: { $0.id == change.anchor }) { break }
             frames = next
-        }
-        // Some lazy children may not publish preferences while hidden. Use
-        // the settled viewport for that side only, never replace measured art.
-        if frames.rows.isEmpty {
-            let list = change.to.list ? change.to : change.from
-            frames.rows = listViewport.visible(player.catalog.tracks(list.route), list: true)
-        }
-        if frames.wall.isEmpty {
-            let wall = change.to.list ? change.from : change.to
-            frames.wall = wallViewport.visible(player.catalog.tracks(wall.route), list: false)
-        }
-        guard !frames.wall.isEmpty, !frames.rows.isEmpty else { return }
-        let plan = LibraryFlight(wall: frames.wall, rows: frames.rows,
-                                 top: listViewport.frame.minY, toList: change.to.list)
-        flight = plan
-        try? await Task.sleep(for: .milliseconds(18))
-        guard !Task.isCancelled, swap?.id == change.id else { return }
-        withAnimation(.linear(duration: plan.duration)) { flight?.time = change.to.list ? plan.duration : 0 }
-        try? await Task.sleep(for: .seconds(plan.duration + 0.025))
+        } while CACurrentMediaTime() < deadline
+        return LibraryFlight(wall: frames.wall, rows: frames.rows,
+                             top: listViewport.frame.minY, toList: change.to.list)
     }
 
     private func layer(_ page: BrowserPage, colors: LibraryColors, size: CGSize) -> some View {
