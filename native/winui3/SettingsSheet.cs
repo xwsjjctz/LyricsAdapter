@@ -240,7 +240,8 @@ internal sealed partial class MainWindow
         return FormRow(title, toggle, hint);
     }
 
-    private Grid SliderRow(string title, double value, int min, int max, Action<int> change, bool opacity = false)
+    private Grid SliderRow(string title, double value, int min, int max, Action<int> change,
+        bool opacity = false, string? hint = null)
     {
         var slider = new Slider
         {
@@ -262,7 +263,7 @@ internal sealed partial class MainWindow
         var control = Stack(8, Orientation.Horizontal);
         control.Children.Add(amount);
         control.Children.Add(slider);
-        return FormRow(title, control);
+        return FormRow(title, control, hint);
     }
 
     private StackPanel FocusSettings()
@@ -286,7 +287,8 @@ internal sealed partial class MainWindow
             SliderRow(Tr("专注模式背景不透明度", "Focus Mode background opacity"), Pref.BackdropOpacity * 100, 0, 100,
                 x => Pref.BackdropOpacity = x / 100d, true),
             blur,
-            SliderRow(Tr("Focus Mode 滚动歌词字号", "Focus Mode lyrics font size"), Pref.FontSize, 24, 40, x => Pref.FontSize = x),
+            SliderRow(Tr("主歌词字号", "Main lyric size"), Pref.FontSize, 24, 48, x => Pref.FontSize = x,
+                hint: Tr("其他行、和声和译文按比例缩小。", "Other lines, backing vocals and translations scale with this size.")),
             SliderRow(Tr("滚动歌词行间距", "Lyrics line spacing"), Pref.LineGap, 12, 48, x => Pref.LineGap = x),
             Option(Tr("新版 FocusMode 字体", "Enhanced Focus Mode font"), Pref.EnhancedFont, x => Pref.EnhancedFont = x)));
         body.Children.Add(section);

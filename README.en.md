@@ -176,7 +176,7 @@ npm run winui:dev
 npm run winui:build
 ```
 
-`winui:build` writes files under `native/winui3/bin/x64/Release/` and prints the executable path. Run `npm run winui:build -- -Publish` for a self-contained portable build.
+`winui:build` writes files under `native/winui3/bin/x64/Release/` and prints the executable path. With PowerShell 7 installed, run `npm run winui:pack` to create the LZMS-compressed installer and automatic update files in `native/winui3/.artifacts/publish/installer/`.
 
 Use `npm run winui:dev -- -Preview` to preview the UI without saving library or settings changes. See the [WinUI build guide](native/winui3/README.md) for more options.
 

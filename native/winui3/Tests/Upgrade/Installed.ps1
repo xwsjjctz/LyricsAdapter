@@ -131,7 +131,7 @@ if ($Previous -eq '0.7.4') {
         $manifest = "$desktop/current/sq.version"
         (Test-Path $manifest) -and (Get-Content $manifest -Raw).Contains("<version>$($full.Version)</version>")
     }
-    $expected = "$PSScriptRoot/../../.artifacts/publish-rehearsal-next/win-x64"
+    $expected = "$PSScriptRoot/../../.artifacts/publish-rehearsal-next/win-x64-system"
     foreach ($name in Get-Content "$expected.files.txt") {
         if ((Get-FileHash "$expected/$name").Hash -ne (Get-FileHash "$desktop/current/$name").Hash) {
             throw "Installed update mismatch: $name"

@@ -39,7 +39,7 @@ public sealed class Preferences
     public HashSet<string> HiddenPlaylists { get; set; } = [];
     public Dictionary<string, string> PlaylistNames { get; set; } = [];
     public Dictionary<string, string> PlaylistCovers { get; set; } = [];
-    public int FontSize { get; set; } = 36;
+    public int FontSize { get; set; } = 40;
     public int LineGap { get; set; } = 30;
     public int Blur { get; set; } = 80;
     public double BackdropOpacity { get; set; } = 1;

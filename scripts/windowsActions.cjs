@@ -11,7 +11,8 @@ const { windowsPaths, windowsFiles } = require('./releaseDraft.cjs');
 
 const actions = 'repos/' + repository + '/actions';
 const workflow = 'verify-windows.yml';
-const artifacts = new Map([['release-win', 'release'], ['release-desktop', 'desktop']]);
+// upload-artifact roots each ZIP at the common directory of its input files.
+const artifacts = new Map([['release-win', 'release'], ['release-desktop', 'desktop/installer']]);
 const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', timeout: 60000 }).trim();
 const api = endpoint => JSON.parse(gh('api', '--hostname', 'github.com', endpoint));
 

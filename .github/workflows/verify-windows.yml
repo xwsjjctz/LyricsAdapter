@@ -104,4 +104,3 @@ jobs:
             native/winui3/.artifacts/publish-release/installer/LyricsAdapter-win-x64-Setup.exe
             native/winui3/.artifacts/publish-release/installer/LyricsAdapter.Desktop-*.nupkg
             native/winui3/.artifacts/publish-release/installer/releases.win.json
-            native/winui3/.artifacts/publish-release/LyricsAdapter-win-x64.7z

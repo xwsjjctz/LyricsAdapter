@@ -47,7 +47,7 @@ internal sealed partial class LyricStage
         }
         var motion = Browsing ? LyricMotion.Browse : followMotion;
         float x = view.X() + padding;
-        float side = prefs.FontSize * .32f;
+        float side = key.Size * .32f;
         bool highlighted = false;
         double releaseAt = 0;
         for (int i = 0; i < rows.Length; i++)
@@ -76,7 +76,7 @@ internal sealed partial class LyricStage
             if (!row.Collapsed) hits.Add((area, row.Line.Start));
             bool hover = !row.Collapsed && !highlighted && view.Contains(cursor) && area.Contains(cursor);
             highlighted |= hover;
-            float blur = prefs.BlurLines && !Browsing && !hover && !hot && !row.Collapsed ? BlurAt(row, layout) : 0;
+            float blur = prefs.BlurLines && !Browsing && !hover && !hot && !row.Collapsed ? BlurAt(row) : 0;
             row.Light = hot ? 1 : 0;
             bool sweep = prefs.WordSync && hot && row.Line.Words.Length > 0;
             int sample = 0;

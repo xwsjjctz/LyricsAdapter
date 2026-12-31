@@ -25,8 +25,8 @@ internal sealed partial class Scene : IDisposable
     private readonly CanvasDevice device;
     private CanvasRenderTarget? scene, composed;
     private CanvasRenderTarget CompositeTarget => composed ??= new(device, l.Width, l.Height, scene!.Dpi);
-    private CanvasTextLayout? focusTitle;
-    private (string Title, float Size, float Width, CanvasHorizontalAlignment Alignment, float Dpi) titleKey;
+    private CanvasTextLayout? focusTitle, focusArtist;
+    private (string Title, string Artist, float Size, float Width, bool Portrait, float Dpi) metadataKey;
     private Preferences P => library.Options;
     private Song? Track => library.Current;
     private Layout l;
@@ -37,6 +37,10 @@ internal sealed partial class Scene : IDisposable
     private int lyricAdvance;
     private bool disposed;
     private Rect cover;
+    // Keep the last painted pose across canvas recreations and mid-flight reversals.
+    private (Rect From, float Corner, double Start)? coverMove;
+    private float coverCorner;
+    private const double CoverDuration = .38;
     public readonly FocusMotion Focus = new();
     public bool Reduced, Opaque, Dragging;
     public Point Pointer = new(-100, -100), PanelPointer = new(-100, -100);
@@ -84,6 +88,7 @@ internal sealed partial class Scene : IDisposable
             && p.Y >= l.Footer.Y && l.Lyrics.Contains(p);
     }
     private bool LyricInput(Point p) => Focus.Open && (Focus.Glass || !Focus.Moving(now)) &&
+        (coverMove == null || !cover.Contains(p)) &&
         l.Lyrics.Contains(p) && !InLyricShield(p) && lyrics.IsVisible(player.Captions);
     public void ScrollLyrics(Point origin, double amount, double time)
     {
@@ -109,6 +114,12 @@ internal sealed partial class Scene : IDisposable
         if (disposed || layout.Width < 250 || layout.Height < 280) return;
         if (boot < 0) boot = time;
         now = time; dt = (float)Clamp(time - previous, .001, .068); previous = time;
+        if (!Focus.Open || Reduced || Track == null || Focus.Moving(now))
+            coverMove = null;
+        else if (scene != null && l.Portrait != layout.Portrait && cover.Width > 0)
+            coverMove = (cover, coverCorner, now);
+        else if (coverMove is { } move && now - move.Start >= CoverDuration)
+            coverMove = null;
         if (scene == null || layout != l || scene.Dpi != ds.Dpi)
         {
             if (scene != null && Focus.Moving(now)) Focus.Set(Focus.Open, now, Focus.Glass, true);
@@ -210,7 +221,7 @@ internal sealed partial class Scene : IDisposable
         zoom = Reduced ? 0 : Clamp(zoom + (zoomIn ? step : -step), 0, 1);
         zoomAt = now;
         zoomIn = player.Playing && !Reduced;
-        NeedsFrame = Focus.Moving(now) || StartupOpacity > 0 || controls is > 0 and < 1 || flight != null;
+        NeedsFrame = Focus.Moving(now) || coverMove != null || StartupOpacity > 0 || controls is > 0 and < 1 || flight != null;
     }
     private void Splash(CanvasDrawingSession ds)
     {
@@ -256,12 +267,16 @@ internal sealed partial class Scene : IDisposable
         }
         NeedsFrame |= backdrop.Animating || Abs(zoom - (player.Playing && !Reduced ? 1 : 0)) > .002;
         CheckLyricOffset(song);
+        float lyricOpacity = glass ? Phase(p, l.Portrait ? .68 : .58, .92) : (float)p;
+        // The landscape sleeve crosses the portrait lyric column on its way up.
+        if (l.Portrait && coverMove is { } move)
+            lyricOpacity *= Smooth(Phase((now - move.Start) / CoverDuration, .24, .72));
         lyrics.Draw(ds, l, player.Captions, P, player.CaptionMs, player.SeekGeneration, player.Playing, !player.Pending,
-            Reduced, now, dt, glass ? Phase(p, l.Portrait ? .68 : .58, .92) : (float)p,
+            Reduced, now, dt, lyricOpacity,
             controls, Focus.Open && !InLyricShield(Pointer) ? Pointer : new(-100, -100));
         NeedsFrame |= lyrics.Animating;
         PaintArtwork(ds, song, p, travel, glass);
-        ds.Cover(image, cover, ArtworkCorner(travel), 1, 1 + .10f * Smooth(zoom));
+        ds.Cover(image, cover, coverCorner, 1, 1 + .10f * Smooth(zoom));
         ds.Transform = matrix;
     }
 
@@ -275,29 +290,60 @@ internal sealed partial class Scene : IDisposable
     }
 
     private float ArtworkCorner(float travel) => (float)Lerp(12, l.Portrait ? 12 : 16 * l.Scale, travel);
+
+    private static CanvasTextLayout MetadataText(CanvasDrawingSession ds, string text, float size, int weight,
+        CanvasHorizontalAlignment align, float width, int lines)
+    {
+        using var format = Format(size, weight, align, LyricFonts.Primary);
+        format.WordWrapping = lines > 1 ? CanvasWordWrapping.Wrap : CanvasWordWrapping.NoWrap;
+        format.VerticalAlignment = CanvasVerticalAlignment.Top;
+        format.LineSpacingMode = CanvasLineSpacingMode.Uniform;
+        format.LineSpacing = size * 1.3f;
+        format.LineSpacingBaseline = size * 1.01f;
+        var layout = new CanvasTextLayout(ds, text, format, width, lines * format.LineSpacing);
+        LyricFonts.ApplyFallback(layout, text);
+        if (text.Length > 0) layout.SetPairKerning(0, text.Length, true);
+        return layout;
+    }
+
     private void PaintArtwork(CanvasDrawingSession ds, Song song, double p, float travel, bool glass)
     {
-        float labelWidth = l.Portrait ? l.Width - 142 : Min(340 * l.Scale, l.Width * .40f);
+        float labelWidth = l.MetadataWidth;
         var align = l.Portrait ? CanvasHorizontalAlignment.Left : CanvasHorizontalAlignment.Center;
-        var key = (song.Title, l.Title, labelWidth, align, ds.Dpi);
-        if (focusTitle == null || titleKey != key)
+        var key = (song.Title, song.Artist, l.Title, labelWidth, l.Portrait, ds.Dpi);
+        if (focusTitle == null || focusArtist == null || metadataKey != key)
         {
-            using var titleFormat = Format(l.Title, 700, align);
-            titleFormat.WordWrapping = CanvasWordWrapping.Wrap;
-            titleFormat.VerticalAlignment = CanvasVerticalAlignment.Top;
             focusTitle?.Dispose();
-            focusTitle = new CanvasTextLayout(ds, song.Title, titleFormat, labelWidth, l.Title * 2.85f);
-            titleKey = key;
+            focusArtist?.Dispose();
+            focusTitle = MetadataText(ds, song.Title, l.Title, 750, align, labelWidth, 2);
+            // In portrait, allow one of the two labels to wrap beside the cover.
+            int lines = l.Portrait && focusTitle.LineCount > 1 ? 1 : 2;
+            focusArtist = MetadataText(ds, song.Artist, l.Artist, 600, align, labelWidth, lines);
+            metadataKey = key;
         }
         var title = focusTitle;
-        float titleHeight = Clamp(title.LayoutBounds.H(), l.Title * 1.2f, l.Title * 2.85f);
-        float spacing = l.Portrait ? 4 : 8 * l.Scale;
-        float artistH = l.Artist * (l.Portrait ? 1.4f : 1.55f);
-        float albumH = song.Album.Length == 0 ? 0 : l.Portrait ? 20 : 24 * l.Scale;
-        float height = titleHeight + spacing + artistH + albumH;
+        float titleHeight = Min(title.LayoutBounds.H(), (float)title.RequestedSize.Height);
+        float artistH = song.Artist.Length == 0 ? 0 : Min(focusArtist.LayoutBounds.H(), (float)focusArtist.RequestedSize.Height);
+        float albumH = song.Album.Length == 0 ? 0 : l.Portrait ? 17 : 24 * l.Scale;
+        // Keep the extra space for single-line credits. Only tighten a
+        // wrapped header if it would extend beyond the portrait sleeve.
+        float gap = l.Portrait ? Clamp((88 - titleHeight - artistH - albumH) / 2, 1, 4) : 4;
+        float artistY = titleHeight + (artistH == 0 ? 0 : l.Portrait ? gap : 8 * l.Scale);
+        float albumY = artistY + artistH + (albumH > 0 ? gap : 0);
+        float height = albumY + albumH;
         var target = l.Artwork(height, player.Captions.Lines.Length > 0 || player.CaptionsLoading);
         cover = Mix(l.Source, target, travel);
-        using (var alpha = ds.CreateLayer(glass ? Phase(p, 0, .14) : (float)p))
+        coverCorner = ArtworkCorner(travel);
+        float metadataOpacity = glass ? Phase(p, 0, .14) : (float)p;
+        if (coverMove is { } move)
+        {
+            // The destination follows the live window as it continues resizing.
+            float t = Ease((now - move.Start) / CoverDuration, .26, .28);
+            cover = Mix(move.From, target, t);
+            coverCorner = (float)Lerp(move.Corner, coverCorner, t);
+            metadataOpacity *= Smooth(Phase(t, .54, 1));
+        }
+        using (var alpha = ds.CreateLayer(metadataOpacity))
         {
             double x = l.Portrait ? target.Right + 14 : target.MidX() - labelWidth / 2;
             double y = l.Portrait ? target.MidY() - height / 2 : target.Bottom + l.MetadataGap;
@@ -310,14 +356,13 @@ internal sealed partial class Scene : IDisposable
             float ty = (float)Lerp(l.Bar.MidY() - 21.5, y, travel);
             ds.Transform = Matrix3x2.CreateScale(scale) * Matrix3x2.CreateTranslation(tx, ty) * original;
             ds.DrawTextLayout(title, 0, 0, White(.97));
-            ds.Label(song.Artist, new(0, titleHeight + spacing, labelWidth, artistH), l.Artist, White(.8), 600, align);
-            if (albumH > 0) ds.Label(song.Album, new(0, titleHeight + spacing + artistH + 4, labelWidth, albumH), l.Portrait ? 12 : 14 * l.Scale,
-                White(.52 * Phase(p, .68, .93)), 500, align);
+            if (song.Artist.Length > 0) ds.DrawTextLayout(focusArtist, 0, artistY, White(.80));
+            if (albumH > 0) ds.Label(song.Album, new(0, albumY, labelWidth, albumH), l.Portrait ? 12 : 14 * l.Scale,
+                White(.58 * Phase(p, .68, .93)), 500, align, LyricFonts.Primary);
             ds.Transform = original;
         }
-        float corner = ArtworkCorner(travel);
         float shadowScale = Math.Clamp(cover.W() / 340, .42f, 1.35f);
-        using var coverShape = PanelShape(ds, cover, corner);
+        using var coverShape = PanelShape(ds, cover, coverCorner);
         ds.SoftShadow(coverShape, cover, 12 * shadowScale, 6 * shadowScale, (l.Portrait ? .16f : .21f) * travel);
     }
 
@@ -326,6 +371,6 @@ internal sealed partial class Scene : IDisposable
         disposed = true;
         ReleaseLayers();
         lyrics.Dispose(); fx.Dispose(); backdrop.Dispose(); symbols.Dispose(); art.Dispose();
-        focusTitle?.Dispose(); composed?.Dispose(); scene?.Dispose();
+        focusTitle?.Dispose(); focusArtist?.Dispose(); composed?.Dispose(); scene?.Dispose();
     }
 }

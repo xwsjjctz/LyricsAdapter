@@ -55,7 +55,7 @@ if ($env:WIN_SIGN_PFX -or $env:WIN_SIGN_PASSWORD) {
     Write-Host '::warning::Building unsigned Windows native packages.'
 }
 
-& "$PSScriptRoot/Build.ps1" -Installer -Archive 7z -PublishLabel release @options
+& "$PSScriptRoot/Build.ps1" -Installer -PublishLabel release @options
 if ($env:VPK_SIGN_PARAMS) {
     $signature = Get-AuthenticodeSignature "$PSScriptRoot/.artifacts/publish-release/installer/LyricsAdapter-win-x64-Setup.exe"
     if ($signature.Status -ne 'Valid') { throw 'Installer signature verification failed.' }

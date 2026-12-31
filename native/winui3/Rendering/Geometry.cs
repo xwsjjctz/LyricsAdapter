@@ -62,6 +62,7 @@ internal readonly record struct Layout(float Width, float Height, bool Grouped =
     public float Title => Portrait ? 20 : Narrow ? 24 : 30 * Scale;
     public float Artist => Portrait ? 14 : Narrow ? 16 : 18 * Scale;
     public float MetadataGap => Narrow ? 20 : 28 * Scale;
+    public float MetadataWidth => Portrait ? Width - 142 : Min(380 * Scale, Width * .40f);
     public Rect Artwork(float metadataHeight, bool lyrics)
     {
         if (Portrait) return new(20, 56, 88, 88);

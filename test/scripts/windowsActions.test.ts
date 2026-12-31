@@ -59,6 +59,10 @@ describe('Windows Actions artifacts for Mac release', () => {
       await expect(unpack(zip, { ...good, digest: 'wrong' }, dir)).rejects.toThrow('SHA-256');
       await expect(unpack(zip, good, dir)).resolves.toBe(1);
       expect(fs.readFileSync(path.join(dir, 'release/latest.yml'), 'utf8')).toBe('metadata');
+      const setup = 'LyricsAdapter-win-x64-Setup.exe';
+      fs.writeFileSync(path.join(dir, setup), 'native');
+      await expect(unpack(zip, { ...make(setup), name: 'release-desktop' }, dir)).resolves.toBe(1);
+      expect(fs.readFileSync(path.join(dir, 'desktop/installer', setup), 'utf8')).toBe('native');
       fs.writeFileSync(path.join(dir, 'other.exe'), 'unexpected');
       await expect(unpack(zip, make('other.exe'), dir)).rejects.toThrow('Unexpected');
       fs.unlinkSync(path.join(dir, 'latest.yml'));

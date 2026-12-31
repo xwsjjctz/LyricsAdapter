@@ -6,10 +6,11 @@
 
 运行本地构建生成的 `LyricsAdapter-win-x64-Setup.exe`，或在原生版发布后从 [GitHub Releases](https://github.com/xwsjjctz/LyricsAdapter/releases) 下载同名安装包。安装完成后从开始菜单打开 **LyricsAdapter**。安装程序面向当前用户，程序位于 `%LOCALAPPDATA%\LyricsAdapter.Desktop`。开始菜单快捷方式放在发布者子目录，能与 Electron 版并存。原有 Windows 原生版的数据目录保持不变。
 
+- 安装器先检测当前用户能否加载 Windows App Runtime 2.7.2 x64 或兼容版本。缺少时自动从[微软](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads/)下载约 120 MiB，核对大小与 SHA-256 后静默安装，再次检测通过才继续。旧版通过应用内更新升级时，首次启动也会检查并按需补装。离线安装时，请先在目标电脑上安装对应版本的运行时。
 - 安装版启动约 20 秒后检查更新，随后每 6 小时检查一次。默认后台下载，在应用正常退出后安装，不会打断播放。可在「设置 → 通用」关闭自动检查或自动下载。
 - 在「设置 → 通用 → 软件更新」或「Ctrl+K → 功能 → 检查更新」查看版本、发行说明和下载进度。下载完成后可选择立即重启。下载失败时可重试。
 - 当前版本为 `0.*` 或带预发布后缀时接收预发布与正式版，其他版本只接收正式版。更新来自本仓库的 GitHub Releases。客户端定时查询，无需常驻服务或用户令牌。
-- 便携版手动升级。退出旧版本，将新压缩包解到新目录并运行 `LyricsAdapter.exe`，或运行原生安装器切换到自动更新。不要将文件解压到 Electron 的安装目录。
+- 使用旧便携版的用户可退出旧版后运行安装器，后续通过应用内更新升级。
 
 ## 本地构建
 
@@ -28,18 +29,22 @@ npm ci
 .\native\winui3\Build.ps1 -Run
 .\native\winui3\Build.ps1 -Publish
 .\native\winui3\Build.ps1 -Publish -SystemWinUI
-.\native\winui3\Build.ps1 -Installer -Archive 7z
+npm run winui:pack
 ```
 
-两个 Release 版本均包含裁剪后的 .NET 10、Win2D、任务栏歌词和插件适配脚本。输出位于 `native/winui3/.artifacts/publish/`。复制完整子目录或解压压缩包，运行 `LyricsAdapter.exe`。
+使用 PowerShell 7 运行 `npm run winui:pack`，在 `native/winui3/.artifacts/publish/installer/` 获取 `LyricsAdapter-win-x64-Setup.exe`。打包时用 Windows 内置 LZMS 压缩 Velopack 安装器和运行时引导 DLL，逐字节验证解压结果。自动更新直接使用 `.nupkg` 和 `releases.win.json`。所有安装版均包含裁剪后的 .NET 10、Win2D、任务栏歌词和插件适配脚本。
 
 | 构建选项 | 输出目录 | 使用条件 |
 | --- | --- | --- |
-| `-Publish` | `win-x64` | 便携版，自带 WinUI 和所需的 Windows App SDK 组件 |
-| `-Publish -SystemWinUI` | `win-x64-system` | 精简版，使用已安装的 Windows App Runtime 2.7.2 x64 或兼容版本 |
-| `-Installer` | `win-x64`、`installer` | 完整 Release 版和 [Velopack 安装器](https://docs.velopack.io/packaging/operating-systems/windows)，包含 .NET、WinUI、任务栏宿主和插件适配脚本 |
+| `-Publish` | `win-x64` | 本地调试目录，自带 WinUI 和所需的 Windows App SDK 组件 |
+| `-Publish -SystemWinUI` | `win-x64-system` | 本地调试目录，使用已安装的 Windows App Runtime 2.7.2 x64 或兼容版本 |
+| `-Installer` | `win-x64-system`、`installer` | 使用共享运行时的安装版、[Velopack 安装器](https://docs.velopack.io/packaging/operating-systems/windows)及更新包 |
 
-加上 `-Archive zip`、`-Archive 7z` 或 `-Archive both` 可按本次 MSBuild 发布清单压缩。7z 格式需要构建机安装 7-Zip。若旧版本还在运行，添加 `-PublishLabel glass` 可将目录和压缩包都输出到 `.artifacts/publish-glass/`，避免覆盖旧文件。调试时使用 `-Configuration Debug` 保留调试支持。要临时查看流光，可运行以下命令。加上 `-Portrait` 可查看窄屏布局。
+安装器和安装版的 `LyricsAdapter.exe` 均支持 `--check-runtime`，仅检测运行时，不下载或安装。退出码为 0 表示可用。升级 Windows App SDK 时需同步更新 [RuntimeDependency.cs](Setup/RuntimeDependency.cs) 中的版本、微软下载地址、文件大小和 SHA-256。
+
+在仓库根目录运行 `powershell.exe -NoProfile -File native/winui3/Tests/Setup/Verify.ps1` 可验证安装器在运行时已就绪、补装成功及补装失败时的处理。可用 `-Setup <安装器路径>` 指定其他构建，加上 `-Download` 会实际下载并校验微软文件和模拟损坏的副本，不执行安装。
+
+若旧版本还在运行，执行 `npm run winui:pack -- -PublishLabel glass` 可将输出改到 `.artifacts/publish-glass/`，避免覆盖旧文件。调试时使用 `-Configuration Debug` 保留调试支持。要临时查看流光，可运行以下命令。加上 `-Portrait` 可查看窄屏布局。
 
 ```powershell
 .\native\winui3\Build.ps1 -Run -Preview -Focus -Flow
@@ -50,7 +55,7 @@ npm ci
 
 [Installer.ps1](Installer.ps1) 将与 SDK 同版本的 vpk 放入本地 `.artifacts`，只打包 MSBuild 当次发布清单列出的文件。版本来自仓库根目录的 `package.json`。本地可传入 `-PreviousPackage <前一版本的完整 nupkg>` 和 `-ReleaseNotes <说明.md>`。构建命令仅生成文件，不会创建 Release。
 
-[本地打包脚本](../../scripts/buildWindowsRelease.ps1) 先调用 [Release.ps1](Release.ps1) 生成原生安装器、便携 7z、`releases.win.json`、完整包和可用的差分包，再打包 Windows x64 Electron 过渡版。首个原生版本提供完整包。后续版本优先下载符合通道条件并带 GitHub SHA-256 摘要的旧完整包作为差分基准，客户端无法使用差分时退回完整包。
+[本地打包脚本](../../scripts/buildWindowsRelease.ps1) 先调用 [Release.ps1](Release.ps1) 生成原生安装器、`releases.win.json`、完整包和可用的差分包，再打包 Windows x64 Electron 过渡版。首个原生版本提供完整包。后续版本优先下载符合通道条件并带 GitHub SHA-256 摘要的旧完整包作为差分基准，客户端无法使用差分时退回完整包。
 
 在 Mac 运行 `npm run release:build` 会触发 [Verify Windows](../../.github/workflows/verify-windows.yml)，完成后由 Mac 自动下载和校验同一提交的两份 Windows 产物。也可以手动触发。
 
@@ -75,7 +80,7 @@ npm ci
 
 WebDAV、Google Drive 和在线插件播放时会检查文件头。支持分段读取时可跳过音频正文，读取文件尾部的元数据。远程元数据块上限为 8 MiB。若服务器忽略首次分段请求，播放器会先写入临时文件再播放，上限为 512 MiB，关闭音源时释放。受保护的 Apple Music 订阅缓存不在支持范围内。
 
-本地发布使用未签名 Windows 包。仅限独立的 GitHub 托管验证任务可同时配置 `WIN_SIGN_PFX`（Base64 编码的 PFX）和 `WIN_SIGN_PASSWORD`，由临时 Windows 构建机导入证书并使用 [Velopack 的 Windows 签名选项](https://docs.velopack.io/packaging/signing)。只设置其中一项会中止打包。两项均为空时生成未签名的原生安装器和更新包，Windows 可能显示未知发布者。便携压缩包直接取自发布目录。
+本地发布使用未签名 Windows 包。仅限独立的 GitHub 托管验证任务可同时配置 `WIN_SIGN_PFX`（Base64 编码的 PFX）和 `WIN_SIGN_PASSWORD`，由临时 Windows 构建机导入证书并使用 [Velopack 的 Windows 签名选项](https://docs.velopack.io/packaging/signing)。只设置其中一项会中止打包。两项均为空时生成未签名的原生安装器和更新包，Windows 可能显示未知发布者。
 
 ## 操作
 
@@ -162,7 +167,7 @@ WebDAV、Google Drive 和在线插件播放时会检查文件头。支持分段�
 | 播放、系统媒体键 | Windows.Media.Playback.MediaPlayer + MediaSource | 优先用[自动 SMTC 集成](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/system-media-transport-controls)，避免重复会话。先验证本地 MP3/FLAC，再验证 WebDAV 和在线源的请求头、Range、跳播及换址续播。用 [IRandomAccessStream](https://learn.microsoft.com/en-us/uwp/api/windows.media.core.mediasource.createfromstream) 适配需自行管理请求的源。 |
 | 标签 | [ATL](https://github.com/Zeugma440/atldotnet) 先做只读评估 | 对照[现有逐字标签处理](../../electron/services/metadata/wordLyricsTagService.ts)，验证 MP3 TXXX、FLAC 自定义 QRC/YRC、封面和未知字段。验证前保留原有写入路径。 |
 | 插件、任务栏 | 按需启动独立 Node 进程，复用 [PluginGuest](../../electron/plugin-host/pluginGuest.ts)；保留 [Win32 任务栏宿主](../windows-taskbar-host/win32/Main.cpp) | 适配插件传输、取消和凭据回写。普通本地播放不依赖 Node。按[现有协议](../../electron/native/windowsTaskbarHost.ts)推送任务栏状态并接收控制指令。 |
-| 部署 | [.NET 10 LTS](https://dotnet.microsoft.com/en-us/platform/support/policy)、[Windows App SDK 自包含部署](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps) 和 [Velopack](https://docs.velopack.io/integrating/overview) | x64 安装版自带运行时。精简便携版复用系统 Windows App Runtime。 |
+| 部署 | [.NET 10 LTS](https://dotnet.microsoft.com/en-us/platform/support/policy)、[Windows App SDK 部署](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/deploy-overview) 和 [Velopack](https://docs.velopack.io/integrating/overview) | x64 安装版自带 .NET，复用系统 Windows App Runtime，缺少时由安装器补装。 |
 
 ## 歌词与流光
 

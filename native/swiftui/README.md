@@ -16,7 +16,7 @@ xcrun swift run                  # 或直接从 SwiftPM 运行
 
 可以用 Xcode 打开 `Package.swift`。从 Git 检出时，SwiftPM 按 `Package.resolved` 获取 GRDB.swift、MelismaKit 和 Sparkle。应用内的 `CorrespondingSource.zip` 包含 GRDB.swift 和 MelismaKit 的源码及资源，用它离线构建时会跳过 Sparkle。
 
-本地打包默认使用临时签名，不安装、不公证、不发布。仓库的 [macOS 发布流程](../../scripts/buildMacRelease.sh) 面向 Apple Silicon。启用签名的发布构建还会生成应用内更新所需的文件。
+本地打包默认使用临时签名，不安装、不公证、不发布。仓库的 [macOS 发布流程](../../scripts/buildMacRelease.sh) 面向 Apple Silicon。手动安装只需下载 DMG。签名构建保留 Sparkle 与旧版 Electron 共同使用的应用 ZIP，以及自动升级所需的迁移和恢复 ZIP。
 
 在 macOS 26 或以上、使用对应 SDK 和 Swift 6.2 或以上构建时，播放栏、音量浮层、搜索、设置和歌单切换器使用 AppKit 的 `NSGlassEffectView`。较早的系统使用常规材质。开启系统「降低透明度」后使用不透明底色。
 

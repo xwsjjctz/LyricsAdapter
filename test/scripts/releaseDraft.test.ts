@@ -44,7 +44,6 @@ async function fixture() {
   const sha512 = createHash('sha512').update('exe').digest('base64');
   fs.writeFileSync(path.join(release, 'latest.yml'), JSON.stringify({ version, files: [{ url: exe, sha512 }] }));
   fs.writeFileSync(path.join(installer, 'LyricsAdapter-win-x64-Setup.exe'), 'setup');
-  fs.writeFileSync(path.join(workspace, 'desktop/LyricsAdapter-win-x64.7z'), 'archive');
   const Assets = ['Full', 'Delta'].map(Type => {
     const FileName = `LyricsAdapter.Desktop-${version}-${Type.toLowerCase()}.nupkg`;
     fs.writeFileSync(path.join(installer, FileName), Type);
@@ -79,7 +78,7 @@ async function fixture() {
     if (url.endsWith('/releases/42')) {
       if (opts.method === 'PATCH') {
         expect(opts.body).toEqual({ draft: false, target_commitish: sha, tag_name: tag, prerelease });
-        expect(draft.assets).toHaveLength(16);
+        expect(draft.assets).toHaveLength(15);
         draft.draft = false;
       }
       return draft;
@@ -113,7 +112,8 @@ describe('local dual-platform release', () => {
     await expect(combine(ref, f.workspace, archive, undefined, f.key)).rejects.toThrow('already exists');
     await publishLocal(f.api, ref, output, f.key);
     expect(f.draft.draft).toBe(false);
-    expect(f.draft.assets).toHaveLength(16);
+    expect(f.draft.assets).toHaveLength(15);
+    expect(f.draft.assets.some(file => file.name.endsWith('.7z'))).toBe(false);
     expect(f.draft.assets.some(file => file.name === 'windows-release.json')).toBe(false);
   });
 
@@ -186,8 +186,8 @@ describe('local dual-platform release', () => {
     expect(f.draft.assets).toHaveLength(0);
     await publishLocal(f.api, ref, output, f.key);
     expect(f.draft.draft).toBe(false);
-    expect(f.draft.assets).toHaveLength(16);
-    fs.appendFileSync(path.join(output, 'desktop/LyricsAdapter-win-x64.7z'), 'bad');
+    expect(f.draft.assets).toHaveLength(15);
+    fs.appendFileSync(path.join(output, 'desktop/installer/LyricsAdapter-win-x64-Setup.exe'), 'bad');
     await expect(prepare(ref, f.workspace, builders)).rejects.toThrow('changed');
   });
 

@@ -153,7 +153,7 @@ async function inspect(api, sha, id, downloadDir, expectedDigest, key, windows) 
 
 const exe = 'release/LyricsAdapter-Setup-' + version + '.exe';
 const feed = 'desktop/installer/releases.win.json';
-const windowsInstallers = [exe, exe + '.blockmap', 'release/latest.yml', 'desktop/LyricsAdapter-win-x64.7z',
+const windowsInstallers = [exe, exe + '.blockmap', 'release/latest.yml',
   'desktop/installer/LyricsAdapter-win-x64-Setup.exe', feed];
 const packagePath = type => `desktop/installer/LyricsAdapter.Desktop-${version}-${type.toLowerCase()}.nupkg`;
 const windowsPaths = [...windowsInstallers, packagePath('Full'), packagePath('Delta')];
