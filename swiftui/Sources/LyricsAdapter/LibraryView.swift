@@ -42,6 +42,9 @@ struct LibraryView: View {
         let requested = BrowserPage(route: player.browser, list: player.preferences.list)
         let colors = LibraryColors(dark: scheme == .dark)
         let layoutSize = wallResize?.target ?? hiddenTarget ?? size
+        // The preference changes one update before onChange installs the swap.
+        // Keep the outgoing button's own inset until its fade has finished.
+        let settled = swap == nil && (displayed?.list ?? requested.list) == requested.list
         // The outgoing scroller stays in its original position only until the
         // shared artwork has landed. Wall is always the upper layer.
         let pages = swap.map { $0.animate ? [$0.from, $0.to] : [$0.to] } ?? [displayed ?? requested]
@@ -58,8 +61,19 @@ struct LibraryView: View {
                     .transition(.identity)
             }
             if wallResize == nil {
-                LocateCurrentButton(page: requested, viewport: viewport(requested), layout: LibraryListLayout(window: size))
-                    .zIndex(2)
+                ZStack(alignment: .bottomTrailing) {
+                    if settled {
+                        LocateCurrentButton(page: requested, viewport: viewport(requested),
+                                            layout: LibraryListLayout(window: size))
+                            .id(requested.list)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: settled)
+                .allowsHitTesting(settled)
+                .accessibilityHidden(!settled)
+                .zIndex(2)
             }
         }
         .frame(width: size.width, height: size.height)

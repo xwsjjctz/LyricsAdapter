@@ -54,7 +54,7 @@ internal sealed partial class Scene
     public bool DraggingThumb;
     private Fade locateFade, selectionLift, scrollFade;
     private Rect locateBox;
-    private bool canLocate;
+    private bool canLocate, locateForList;
 
     // Retarget from the last painted value, including a reversal in the
     // middle of a scroll. Never derive opacity from the frame count.
@@ -80,7 +80,8 @@ internal sealed partial class Scene
 
     public bool LocateHit(Point p)
     {
-        if (Focus.Open || locateFade.Value <= .01f || !locateBox.Contains(p)) return false;
+        if (flight != null || locateForList != P.List || Focus.Open ||
+            locateFade.Value <= .01f || !locateBox.Contains(p)) return false;
         // The same scaled cubic corner as the continuous glass contour.
         double radius = CornerExtent(locateBox, locateBox.W() * (12f / 38));
         double x = Max(0, Abs(p.X - locateBox.MidX()) - locateBox.Width * .5 + radius) / radius;
@@ -281,13 +282,17 @@ internal sealed partial class Scene
         var shelf = library.View;
         bool onscreen = library.Active == shelf && songs.Any(x => (P.List ? Visible[x.Index].Id == Track?.Id : x.Index == wall.Active)
             && x.Area.Bottom >= (P.List ? ListClipTop : 0) && x.Area.Top <= l.Height - (Selecting ? 144 : 86));
-        canLocate = Track != null && !onscreen && flight == null && !Focus.Open;
+        // An interrupted flight can finish before the old button has faded.
+        // Only switch between the wall and duration-column insets at zero opacity.
+        bool waitForFade = !Reduced && locateForList != P.List && locateFade.Value > 0;
+        canLocate = Track != null && !onscreen && flight == null && !Focus.Open && !waitForFade;
+        if (canLocate) locateForList = P.List;
         bool moving = locateFade.Update(canLocate, now, Reduced);
         moving |= selectionLift.Update(Selecting, now, Reduced);
         double side = 38 * (.9 + .1 * locateFade.Value);
         double center = !canLocate && locateBox.Width > 0 ? locateBox.MidX() : l.Width - (P.List ? l.LocateInset : 24) - 19;
         locateBox = Box(center, l.Height - 129 - selectionLift.Value * 58, side, side);
-        return moving;
+        return moving || waitForFade;
     }
     private void DrawLocate(CanvasDrawingSession ds, CanvasRenderTarget background)
     {
