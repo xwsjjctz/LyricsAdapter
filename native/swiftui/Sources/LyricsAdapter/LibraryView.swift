@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Native rewrite of the list, wall and batch interactions identified in NOTICES.md.
 import SwiftUI
+import Combine
 
 private extension Player {
     func activate(_ track: Track) {
@@ -20,7 +21,9 @@ struct LibraryView: View {
     @State private var wallViewport = LibraryViewport()
     @State private var displayed: BrowserPage?
     @State private var swap: Swap?
+    @State private var covers = LibraryCoverFrames()
     @State private var flight: LibraryFlight?
+    @State private var wallResize: WallResize?
     @State private var visible = false
     let size: CGSize
 
@@ -37,23 +40,34 @@ struct LibraryView: View {
     var body: some View {
         let requested = BrowserPage(route: player.browser, list: player.preferences.list)
         let colors = LibraryColors(dark: scheme == .dark)
+        let layoutSize = wallResize?.target ?? size
         // The outgoing scroller stays in its original position only until the
         // shared artwork has landed. Wall is always the upper layer.
         let pages = swap.map { $0.animate ? [$0.from, $0.to] : [$0.to] } ?? [displayed ?? requested]
         ZStack {
             ForEach(pages, id: \.self) { page in
-                layer(page, colors: colors)
+                layer(page, colors: colors, size: layoutSize)
+                    .frame(width: layoutSize.width, height: layoutSize.height)
+                    .scaleEffect(wallResize?.scale(in: size) ?? 1)
                     .opacity(swap?.animate == true && flight == nil && swap?.to == page ? 0 : 1)
                     .zIndex(page.list ? 0 : 1)
-                    .allowsHitTesting(page == requested)
+                    .allowsHitTesting(page == requested && wallResize == nil)
                     .accessibilityHidden(page != requested)
                     .transition(.identity)
             }
-            LocateCurrentButton(page: requested, viewport: viewport(requested), layout: LibraryListLayout(window: size))
-                .zIndex(2)
+            if wallResize == nil {
+                LocateCurrentButton(page: requested, viewport: viewport(requested), layout: LibraryListLayout(window: size))
+                    .zIndex(2)
+            }
         }
+        .frame(width: size.width, height: size.height)
+        .overlay { if let wallResize { ResizingWallCovers(resize: wallResize) } }
         .clipped()
         .coordinateSpace(name: "library")
+        .environment(\.measuringLibraryCovers, swap?.animate == true && flight == nil)
+        .onPreferenceChange(LibraryCoverFrames.self) { frames in
+            if swap?.animate == true && flight == nil { covers = frames }
+        }
         .environment(\.libraryFlight, flight)
         .environment(\.libraryColors, colors)
         .background { MelismaVisibility(visible: $visible).allowsHitTesting(false) }
@@ -67,7 +81,23 @@ struct LibraryView: View {
             swap = Swap(from: previous, to: next, anchor: anchor,
                         animate: visible && !reduceMotion && !player.focus)
         }
-        .onChange(of: size) { finish() }
+        .onReceive(NotificationCenter.default.publisher(for: WindowPreset.willResize)) { note in
+            guard !requested.list, visible, !reduceMotion, !player.focus, player.panel == nil,
+                  swap == nil, let target = note.object as? CGSize else { return }
+            if abs(target.width - size.width) < 1 { wallResize = nil; return }
+            wallResize = WallResize(target: target, songs: player.catalog.tracks(requested.route),
+                                    viewport: wallViewport, preferred: player.current?.id)
+        }
+        .onChange(of: size) {
+            if swap != nil { finish() }
+            if let target = wallResize?.target, abs(target.width - size.width) < 1 { wallResize = nil }
+        }
+        .task(id: wallResize?.id) {
+            // AppKit can clamp or interrupt a requested window frame.
+            guard let id = wallResize?.id else { return }
+            try? await Task.sleep(for: .milliseconds(700))
+            if !Task.isCancelled, wallResize?.id == id { wallResize = nil }
+        }
         .onChange(of: visible && !reduceMotion && !player.focus) { finish() }
         .onChange(of: player.panel) { if player.panel != nil { finish() } }
         .onChange(of: player.locateRequest) { finish() }
@@ -76,8 +106,10 @@ struct LibraryView: View {
     }
 
     private func finish() {
+        wallResize = nil
         swap = nil
         flight = nil
+        covers = LibraryCoverFrames()
     }
 
     @MainActor private func animate(_ change: Swap) async {
@@ -89,15 +121,36 @@ struct LibraryView: View {
             if let monitor { NSEvent.removeMonitor(monitor) }
             if swap?.id == change.id { finish() }
         }
-        // Allow the lazy stack to resolve scrollTo and measure the new pane.
-        try? await Task.sleep(for: .milliseconds(change.to.list ? 70 : 40))
-        guard !Task.isCancelled, change.animate, swap?.id == change.id else { return }
-        let list = change.to.list ? change.to : change.from
-        let wall = change.to.list ? change.from : change.to
-        let rows = listViewport.visible(player.catalog.tracks(list.route), list: true)
-        let tiles = wallViewport.visible(player.catalog.tracks(wall.route), list: false)
-        guard !tiles.isEmpty, !rows.isEmpty else { return }
-        let plan = LibraryFlight(wall: tiles, rows: rows, top: listViewport.frame.minY, toList: change.to.list)
+        guard change.animate else {
+            // Keep the incoming anchor alive until the scroller has appeared.
+            try? await Task.sleep(for: .milliseconds(change.to.list ? 70 : 40))
+            return
+        }
+        // A lazy stack can publish its first page before scrollTo resolves.
+        // Wait for the shared song and stable bounds, with a bounded fallback
+        // for filtered lists where that song may not exist.
+        var frames = LibraryCoverFrames()
+        for _ in 0..<12 {
+            try? await Task.sleep(for: .milliseconds(16))
+            guard !Task.isCancelled, swap?.id == change.id else { return }
+            let next = covers.visible(wallFrame: wallViewport.frame, listFrame: listViewport.frame)
+            if next == frames, next.wall.contains(where: { $0.id == change.anchor }),
+               next.rows.contains(where: { $0.id == change.anchor }) { break }
+            frames = next
+        }
+        // Some lazy children may not publish preferences while hidden. Use
+        // the settled viewport for that side only, never replace measured art.
+        if frames.rows.isEmpty {
+            let list = change.to.list ? change.to : change.from
+            frames.rows = listViewport.visible(player.catalog.tracks(list.route), list: true)
+        }
+        if frames.wall.isEmpty {
+            let wall = change.to.list ? change.from : change.to
+            frames.wall = wallViewport.visible(player.catalog.tracks(wall.route), list: false)
+        }
+        guard !frames.wall.isEmpty, !frames.rows.isEmpty else { return }
+        let plan = LibraryFlight(wall: frames.wall, rows: frames.rows,
+                                 top: listViewport.frame.minY, toList: change.to.list)
         flight = plan
         try? await Task.sleep(for: .milliseconds(18))
         guard !Task.isCancelled, swap?.id == change.id else { return }
@@ -105,9 +158,9 @@ struct LibraryView: View {
         try? await Task.sleep(for: .seconds(plan.duration + 0.025))
     }
 
-    private func layer(_ page: BrowserPage, colors: LibraryColors) -> some View {
+    private func layer(_ page: BrowserPage, colors: LibraryColors, size: CGSize) -> some View {
         let layout = LibraryListLayout(window: size)
-        let songs = player.catalog.tracks(page.route)
+        let songs = wallResize?.songs ?? player.catalog.tracks(page.route)
         return HStack(spacing: 0) {
             if page.list && layout.landscape {
                 CollectionSidebar(layout: layout).libraryCue(.sidebar)
@@ -299,11 +352,19 @@ private struct TrackBrowser: View {
         let columns = WallBand.columns(for: size.width)
         let unit = size.width / CGFloat(columns)
         let bands = page.list ? [] : viewport.bands(songs.count, columns: columns)
-        func locate(_ animated: Bool) {
-            guard let index = songs.firstIndex(where: { $0.id == player.current?.id }) else { return }
-            let target = page.list ? index : bands.last(where: { $0.id <= index })?.id ?? 0
+        func locate(_ animated: Bool, onlyIfOutside: Bool = false) {
+            guard let id = player.current?.id, let index = viewport.index(of: id, in: songs) else { return }
+            let metrics = viewport.metrics
+            let tile = page.list ? nil : WallBand.bounds(of: index, in: bands, unit: unit)
+            if onlyIfOutside, let tile, tile.overlaps(metrics.offset...(metrics.offset + metrics.height)) { return }
+            viewport.resizeAnchor = nil
             withAnimation(animated ? .smooth(duration: 0.4) : nil) {
-                scroll.scrollTo(id: target, anchor: .center)
+                if let tile {
+                    let height = metrics.height > 0 ? metrics.height : size.height
+                    scroll.scrollTo(y: max(0, (tile.lowerBound + tile.upperBound - height) / 2))
+                } else {
+                    scroll.scrollTo(id: index, anchor: .center)
+                }
             }
         }
         return ScrollView {
@@ -326,7 +387,7 @@ private struct TrackBrowser: View {
                                 let song = songs[band.id + index]
                                 entry(index: band.id + index) {
                                     Poster(track: song, columns: slot.w, rows: slot.h,
-                                           edge: CGFloat(max(slot.w, slot.h)) * unit)
+                                           edge: CGFloat(max(slot.w, slot.h)) * unit, viewport: viewport)
                                         .frame(width: CGFloat(slot.w) * unit, height: CGFloat(slot.h) * unit)
                                         .libraryCue(.poster(song.id))
                                 }
@@ -347,16 +408,31 @@ private struct TrackBrowser: View {
         .scrollIndicators(.never)
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("library")) }) { viewport.frame = $0 }
         .onScrollGeometryChange(for: LibraryViewport.Metrics.self) { geo in
-            .init(offset: max(0, geo.contentOffset.y), height: geo.containerSize.height, content: geo.contentSize.height)
-        } action: { _, position in
+            .init(offset: max(0, geo.contentOffset.y), width: geo.containerSize.width,
+                  height: geo.containerSize.height, content: geo.contentSize.height)
+        } action: { old, position in
             viewport.metrics = position
+            guard old.width > 0, old.height > 0, position.width > 0, position.height > 0,
+                  old.width != position.width || old.height != position.height else { return }
+            if let target = viewport.resizedOffset(from: old, to: position, songs: songs,
+                                                   list: page.list, preferred: player.current?.id),
+               abs(position.offset - target) > 0.5 {
+                withTransaction(Transaction(animation: nil)) { scroll.scrollTo(y: target) }
+            }
         }
-        .onScrollPhaseChange { _, phase in viewport.scrolling = phase != .idle }
+        .onScrollPhaseChange { _, phase in
+            viewport.scrolling = phase != .idle
+            if phase == .tracking || phase == .interacting || phase == .decelerating {
+                viewport.resizeAnchor = nil
+            }
+        }
         .overlay(alignment: .trailing) {
             if page.list { SongScrollThumb(state: viewport, scroll: $scroll) }
         }
         .onHover { viewport.hovered = $0 }
         .onAppear {
+            viewport.resizeAnchor = nil
+            viewport.clickedPoster = nil
             if let anchor, let index = songs.firstIndex(where: { $0.id == anchor }) {
                 if page.list { scroll.scrollTo(id: index, anchor: .top) }
                 else if let y = WallBand.top(of: index, in: bands, unit: unit) { scroll.scrollTo(y: y) }
@@ -369,9 +445,15 @@ private struct TrackBrowser: View {
         .onDisappear {
             if player.catalog.shelves.contains(page.route.shelf) { player.scrollOffsets[page] = viewport.metrics.offset }
         }
-        .onChange(of: player.current?.id) {
-            if player.active.shelf == page.route.shelf { locate(true) }
+        .onChange(of: player.current?.id) { _, id in
+            viewport.resizeAnchor = nil
+            defer { viewport.clickedPoster = nil }
+            // A click already names an on-screen tile, even if the same
+            // track also appears in a different band of a legacy playlist.
+            if !page.list, let id, viewport.clickedPoster == id { return }
+            if player.active.shelf == page.route.shelf { locate(true, onlyIfOutside: true) }
         }
+        .onChange(of: songs.count) { viewport.resizeAnchor = nil }
         .onChange(of: player.locateRequest) { locate(true) }
     }
 
@@ -441,8 +523,7 @@ private struct TrackRow: View {
         return Button { player.activate(song) } label: {
             HStack(spacing: layout.columnGap) {
                 HStack(spacing: LibraryListLayout.coverGap) {
-                    Cover(track: song, pixels: 128)
-                        .frame(width: LibraryListLayout.cover, height: LibraryListLayout.cover)
+                    ListThumbnail(track: song)
                         .overlay { if current { NowPlayingBars() } }
                         .clipShape(shape)
                         .libraryCue(.thumbnail(song.id))
@@ -481,6 +562,25 @@ private struct TrackRow: View {
             }
         }
         .onHover { hovered = $0 }
+    }
+}
+
+// A fixed row needs neither a geometry reader nor a second artwork task
+// when scrolling back over a cached thumbnail or a decoded wall poster.
+private struct ListThumbnail: View {
+    let track: Track
+
+    var body: some View {
+        Color.clear.frame(width: LibraryListLayout.cover, height: LibraryListLayout.cover)
+            .overlay {
+                if let image = Artwork.shared.cached(track, pixels: 128)
+                    ?? Artwork.shared.cached(track, pixels: 512)
+                    ?? Artwork.shared.cached(track, pixels: 896) {
+                    Image(decorative: image, scale: 1).resizable().scaledToFill()
+                } else {
+                    Cover(track: track, pixels: 128)
+                }
+            }
     }
 }
 
@@ -579,6 +679,7 @@ private struct Poster: View {
     let columns: Int
     let rows: Int
     let edge: CGFloat
+    let viewport: LibraryViewport
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -587,6 +688,9 @@ private struct Poster: View {
         let detail = columns > 2 || rows > 2 || selected || hovering
         return Button {
             player.activate(track)
+            if !player.selecting, !selected, player.current?.id == track.id {
+                viewport.clickedPoster = track.id
+            }
         } label: {
             Cover(track: track, pixels: edge * displayScale <= 512 ? 512 : 896, poster: true)
                 .scaleEffect(hovering ? 1.04 : 1)
@@ -638,58 +742,63 @@ private struct PulseRing: View {
     }
 }
 
-// Isolated so reading live scroll metrics only re-evaluates this button.
+// Resolve the song outside the view observing the scroll offset. A playlist
+// lookup can materialize the entire filtered track array.
 private struct LocateCurrentButton: View {
     @Environment(Player.self) private var player
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let page: BrowserPage
     let viewport: LibraryViewport
     let layout: LibraryListLayout
-    private var width: CGFloat { layout.window.width }
 
-    private var shouldShow: Bool {
-        guard let current = player.current else { return false }
-        if player.browser != player.active { return true }
+    private func bounds(of id: Track.ID) -> ClosedRange<CGFloat>? {
+        guard page.route == player.active else { return nil }
         let songs = player.catalog.tracks(page.route)
-        guard let index = songs.firstIndex(where: { $0.id == current.id }) else { return true }
-        let metrics = viewport.metrics
-        guard metrics.height > 0 else { return false }
-
-        let itemTop: CGFloat
-        let itemBottom: CGFloat
+        guard let index = viewport.index(of: id, in: songs) else { return nil }
         if page.list {
-            itemTop = CGFloat(index) * LibraryListLayout.rowHeight
-            itemBottom = itemTop + LibraryListLayout.rowHeight
-        } else {
-            let columns = WallBand.columns(for: width)
-            let unit = width / CGFloat(columns)
-            let bands = viewport.bands(songs.count, columns: columns)
-            var y = 0
-            var bounds: (CGFloat, CGFloat)?
-            for band in bands {
-                let local = index - band.id
-                if band.slots.indices.contains(local) {
-                    let slot = band.slots[local]
-                    let top = CGFloat(y + slot.y) * unit
-                    bounds = (top, top + CGFloat(slot.h) * unit)
-                    break
-                }
-                y += band.height
-            }
-            guard let bounds else { return true }
-            itemTop = bounds.0
-            itemBottom = bounds.1
+            let top = CGFloat(index) * LibraryListLayout.rowHeight
+            return top...(top + LibraryListLayout.rowHeight)
         }
-
-        let bottomObstruction: CGFloat = player.selecting ? 144 : 86
-        let visibleTop = metrics.offset
-        let visibleBottom = metrics.offset + max(0, metrics.height - bottomObstruction)
-        let isVisible = itemBottom >= visibleTop && itemTop <= visibleBottom
-        return !isVisible
+        let width = layout.window.width
+        let columns = WallBand.columns(for: width)
+        let unit = width / CGFloat(columns)
+        return WallBand.bounds(of: index, in: viewport.bands(songs.count, columns: columns), unit: unit)
     }
 
     var body: some View {
-        let show = shouldShow
+        if let current = player.current {
+            LocateVisibility(viewport: viewport, item: bounds(of: current.id),
+                             inset: page.list ? layout.locateInset(banner: page.route.filter.grouping == .all) : 24)
+        }
+    }
+}
+
+private struct LocateVisibility: View {
+    @Environment(Player.self) private var player
+    let viewport: LibraryViewport
+    let item: ClosedRange<CGFloat>?
+    let inset: CGFloat
+
+    private var shouldShow: Bool {
+        guard let item else { return true }
+        let metrics = viewport.metrics
+        guard metrics.height > 0 else { return false }
+        let bottomObstruction: CGFloat = player.selecting ? 144 : 86
+        let bottom = metrics.offset + max(0, metrics.height - bottomObstruction)
+        return !item.overlaps(metrics.offset...bottom)
+    }
+
+    var body: some View {
+        LocateControl(show: shouldShow, inset: inset)
+    }
+}
+
+private struct LocateControl: View {
+    @Environment(Player.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let show: Bool
+    let inset: CGFloat
+
+    var body: some View {
         Group {
             if show {
                 Button {
@@ -709,7 +818,7 @@ private struct LocateCurrentButton: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .padding(.trailing, page.list ? layout.locateInset(banner: page.route.filter.grouping == .all) : 24)
+        .padding(.trailing, inset)
         .padding(.bottom, player.selecting ? 168 : 110)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: show)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: player.selecting)

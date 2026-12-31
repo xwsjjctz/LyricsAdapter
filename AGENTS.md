@@ -29,8 +29,10 @@ what you did not run and any remaining uncertainty.
 
 - The user requests them. Match the checks to the request.
 - Before opening a GitHub PR into `master` or starting the release workflow,
-  run `npm run check` and affected Electron specs where supported.
-  `npm run test:e2e:run -- <spec>` reuses the build from a successful check.
+  run `npm run check` on macOS or Windows. It builds and tests the local
+  native app. PR Check covers both SwiftUI and WinUI 3.
+  `npm test` runs only the local native suite. Run Electron or plugin
+  checks separately only when requested.
 
 When checks are authorized, cover IPC, preload, storage and native changes at the
 affected integration or platform boundary. Inspect UI changes visually.

@@ -23,14 +23,14 @@ internal sealed class WordSweep : IDisposable
     private readonly CanvasSolidColorBrush bright, dim;
     private readonly CanvasLinearGradientBrush sweep;
 
-    private WordSweep(ICanvasResourceCreator device, Ink[] ink, SweepSpan[] spans, float size, bool backing)
+    private WordSweep(ICanvasResourceCreator device, Ink[] ink, SweepSpan[] spans, float lineHeight, bool backing)
     {
         this.ink = ink;
         this.spans = spans;
         this.backing = backing;
         masks = Merge(spans.Select(s => new Interval(s.Start, s.End)));
         animated = Merge(masks.Concat(ink.Select(g => new Interval(g.Motion.First, g.Motion.Last))));
-        feather = size * 1.12f * .5f;
+        feather = lineHeight * .5f;
         bright = new(device, White(.96));
         dim = new(device, White(.384));
         sweep = new(device, bright.Color, dim.Color);
@@ -99,7 +99,7 @@ internal sealed class WordSweep : IDisposable
             start = stop;
         }
         if (spans.Count == 0) return null;
-        return new(device, ink, spans.ToArray(), size, line.Backing);
+        return new(device, ink, spans.ToArray(), layout.LineSpacing > 0 ? layout.LineSpacing : size * 1.2f, line.Backing);
     }
 
     private static Interval[] Merge(IEnumerable<Interval> spans)

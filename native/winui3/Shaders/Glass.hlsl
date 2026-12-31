@@ -80,7 +80,9 @@ D2D_PS_ENTRY(main)
     }
     float2 limit=Surface.xy-1;
     float3 body=D2DSampleInputAtPosition(0,clamp(ray,1,limit)).rgb;
-    float clarity=smoothstep(.12,.94,edge)*lerp(.74,.90,Optics.w);
+    // Fade clarity beyond the refracting lip without widening the bend.
+    float blendWidth=min(1.6*width,min(Bounds.z,Bounds.w));
+    float clarity=(1-smoothstep(0,blendWidth,inset))*lerp(.74,.90,Optics.w);
     float3 color=body;
     if (clarity>0)
     {

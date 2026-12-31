@@ -14,7 +14,8 @@ struct WallBand: Identifiable {
     }
     let id: Int  // first track index
     let slots: [Slot]
-    var height: Int { slots.map { $0.y + $0.h }.max() ?? 0 }
+    let top: Int
+    let height: Int
 
     private static let compact: [[Slot]] = [
         [], [.init(0,0,6,3)],
@@ -110,7 +111,9 @@ struct WallBand: Identifiable {
                 }
             }
             slots.sort { ($0.y, $0.x) < ($1.y, $1.x) }
-            bands.append(WallBand(id: start, slots: slots))
+            let top = bands.last.map { $0.top + $0.height } ?? 0
+            let height = slots.reduce(0) { max($0, $1.y + $1.h) }
+            bands.append(WallBand(id: start, slots: slots, top: top, height: height))
             start += slots.count
         }
         return bands

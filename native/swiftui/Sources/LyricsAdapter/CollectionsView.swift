@@ -94,7 +94,7 @@ struct CollectionHeading: View {
             if landscape { heading; Spacer(minLength: 0) }
             if !songs.isEmpty {
                 let covers = Array(songs.prefix(songs.count >= 4 ? 4 : 1))
-                CollectionArtwork(tracks: covers, landscape: landscape)
+                CollectionArtwork(tracks: covers, landscape: landscape, windowWidth: size.width)
                     .id(covers.map(\.id)).zIndex(1)
                     .frame(width: landscape && covers.count == 4 ? edge * 3.1 : edge, height: edge)
                     .padding(.trailing, landscape ? 6 : 0)

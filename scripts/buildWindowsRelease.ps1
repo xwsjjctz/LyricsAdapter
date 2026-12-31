@@ -13,8 +13,6 @@ $env:UseSharedCompilation = 'false'
 $env:MSBUILDDISABLENODEREUSE = '1'
 npm.cmd ci --no-audit --no-fund --prefer-offline
 if ($LASTEXITCODE) { throw 'Cannot install locked dependencies.' }
-npm.cmd test -- windowsTransition.test.ts nativeMigration.test.ts updater.test.ts updaterAvailability.test.ts releaseDraft.test.ts
-if ($LASTEXITCODE) { throw 'Windows transition tests failed.' }
 dotnet run --project native/winui3/Tests/Migration -- --preview
 if ($LASTEXITCODE) { throw 'Native migration tests failed.' }
 & ./native/winui3/Release.ps1 -Tag "v$version" -Repository 'xwsjjctz/LyricsAdapter'

@@ -36,7 +36,7 @@ internal sealed partial class LyricStage
         private Trajectory travel, approach;
         private float scale, opacity;
         private bool styling;
-        private (float Blur, bool Hover, bool Sweep, bool Reduced, int Time)? painted;
+        private (float Blur, bool Hover, bool Sweep, bool Reduced, int Time, float Before, float After)? painted;
 
         public RowVisual(CompositionHost host, ContainerVisual parent, Row row, float width, float side, float x)
         {
@@ -56,8 +56,7 @@ internal sealed partial class LyricStage
             text = new(host, group);
         }
 
-        public bool Contains(Point p, double time) => new Rect(left - side, Y(time) - row.Gap / 2,
-            width + 2 * side, row.Height + row.Gap).Contains(p);
+        public bool Contains(Point p, double time) => row.Area(left, Y(time), width, side).Contains(p);
         public double MovingUntil => travel.Start + travel.Motion.SettleTime;
         private Trajectory Current(double time) => time < travel.Start ? approach : travel;
         public float Y(double now) => Current(now).At(now).Y;
@@ -151,7 +150,7 @@ internal sealed partial class LyricStage
         public void Draw(float blur, bool hover, bool sweep, bool reduced, int ms, double now, bool jump)
         {
             if (fadingText != null && (jump || hover || now >= FadeEnd)) EndFade();
-            var key = (blur, hover, sweep, reduced, sweep ? ms : 0);
+            var key = (blur, hover, sweep, reduced, sweep ? ms : 0, hover ? row.Before : 0, hover ? row.After : 0);
             if (painted == key) return;
             bool leaving = painted is { Sweep: true } && !sweep;
             bool blend = !jump && !hover && painted is { } previous && !previous.Hover &&
@@ -219,7 +218,7 @@ internal sealed partial class LyricStage
 
         private void Paint(float blur, bool hover, bool sweep, bool reduced, int ms)
         {
-            float padX = Max(18, side), padY = Max(18, row.Gap / 2);
+            float padX = Max(18, side), padY = Max(18, Max(row.Before, row.After));
             // Only the sung glyphs change on each frame. Keep the translation
             // on the same spring but out of the high-frequency drawing region.
             if (sweep && !hover)
@@ -238,8 +237,7 @@ internal sealed partial class LyricStage
             subtitle?.Dispose(); subtitle = null;
             using var ds = text.Begin(new(-padX, -padY, width + padX * 2, row.Height + padY * 2));
             if (hover)
-                ds.FillRoundedRectangle(new Rect(-side, -row.Gap / 2, width + side * 2, row.Height + row.Gap),
-                    12, 12, White(.08));
+                ds.FillRoundedRectangle(row.Area(0, 0, width, side), 12, 12, White(.08));
             PaintLine(ds, row, width, 1, ms, sweep, reduced, blur);
         }
 

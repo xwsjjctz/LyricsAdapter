@@ -154,27 +154,46 @@ In **Settings → Shortcuts**, click a binding to change it. Press `Esc` to canc
 
 ## Development
 
+Run the following commands from the repository root with Node.js 24.19.0 or a later 24.x version. For both native clients, `:dev` builds and launches the app in Debug mode without Vite. After editing code, quit the app and rerun the command. By default, `:build` creates a Release build without launching the app.
+
 ### Native macOS
 
-Use macOS 15 or later with Swift 6.1 or later and matching Xcode command line tools. Run these commands from the repository root to build and open the app. For packaging alone, use `./Build.command --package-only`.
+Use macOS 15 or later with Swift 6.1 or later and matching Xcode command line tools.
 
 ```sh
-cd native/swiftui
-./Build.command
+npm run swift:dev
+npm run swift:build
 ```
 
-See the [SwiftUI build, data, and verification guide](native/swiftui/README.md).
+`swift:build` creates `native/swiftui/LyricsAdapter.app` for Apple Silicon. See the [SwiftUI build guide](native/swiftui/README.md).
+
+### Native Windows
+
+Use Windows x64 with the .NET 10 SDK, Windows SDK 10.0.26100.0 (including FXC), uv and MSVC x64 tools. Run `npm ci` before the first launch.
+
+```powershell
+npm run winui:dev
+npm run winui:build
+```
+
+`winui:build` writes files under `native/winui3/bin/x64/Release/` and prints the executable path. Run `npm run winui:build -- -Publish` for a self-contained portable build.
+
+Use `npm run winui:dev -- -Preview` to preview the UI without saving library or settings changes. See the [WinUI build guide](native/winui3/README.md) for more options.
 
 ### Electron
 
-Use Node.js 24.19.0 or a later 24.x version. The development app shares `~/.la` with an installed Electron copy. See [debugging and isolated data](docs/DEBUGGING.md) for ways to keep profiles separate.
+The development app shares `~/.la` with an installed Electron copy. See [debugging and isolated data](docs/DEBUGGING.md) for ways to keep profiles separate.
 
 ```sh
 npm ci
 npm run electron:dev
 ```
 
-`npm run check` runs checks, tests, and builds for the Electron app. See the [contributing guide](CONTRIBUTING.md).
+Use `npm run check:electron` to check, test and build the Electron app, or `npm run test:electron` for Vitest alone.
+
+### Native checks and tests
+
+`npm run check` builds and tests the native app for your platform. `npm test` runs only the native suite. macOS runs SwiftUI and Windows runs WinUI 3. PR checks cover both. See the [contributing guide](CONTRIBUTING.md).
 
 ## License and credits
 

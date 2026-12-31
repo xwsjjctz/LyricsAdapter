@@ -4,6 +4,8 @@ import AppKit
 enum WindowPreset {
     case landscape, portrait
 
+    static let willResize = Notification.Name("LyricsAdapter.windowPresetWillResize")
+
     static func toggled(from size: CGSize) -> Self {
         size.width <= size.height ? .landscape : .portrait
     }
@@ -52,6 +54,9 @@ enum WindowPreset {
         guard let screen = window.screen ?? NSScreen.main else { return }
         let target = frame(from: window.frame, in: screen.visibleFrame)
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animate, target.width != window.frame.width {
+            NotificationCenter.default.post(name: Self.willResize, object: target.size)
+        }
         window.setFrame(target, display: true, animate: animate)
     }
 }

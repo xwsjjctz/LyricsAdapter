@@ -16,10 +16,10 @@ struct SleevePose {
              fan: fan + (end.fan - fan) * t)
     }
 
-    func corners(_ index: Int, count: Int) -> RectangleCornerRadii {
+    func corners(_ index: Int, count: Int, scale: CGFloat = 1) -> RectangleCornerRadii {
         func radius(_ corner: Int) -> CGFloat {
-            guard count == 4 else { return 12 }
-            return 8 * fan + (index == corner ? 12 * (1 - fan) : 0)
+            guard count == 4 else { return 12 / scale }
+            return (8 * fan + (index == corner ? 12 * (1 - fan) : 0)) / scale
         }
         return .init(topLeading: radius(0), bottomLeading: radius(2), bottomTrailing: radius(3), topTrailing: radius(1))
     }
@@ -49,63 +49,81 @@ struct SleeveSlot: Equatable {
     }
 }
 
+extension SleeveSlot {
+    // When a preset shrinks the window, the old fan can be completely
+    // outside the new viewport. Keep the whole group together at its edge.
+    func fitted(to width: CGFloat) -> Self {
+        let x = min(rect.minX, max(0, width - rect.width - LibraryListLayout.gutter))
+        return Self(rect: rect.offsetBy(dx: x - rect.minX, dy: 0), landscape: landscape)
+    }
+}
+
 struct CollectionArtwork: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var phase
     let tracks: [Track]
     let landscape: Bool
-    @State private var flight: Flight?
-
-    private struct Flight {
-        let start: TimeInterval
-        let poses: [SleevePose]
-        func sample(_ index: Int, to target: SleevePose) -> SleevePose {
-            let elapsed = ProcessInfo.processInfo.systemUptime - start
-            let t = FocusFrame.curve(min(1, max(0, elapsed / 0.56)), 0.35, 0, 0.15, 1)
-            return poses[index].towards(target, fraction: t)
-        }
-    }
+    let windowWidth: CGFloat
+    @State private var lastFan: SleeveSlot?
+    @State private var lastGrid: SleeveSlot?
 
     var body: some View {
         GeometryReader { proxy in
             let slot = SleeveSlot(rect: proxy.frame(in: .named("library")), landscape: landscape)
-            let targets = slot.poses(count: tracks.count)
-            TimelineView(.animation(paused: flight == nil)) { _ in
-                ZStack(alignment: .topLeading) {
-                    ForEach(tracks.indices, id: \.self) { i in
-                        let pose = flight?.sample(i, to: targets[i]) ?? targets[i]
-                        let shape = UnevenRoundedRectangle(cornerRadii: pose.corners(i, count: tracks.count), style: .continuous)
-                        Cover(track: tracks[i], pixels: tracks.count == 4 ? 256 : 512)
-                            .frame(width: pose.edge, height: pose.edge)
-                            .clipShape(shape)
-                            .overlay(shape.strokeBorder(.white.opacity(0.15 * pose.fan)))
-                            .shadow(color: .black.opacity(0.25 * pose.fan), radius: 7, y: 5)
-                            .rotationEffect(.degrees(pose.angle))
-                            .libraryCue(.sleeve(i, pose.edge))
-                            .position(x: pose.center.x - slot.rect.minX, y: pose.center.y - slot.rect.minY)
-                    }
+            let fan = landscape ? slot : lastFan?.fitted(to: windowWidth) ?? slot
+            let grid = landscape ? lastGrid?.fitted(to: windowWidth) ?? slot : slot
+            let spread = fan.poses(count: tracks.count)
+            let square = grid.poses(count: tracks.count)
+            let motion = reduced || phase == .background ? nil : Animation.timingCurve(0.35, 0, 0.15, 1, duration: 0.56)
+            ZStack(alignment: .topLeading) {
+                ForEach(tracks.indices, id: \.self) { i in
+                    Cover(track: tracks[i], pixels: tracks.count == 4 ? 256 : 512)
+                        .modifier(SleeveMotion(grid: square[i], fan: spread[i], origin: slot.rect.origin,
+                                               index: i, count: tracks.count, progress: landscape ? 1 : 0))
+                        .animation(motion, value: landscape)
                 }
-                .frame(width: slot.rect.width, height: slot.rect.height)
-                .shadow(color: .black.opacity(!landscape && flight == nil ? 0.3 : 0), radius: 15, y: 10)
             }
-            .onChange(of: slot) { old, next in
-                guard old.landscape != next.landscape, !old.rect.isEmpty, !reduced, phase != .background else { return }
-                // Reversing a live resize starts at the painted poses, not the
-                // previous destinations. Other resizes only change the targets.
-                var poses = old.poses(count: tracks.count)
-                if let flight {
-                    for i in poses.indices { poses[i] = flight.sample(i, to: poses[i]) }
-                }
-                flight = Flight(start: ProcessInfo.processInfo.systemUptime, poses: poses)
+            .frame(width: slot.rect.width, height: slot.rect.height)
+            .animation(motion) { view in
+                view.shadow(color: .black.opacity(landscape ? 0 : 0.3), radius: 15, y: 10)
+            }
+            .onChange(of: slot, initial: true) { _, next in
+                guard !next.rect.isEmpty else { return }
+                if next.landscape { lastFan = next } else { lastGrid = next }
             }
         }
         .allowsHitTesting(false)
-        .onChange(of: reduced || phase == .background) { flight = nil }
-        .task(id: flight?.start) {
-            guard flight != nil else { return }
-            try? await Task.sleep(for: .milliseconds(560))
-            if !Task.isCancelled { flight = nil }
-        }
+    }
+}
+
+// Animate only the fan fraction. A resize can move the destination without
+// restarting the clock, and a reversal continues from the presentation value.
+private struct SleeveMotion: ViewModifier, Animatable {
+    let grid: SleevePose
+    let fan: SleevePose
+    let origin: CGPoint
+    let index: Int
+    let count: Int
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let pose = grid.towards(fan, fraction: progress)
+        // Keep the decoded image and its layout fixed throughout the flight.
+        let edge: CGFloat = count == 4 ? 128 : 256
+        let scale = max(0.001, pose.edge / edge)
+        let shape = UnevenRoundedRectangle(cornerRadii: pose.corners(index, count: count, scale: scale), style: .continuous)
+        content.frame(width: edge, height: edge)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.15 * pose.fan), lineWidth: 1 / scale))
+            .scaleEffect(scale)
+            .shadow(color: .black.opacity(0.25 * pose.fan), radius: 7, y: 5)
+            .rotationEffect(.degrees(pose.angle))
+            .libraryCue(.sleeve(index, pose.edge))
+            .position(x: pose.center.x - origin.x, y: pose.center.y - origin.y)
     }
 }
 

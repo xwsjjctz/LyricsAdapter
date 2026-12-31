@@ -271,7 +271,8 @@ struct Cover: View {
             // Never carry an old portrait across a metadata change. A
             // same-track wall or control thumbnail can bridge the full decode.
             let displayed = painted?.id == track.id ? painted?.image : nil
-            if let artwork = displayed ?? Artwork.shared.cached(track, pixels: pixels)
+            let larger = poster && pixels == 512 ? Artwork.shared.cached(track, pixels: 896) : nil
+            if let artwork = displayed ?? larger ?? Artwork.shared.cached(track, pixels: pixels)
                 ?? Artwork.shared.cached(track, pixels: 512) ?? Artwork.shared.cached(track, pixels: 128) {
                 let image = Image(decorative: artwork, scale: 1).resizable().scaledToFill()
                 if poster {
@@ -285,6 +286,10 @@ struct Cover: View {
         }
         .clipped()
         .task(id: "\(pixels):\(track.artworkID)") {
+            if poster, pixels == 512, let larger = Artwork.shared.cached(track, pixels: 896) {
+                painted = (track.id, larger)
+                return
+            }
             guard let next = await Artwork.shared.image(for: track, pixels: pixels), !Task.isCancelled else { return }
             painted = (track.id, next)
         }

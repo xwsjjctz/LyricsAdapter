@@ -154,27 +154,46 @@ Electron 版支持在专注模式中使用歌词翻译插件。配置支持的�
 
 ## 开发
 
+使用 Node.js 24.19.0 或更新的 24.x 版本，在仓库根目录运行以下命令。原生客户端的 `:dev` 命令编译并启动 Debug 版，无需 Vite。修改代码后，退出应用并重新运行命令。`:build` 命令默认构建 Release 版，不启动应用。
+
 ### macOS 原生版
 
-需要 macOS 15 或以上、Swift 6.1 或以上及对应的 Xcode 命令行工具。从仓库根目录运行下列命令即可构建并打开应用。仅打包时使用 `./Build.command --package-only`。
+需要 macOS 15 或以上、Swift 6.1 或以上及对应的 Xcode 命令行工具。
 
 ```sh
-cd native/swiftui
-./Build.command
+npm run swift:dev
+npm run swift:build
 ```
 
-详见 [SwiftUI 构建、数据与验证说明](native/swiftui/README.md)。
+`swift:build` 生成适用于 Apple Silicon 的 `native/swiftui/LyricsAdapter.app`。详见 [SwiftUI 构建说明](native/swiftui/README.md)。
+
+### Windows 原生版
+
+需要 Windows x64、.NET 10 SDK、Windows SDK 10.0.26100.0（含 FXC）、uv 和 MSVC x64 工具。首次运行前用 `npm ci` 安装依赖。
+
+```powershell
+npm run winui:dev
+npm run winui:build
+```
+
+`winui:build` 将文件输出到 `native/winui3/bin/x64/Release/` 下，并打印可执行文件路径。使用 `npm run winui:build -- -Publish` 可生成自包含的便携版。
+
+使用 `npm run winui:dev -- -Preview` 可预览界面，不保存曲库和设置。更多参数见 [WinUI 构建说明](native/winui3/README.md)。
 
 ### Electron 版
 
-使用 Node.js 24.19.0 或更新的 24.x 版本。开发版与已安装的 Electron 版共用 `~/.la`，隔离数据的方法见[调试说明](docs/DEBUGGING.md)。
+开发版与已安装的 Electron 版共用 `~/.la`，隔离数据的方法见[调试说明](docs/DEBUGGING.md)。
 
 ```sh
 npm ci
 npm run electron:dev
 ```
 
-`npm run check` 会检查、测试和构建 Electron 主应用。另见[贡献指南](CONTRIBUTING.md)。
+用 `npm run check:electron` 检查、测试和构建 Electron 主应用，或用 `npm run test:electron` 单独运行 Vitest。
+
+### 原生检查与测试
+
+`npm run check` 构建并测试当前平台的原生应用，`npm test` 只运行原生测试。macOS 运行 SwiftUI，Windows 运行 WinUI 3。PR 自动覆盖两个平台。另见[贡献指南](CONTRIBUTING.md)。
 
 ## 许可与致谢
 

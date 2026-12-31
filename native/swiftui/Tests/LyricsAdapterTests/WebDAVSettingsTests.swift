@@ -40,7 +40,9 @@ final class WebDAVSettingsTests: XCTestCase {
         await form.operation?.value
         XCTAssertTrue(results.isEmpty)
         XCTAssertNil(store.saved)
-        XCTAssertEqual(form.message, WebDAVError.http(403).localizedDescription)
+        XCTAssertEqual(form.statusMessage(for: .zhHans), WebDAVError.http(403).localizedDescription)
+        XCTAssertEqual(form.statusMessage(for: .en), "Authentication failed or access denied. Check your username and password.")
+        XCTAssertEqual(form.message, L10n.string("cloud.webdav.error.auth"))
         XCTAssertTrue(form.hasDraft)
 
         store.locked = true

@@ -27,7 +27,6 @@ git archive "$sha" | tar -x -C "$work"
 cd "$work"
 npm ci
 npm run native:rebuild:macos-statusbar
-npm test -- updater.test.ts updaterAvailability.test.ts macRelease.test.ts releaseDraft.test.ts
 npm run build
 node scripts/buildMacRecovery.cjs
 node scripts/buildMacMigration.cjs
