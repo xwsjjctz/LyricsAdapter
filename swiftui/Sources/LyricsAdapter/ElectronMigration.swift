@@ -195,7 +195,7 @@ enum ElectronMigration {
             preferences.blur = min(80, max(40, blur))
         }
         if let fontSize = doubleSetting(settings["la_focus_lyrics_font_size"]) {
-            preferences.lyricSize = min(40, max(24, fontSize))
+            preferences.lyricSize = Preferences.clampedLyricSize(fontSize)
         }
         if let spacing = doubleSetting(settings["la_focus_lyric_line_spacing"]) {
             preferences.lineGap = min(60, max(10, spacing))

@@ -36,7 +36,7 @@
 
 横屏时封面与歌词分栏，竖屏时封面位于歌词上方。横竖切换以当前歌词保持跟随，手动浏览时尊重用户的临时滚动。点击某行按[歌词时钟](playback-flow.md#歌词时钟)跳播，歌词入场动效不影响音频时间。
 
-- macOS 的 [FocusView](../../swiftui/Sources/LyricsAdapter/FocusView.swift) 与 [FocusMotion](../../swiftui/Sources/LyricsAdapter/FocusMotion.swift) 协调布局。优先用 [MelismaFocus](../../swiftui/Sources/LyricsAdapter/MelismaFocus.swift)，无 Metal 或主动禁用时对照 [LyricViewport](../../swiftui/Sources/LyricsAdapter/LyricViewport.swift)。实验设置的动态流光独立于曲库布局。
+- macOS 的 [FocusView](../../swiftui/Sources/LyricsAdapter/FocusView.swift) 与 [FocusMotion](../../swiftui/Sources/LyricsAdapter/FocusMotion.swift) 协调布局。歌词字号默认 42，可调范围为 24 至 42，保留已保存的字号。优先用 [MelismaFocus](../../swiftui/Sources/LyricsAdapter/MelismaFocus.swift)，无 Metal 或主动禁用时对照 [LyricViewport](../../swiftui/Sources/LyricsAdapter/LyricViewport.swift)。实验设置的动态流光独立于曲库布局。
 - Windows 的 [RetainedScene](../../winui3/Rendering/Composition/RetainedScene.cs) 分层合成，[RenderScheduler](../../winui3/Rendering/Composition/RenderScheduler.cs) 按需唤醒。[LyricStage](../../winui3/Rendering/LyricStage.cs) 按整行排版。转场、窗口变化或合成不可用时还需核对整窗绘制路径。
 - 系统开启减少动态效果时，保留定位、选择和播放进度，减少悬停缩放、封面飞行和歌词弹性位移。高对比度及降低透明度要单独检查文字与控制条可读性。
 

@@ -26,11 +26,17 @@ enum PlayMode: String, Codable, CaseIterable {
 }
 
 struct Preferences: Codable {
+    static let lyricSizeRange = 24.0...42.0
+
+    static func clampedLyricSize(_ size: Double) -> Double {
+        min(lyricSizeRange.upperBound, max(lyricSizeRange.lowerBound, size))
+    }
+
     var volume = 0.5
     var muted = false
     var mode = PlayMode.order
     var list = false
-    var lyricSize = 36.0
+    var lyricSize = 42.0
     var lineGap = 30.0
     var blur = 80.0
     var blurLyrics = true
@@ -278,7 +284,7 @@ enum Panel {
                 catalog = Catalog(local: saved.local, playlists: saved.playlists ?? [])
                 preferences = saved.preferences
                 preferences.blur = min(80, max(40, preferences.blur))
-                preferences.lyricSize = min(40, max(24, preferences.lyricSize))
+                preferences.lyricSize = Preferences.clampedLyricSize(preferences.lyricSize)
                 preferences.lineGap = min(48, max(12, preferences.lineGap))
                 preferences.volume = min(1, max(0, preferences.volume))
                 L10n.currentLanguage = preferences.language ?? .system

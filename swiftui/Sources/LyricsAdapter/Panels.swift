@@ -191,7 +191,7 @@ private struct PlayerSettings: View {
                 if player.preferences.flowingBackdrop == false {
                     slider(tr("settings.focusMode.backdropBlur"), $player.preferences.blur, 40...80)
                 }
-                slider(tr("settings.focusMode.lyricSize"), $player.preferences.lyricSize, 24...40)
+                slider(tr("settings.focusMode.lyricSize"), $player.preferences.lyricSize, Preferences.lyricSizeRange)
                 slider(tr("settings.focusMode.lineGap"), $player.preferences.lineGap, 12...48)
             }
         }
