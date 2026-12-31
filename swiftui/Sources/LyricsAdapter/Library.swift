@@ -263,22 +263,24 @@ actor Artwork {
 struct Cover: View {
     let track: Track
     var pixels = 896
-    var poster = false
+    var posterSize: CGSize?
     @State private var painted: (id: Track.ID, image: CGImage)?
 
     var body: some View {
-        GeometryReader { geo in
+        Group {
             // Never carry an old portrait across a metadata change. A
             // same-track wall or control thumbnail can bridge the full decode.
             let displayed = painted?.id == track.id ? painted?.image : nil
-            let larger = poster && pixels == 512 ? Artwork.shared.cached(track, pixels: 896) : nil
+            let larger = posterSize != nil && pixels == 512 ? Artwork.shared.cached(track, pixels: 896) : nil
             if let artwork = displayed ?? larger ?? Artwork.shared.cached(track, pixels: pixels)
                 ?? Artwork.shared.cached(track, pixels: 512) ?? Artwork.shared.cached(track, pixels: 128) {
                 let image = Image(decorative: artwork, scale: 1).resizable().scaledToFill()
-                if poster {
-                    image.modifier(PosterCrop(id: track.id, box: geo.size, image: CGSize(width: artwork.width, height: artwork.height)))
+                if let posterSize {
+                    image.modifier(PosterCrop(id: track.id, box: posterSize, image: CGSize(width: artwork.width, height: artwork.height)))
                 } else {
-                    image.frame(width: geo.size.width, height: geo.size.height)
+                    GeometryReader { geo in
+                        image.frame(width: geo.size.width, height: geo.size.height)
+                    }
                 }
             } else {
                 Color(white: 0.12)
@@ -286,7 +288,7 @@ struct Cover: View {
         }
         .clipped()
         .task(id: "\(pixels):\(track.artworkID)") {
-            if poster, pixels == 512, let larger = Artwork.shared.cached(track, pixels: 896) {
+            if posterSize != nil, pixels == 512, let larger = Artwork.shared.cached(track, pixels: 896) {
                 painted = (track.id, larger)
                 return
             }

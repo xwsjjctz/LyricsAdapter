@@ -4,6 +4,14 @@ import AppKit
 import CoreImage
 import SwiftUI
 
+enum BackdropFade {
+    static let duration: TimeInterval = 1.5
+
+    static func progress(elapsed: TimeInterval) -> Double {
+        min(1, max(0, elapsed / duration))
+    }
+}
+
 struct FocusBackdrop: View {
     @Environment(Player.self) private var player
 
@@ -129,16 +137,16 @@ private struct ClassicBackdrop: View {
             paintedID = track.id
             began = ProcessInfo.processInfo.systemUptime
             guard fade else { return }
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(for: .seconds(BackdropFade.duration))
             if !Task.isCancelled { previous = nil }
         }
     }
 
     private var progress: Double {
-        min(1, max(0, ProcessInfo.processInfo.systemUptime - began))
+        BackdropFade.progress(elapsed: ProcessInfo.processInfo.systemUptime - began)
     }
 
-    /// A third track can interrupt the one-second blend. Bake the visible
+    /// A third track can interrupt the blend. Bake the visible
     /// mixture only then, without retaining a growing stack of old covers.
     private func snapshot() -> CGImage? {
         guard let previous, let current, progress < 1,
@@ -245,10 +253,12 @@ private struct FlowingArtwork: View {
     @Environment(\.scenePhase) private var scenePhase
     let track: Track
     @State private var sampled: (id: Track.ID, colors: [Color])?
+    @State private var previous: [Color]?
+    @State private var began: TimeInterval = 0
 
     var body: some View {
-        // Only this small subtree observes the clock. No animation timer, and
-        // no continuous clock dependency while inactive or using Reduce Motion.
+        // The mesh follows playback. Its separate fade clock runs only during
+        // an artwork change, including while the player is paused.
         let animate = !reduceMotion && scenePhase == .active
         let phase = animate ? Float(player.clock.time * 0.36) : 0
         let beat = animate ? Float(player.clock.level * 0.05) : 0
@@ -259,32 +269,43 @@ private struct FlowingArtwork: View {
             [0, x], [x, y], [1, 1 - x],
             [0, 1], [1 - y, 1], [1, 1]
         ]
-        let colors = activeColors
-        return MeshGradient(width: 3, height: 3, points: points, colors: colors)
-            .saturation(1.6)
-            .task(id: track.artworkID) {
-                if let cached = Artwork.shared.cached(track, pixels: 256)
-                    ?? Artwork.shared.cached(track, pixels: 512)
-                    ?? Artwork.shared.cached(track, pixels: 128),
-                   let immediate = Self.sampleMesh(cached) {
-                    sampled = (track.id, immediate)
-                }
-                guard let artwork = await Artwork.shared.image(for: track, pixels: 256), !Task.isCancelled else { return }
-                if let resolved = Self.sampleMesh(artwork) {
-                    sampled = (track.id, resolved)
-                }
+        return TimelineView(.animation(paused: previous == nil || !animate)) { _ in
+            MeshGradient(width: 3, height: 3, points: points, colors: activeColors)
+        }
+        .saturation(1.6)
+        .task(id: track.artworkID) {
+            let artwork: CGImage?
+            if let cached = cachedArtwork {
+                artwork = cached
+            } else {
+                artwork = await Artwork.shared.image(for: track, pixels: 256)
             }
+            guard !Task.isCancelled, let artwork, let colors = Self.sampleMesh(artwork) else { return }
+            let fade = sampled != nil && sampled?.id != track.id && !reduceMotion
+            previous = fade ? activeColors : nil
+            sampled = (track.id, colors)
+            began = ProcessInfo.processInfo.systemUptime
+        }
+        .task(id: began) {
+            guard previous != nil else { return }
+            try? await Task.sleep(for: .seconds(BackdropFade.duration))
+            if !Task.isCancelled { previous = nil }
+        }
+    }
+
+    private var cachedArtwork: CGImage? {
+        Artwork.shared.cached(track, pixels: 256)
+            ?? Artwork.shared.cached(track, pixels: 512)
+            ?? Artwork.shared.cached(track, pixels: 128)
     }
 
     private var activeColors: [Color] {
-        if let sampled, sampled.id == track.id { return sampled.colors }
-        if let cached = Artwork.shared.cached(track, pixels: 256)
-            ?? Artwork.shared.cached(track, pixels: 512)
-            ?? Artwork.shared.cached(track, pixels: 128),
-           let immediate = Self.sampleMesh(cached) {
-            return immediate
+        guard let sampled else {
+            return cachedArtwork.flatMap(Self.sampleMesh) ?? Array(repeating: Color(white: 0.15), count: 9)
         }
-        return Array(repeating: Color(white: 0.15), count: 9)
+        guard let previous, !reduceMotion else { return sampled.colors }
+        let progress = BackdropFade.progress(elapsed: ProcessInfo.processInfo.systemUptime - began)
+        return zip(previous, sampled.colors).map { from, to in from.mix(with: to, by: progress) }
     }
 
     private static func sampleMesh(_ artwork: CGImage) -> [Color]? {

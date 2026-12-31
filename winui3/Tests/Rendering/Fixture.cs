@@ -257,6 +257,21 @@ internal sealed partial class MainWindow
         Check(wall[2] == halfway, "Interrupted poster movement jumped");
         wall.Arrange(900, 8, 1, .3, false);
         Check(!wall.Moving && wall[1].Width == 395 && wall[1].Height == 395, "Reduced poster motion");
+        foreach (var (width, target) in new[] { (385, 1200), (1200, 385) })
+        {
+            wall.Arrange(width, 120, 3, 0, false);
+            var resize = new WallResize(wall, 120, width, 800, 0, target, 800, 90);
+            var firstFrame = resize.At(width, 800);
+            var lastFrame = resize.At(target, 800);
+            Check(firstFrame.Moving < 0 && firstFrame.OutgoingDetails == 1 && firstFrame.Blend == 0 &&
+                lastFrame.Moving < 0 && lastFrame.IncomingDetails == 1 && lastFrame.Blend == 1, "Preset endpoints");
+            var middle = resize.At(792.5f, 800);
+            Check(middle.Moving == 3 && middle.Blend == .5f && middle.OutgoingDetails == 0 &&
+                middle.IncomingDetails == 0 && middle.Cover.Width > 0, "Single moving poster");
+            wall.Arrange(width, 120, 100, 0, false);
+            var offscreen = new WallResize(wall, 120, width, 800, 0, target, 800, 90);
+            Check(offscreen.At(792.5f, 800).Moving < 0 && offscreen.Anchor == null, "Offscreen poster moved");
+        }
         Check(Scene.PosterPulse(float.NaN) == 0 && Scene.PosterPulse(0) == 0 &&
             Scene.PosterPulse(.01f) == 0 && Scene.PosterPulse(.25f) > 0 &&
             Scene.PosterPulse(.25f) < Scene.PosterPulse(.75f) && Scene.PosterPulse(2) == 1,
@@ -481,5 +496,16 @@ internal sealed partial class MainWindow
         int pausedDraws = stats.LibraryDraws;
         await WaitFor(() => stats.LibraryDraws > pausedDraws && !stage.NeedsFrame, "Paused poster locate");
         Check(!stage.MeteringPoster, "Paused poster meter");
+        // Retarget while the previous panel is still changing size.
+        foreach (int index in new[] { 0, 2, 1 })
+        {
+            stage.ClickedPoster = index;
+            player.Play(lib.View, stage.Visible[index], stage.Visible);
+            Request(RenderDirty.Library);
+            await Task.Delay(100);
+        }
+        await WaitFor(() => lib.Current?.Id == stage.Visible[1].Id && player.Rate > 0 &&
+            !stage.NeedsFrame && (stage.Reduced || stage.MeteringPoster), "Interrupted poster expansion");
+        player.Pause();
     }
 }

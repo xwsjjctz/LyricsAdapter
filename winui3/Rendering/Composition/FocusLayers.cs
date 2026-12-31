@@ -123,7 +123,7 @@ internal sealed partial class Scene
                 RenderStats.Current?.Crossfade();
                 using var fade = layers.Compositor.CreateScalarKeyFrameAnimation();
                 using var linear = layers.Compositor.CreateLinearEasingFunction();
-                fade.InsertKeyFrame(0, (float)Clamp(1 + now - fadeEnd, 0, 1));
+                fade.InsertKeyFrame(0, backdrop.Blend(now));
                 fade.InsertKeyFrame(1, 1, linear);
                 fade.Duration = TimeSpan.FromSeconds(Max(.001, fadeEnd - now));
                 visual.StartAnimation(nameof(Visual.Opacity), fade);

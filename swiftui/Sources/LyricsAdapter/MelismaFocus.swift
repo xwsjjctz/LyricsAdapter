@@ -4,6 +4,10 @@ import MelismaKit
 import Metal
 
 enum MelismaFocus {
+    // MelismaKit 1.2 fixes vertical padding at 0.4em, corresponding to the
+    // original 30 px slider setting regardless of the app's current default.
+    static let fixedLineGap = 30.0
+
     /// One switch for both surfaces; never initialize either Metal view on unsupported hosts.
     static let enabled: Bool = {
         guard ProcessInfo.processInfo.environment["LA_DISABLE_MELISMA"] != "1",

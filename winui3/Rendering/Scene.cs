@@ -102,6 +102,7 @@ internal sealed partial class Scene : IDisposable
     {
         resizeExtent = new(width, height);
         lyrics.ResizingWindow = resizeExtent != Vector2.Zero;
+        if (!lyrics.ResizingWindow) wallResize = null;
     }
     public float ControlOpacity => Focus.Open
         ? controls * (Focus.Glass ? Phase(Focus.Fraction(now), l.Portrait ? .48 : .56, .92) : (float)Focus.Fraction(now))
@@ -152,6 +153,9 @@ internal sealed partial class Scene : IDisposable
         // A settled focus view needs an intermediate texture only when glass
         // controls sample it. Avoid two full-window passes on every lyric frame.
         bool direct = p >= 1 && Panel.Width <= 0 && (controls <= 0 || l.Portrait);
+        // During a preset resize the bar samples the library texture directly.
+        // Only overlays that sample the finished bar need a second full-size pass.
+        bool directLibrary = lyrics.ResizingWindow && p <= 0 && !Focus.Open && Panel.Width <= 0 && !VolumePopup;
         if (direct)
         {
             ds.Clear(Black());
@@ -159,7 +163,8 @@ internal sealed partial class Scene : IDisposable
         }
         else
         {
-            using var draw = CompositeTarget.CreateDrawingSession();
+            using var composite = directLibrary ? null : CompositeTarget.CreateDrawingSession();
+            var draw = composite ?? ds;
             draw.Clear(Black());
             if (p < 1) draw.DrawImage(scene);
             if (Track != null)
@@ -171,10 +176,10 @@ internal sealed partial class Scene : IDisposable
                 }
                 if (p > 0) DrawFocus(draw, p);
             }
-            if (p <= 0) DrawLocate(draw, scene);
+            if (p <= 0 && wallResize == null) DrawLocate(draw, scene);
             if (Selecting && p <= 0) DrawSelection(draw, scene);
         }
-        if (!direct) ds.DrawImage(CompositeTarget);
+        if (!direct && !directLibrary) ds.DrawImage(CompositeTarget);
         if (Track != null && Focus.Open && p > 0 && controls > 0)
         {
             float a = ControlOpacity;
@@ -382,6 +387,7 @@ internal sealed partial class Scene : IDisposable
     {
         disposed = true;
         ReleaseLayers();
+        ClearMovingCaptions();
         lyrics.Dispose(); fx.Dispose(); backdrop.Dispose(); symbols.Dispose(); art.Dispose();
         focusTitle?.Dispose(); focusArtist?.Dispose(); composed?.Dispose(); scene?.Dispose();
     }

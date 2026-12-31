@@ -20,7 +20,8 @@ internal sealed partial class MainWindow
 
     private void RequestWindowPreset(bool portrait)
     {
-        StopWindowTransition();
+        if (AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Restored })
+            StopWindowTransition();
         pendingPortrait = portrait;
         if (AppWindow.Presenter is not OverlappedPresenter)
             AppWindow.SetPresenter(AppWindowPresenterKind.Default);
@@ -51,13 +52,21 @@ internal sealed partial class MainWindow
         var target = new RectInt32(x, y, width, height);
         var current = new RectInt32(position.X, position.Y, size.Width, size.Height);
         if (current.Equals(target) || !uiSettings.AnimationsEnabled)
+        {
+            StopWindowTransition();
             AppWindow.MoveAndResize(target);
+        }
         else
         {
+            // Retarget a running preset without discarding its two wall layouts.
+            bool starting = windowTransition == null;
             windowTransition = new(current, target, portrait, Now);
             scene?.SetResizeExtent((float)(Math.Max(current.Width, width) / scale),
                 (float)(Math.Max(current.Height, height) / scale));
-            CompositionTarget.Rendering += ResizeWindowFrame;
+            var client = AppWindow.ClientSize;
+            scene?.PrepareWallResize((float)((client.Width + width - size.Width) / scale),
+                (float)((client.Height + height - size.Height) / scale));
+            if (starting) CompositionTarget.Rendering += ResizeWindowFrame;
         }
         Activate();
     }
@@ -71,7 +80,7 @@ internal sealed partial class MainWindow
             return;
         }
         var (from, to, _, start) = transition;
-        float progress = Phase((Now - start) / .68);
+        float progress = Phase((Now - start) / .5);
         float t = progress * progress * (3 - 2 * progress);
         int Between(int a, int b) => a + (int)Math.Round((b - a) * t);
         int width = Between(from.Width, to.Width), height = Between(from.Height, to.Height);

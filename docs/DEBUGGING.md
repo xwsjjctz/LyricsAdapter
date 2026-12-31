@@ -9,6 +9,8 @@
 3. 编译和启动失败先看终端第一条错误、Xcode 控制台、系统「控制台」按 LyricsAdapter 筛选的消息，以及界面中的导入或保存错误。存档损坏时保留原始文件并在副本中重现，避免用空库覆盖。
 4. 专注模式卡顿或缺字，用 `LA_DISABLE_MELISMA=1 npm run swift:dev` 对照回退渲染。若差异只出现在应用包，检查 Metal 资源、SDK 版本和辅助功能设置。见[原生版说明](../swiftui/README.md#运行和构建)。
 
+调试版启动时只恢复本地保存的队列，跳过插件在线歌单的自动刷新，避免每次重新编译后启动都要授权读取 QQ 等插件的 Cookie。需要调试歌单时，在「设置 → 插件」点「加载在线歌单」。该按钮只在有已启用、已配置登录且支持歌单的音乐源时显示。更改插件或登录状态也会刷新歌单。实际访问登录信息时，macOS 仍可能要求钥匙串授权。正式版保留启动自动刷新。
+
 `npm run swift:build` 打包到 `swiftui/LyricsAdapter.app`，默认使用临时签名。验证离线分发时，检查包内的 `CorrespondingSource.zip`、依赖源码、资源和许可，并在单独目录按包内 README 的 SwiftPM 步骤构建。
 
 升级旧工作区后，如果 Sparkle 或 Git 依赖报错仍指向 `native/swiftui/.build/`，关闭正在构建的 Xcode 和 SwiftPM，先把 `swiftui/.build/` 移到仓库外备份，再重新构建。SwiftPM 会按锁文件重新解析本机缓存和依赖，曲库无需迁移。

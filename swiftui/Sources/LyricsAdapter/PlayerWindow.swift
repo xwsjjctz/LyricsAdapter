@@ -108,7 +108,15 @@ struct PlayerWindow: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: PluginService.playlistsChanged, object: PluginService.shared)
             .receive(on: DispatchQueue.main)) { _ in refreshRevision += 1 }
-        .task(id: refreshRevision) { await player.refreshPlaylists() }
+        .task(id: refreshRevision) {
+            #if DEBUG
+            // A freshly linked development executable may need Keychain approval.
+            // Restore local queues now and wait for an explicit plugin refresh.
+            await player.refreshPlaylists(loadRemote: refreshRevision != 0)
+            #else
+            await player.refreshPlaylists()
+            #endif
+        }
         .task(id: PlaylistRequest(shelf: player.shelf, revision: player.playlistRevision)) {
             await player.loadPlaylistSongs()
         }

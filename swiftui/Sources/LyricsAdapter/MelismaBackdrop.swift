@@ -12,7 +12,7 @@ struct MelismaBackdrop: View {
     var body: some View {
         let moving = visible && player.focus && player.playing && !reduceMotion
         let config = BackdropConfiguration(flowSpeed: reduceMotion ? 0 : 1,
-                                           crossfadeDuration: reduceMotion ? 0 : 1,
+                                           crossfadeDuration: reduceMotion ? 0 : BackdropFade.duration,
                                            preferredFramesPerSecond: 60, pauseWhenIdle: true)
         // Keep the view across track changes for the built-in crossfade. Sample
         // energy on the Metal display loop, not in the SwiftUI body.

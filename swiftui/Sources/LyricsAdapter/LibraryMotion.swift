@@ -220,7 +220,8 @@ struct LibraryCoverFrames: PreferenceKey, Equatable {
 /// All cues use a single clock in seconds. Reversing that clock reverses both
 /// the stagger and the thumbnail handoff, rather than just reversing each tile.
 struct LibraryFlight {
-    static let travel = 0.9, stagger = 0.026
+    static let travel = 0.6, stagger = 0.014, maximumDelay = 0.15
+    static let thumbnailFade = travel * 0.046, posterFade = travel * 0.067
     struct Pair {
         let poster: CGRect
         let row: CGRect?
@@ -252,7 +253,7 @@ struct LibraryFlight {
         // on screen, let those covers fade instead of flying to the same row.
         let rowsByID = Dictionary(grouping: rows, by: \.id)
         let postersByID = Dictionary(grouping: wall, by: \.id)
-        let last = min(0.28, Double(max(0, wall.count - 1)) * Self.stagger)
+        let last = min(Self.maximumDelay, Double(max(0, wall.count - 1)) * Self.stagger)
         var pairs: [Track.ID: Pair] = [:]
         for (index, tile) in wall.enumerated() {
             guard postersByID[tile.id]?.count == 1, (rowsByID[tile.id]?.count ?? 0) <= 1 else { continue }
@@ -316,11 +317,15 @@ struct PosterCrop: ViewModifier {
     let image: CGSize
 
     func body(content: Content) -> some View {
-        let fit = max(box.width / image.width, box.height / image.height)
-        let painted = min(image.width, image.height) * fit
-        let ratio = min(box.width, box.height) / max(1, painted)
-        content.frame(width: image.width * fit, height: image.height * fit)
-            .scaleEffect(1 + progress * (ratio - 1))
+        // The poster already knows its endpoint. Keep the image layout fixed
+        // while SwiftUI interpolates only the uniform scale and clipping box.
+        // Normalizing both thumbnail resolutions also avoids a zoom on decode.
+        let unit = 512 / max(image.width, image.height)
+        let width = image.width * unit, height = image.height * unit
+        let fill = max(box.width / width, box.height / height)
+        let square = min(box.width, box.height) / min(width, height)
+        content.frame(width: width, height: height)
+            .scaleEffect(fill + progress * (square - fill))
             .frame(width: box.width, height: box.height)
     }
 
@@ -352,11 +357,11 @@ private struct FlightEffect: ViewModifier {
         }
     }
 
-    @ViewBuilder func body(content: Content) -> some View {
-        if let flight {
-            content.modifier(FlightFrame(cue: cue, plan: flight))
-        } else {
-            content.background {
+    func body(content: Content) -> some View {
+        // A conditional around content would remount every cover, row and
+        // header twice, losing image tasks and pointer state at handoff.
+        content.modifier(FlightFrame(cue: cue, plan: flight))
+            .background {
                 if measuring {
                     switch cue {
                     case .poster(let id): bounds(id, list: false)
@@ -365,21 +370,29 @@ private struct FlightEffect: ViewModifier {
                     }
                 }
             }
-        }
     }
 }
 
 private struct FlightFrame: ViewModifier {
     let cue: LibraryCue
-    let plan: LibraryFlight
-    private var time: Double { plan.time }
+    let plan: LibraryFlight?
+    private var time: Double { plan?.time ?? 0 }
 
-    private func ease(_ start: Double, _ span: Double) -> Double { LibraryFlight.curve((time - start) / span) }
+    // The list rests at the end of its timeline. The wall rests at the start.
+    private func ease(_ start: Double, _ span: Double) -> Double {
+        guard let plan else { return 1 }
+        return LibraryFlight.curve((plan.time - start) / span)
+    }
+
+    private func matched(_ id: Track.ID) -> LibraryFlight.Pair? {
+        guard let pair = plan?.pairs[id], pair.row != nil else { return nil }
+        return pair
+    }
 
     @ViewBuilder func body(content: Content) -> some View {
-        let total = plan.duration, travel = LibraryFlight.travel
+        let total = plan?.duration ?? 1, travel = LibraryFlight.travel
         switch cue {
-        case .surface: content.opacity(ease(0, 380 / 1920.0))
+        case .surface: content.opacity(ease(0, travel * 0.22))
         case .header: content.opacity(ease(total * 0.27, total * 0.59))
         case .sidebar:
             let t = ease(total * 0.26, total * 0.5)
@@ -389,36 +402,66 @@ private struct FlightFrame: ViewModifier {
             content.scaleEffect(0.83 + 0.17 * t)
                 .offset(x: (1.5 - CGFloat(i)) * 0.6 * edge * (1 - t), y: 0.12 * edge * (1 - t))
         case .row(let id):
-            if let pair = plan.pairs[id], pair.row != nil {
-                let t = pair.progress(at: time)
-                content.offset(y: pair.drift * (1 - t)).opacity(LibraryFlight.curve((t - 0.53) / 0.47))
-            } else { content.opacity(ease(total * 0.62, total * 0.32)) }
+            let pair = matched(id)
+            let progress = pair?.progress(at: time) ?? 1
+            let alpha = pair == nil ? ease(total * 0.62, total * 0.32) : LibraryFlight.curve((progress - 0.53) / 0.47)
+            content.offset(y: (pair?.drift ?? 0) * (1 - progress)).opacity(alpha)
         case .thumbnail(let id):
-            if let pair = plan.pairs[id], pair.row != nil {
-                content.opacity(ease(pair.delay + travel - 195 / 1920.0, 80 / 1920.0))
-            } else { content }
+            let alpha = matched(id).map {
+                let handoff = $0.delay + travel - LibraryFlight.posterFade
+                return ease(handoff - LibraryFlight.thumbnailFade, LibraryFlight.thumbnailFade)
+            }
+            content.opacity(alpha ?? 1)
         case .label(let id):
-            if let pair = plan.pairs[id], pair.row != nil {
-                content.opacity(1 - LibraryFlight.curve(pair.progress(at: time) * 1.72))
-            } else { content }
+            let progress = matched(id)?.progress(at: time) ?? 0
+            content.opacity(1 - LibraryFlight.curve(progress * 1.72))
         case .poster(let id):
-            if let pair = plan.pairs[id] {
-                if let row = pair.row {
-                    let pose = pair.geometry(to: row, at: time)
-                    // Move the complete tile as a single unit. Its image,
-                    // scrim and labels have their own geometry animations.
-                    content.geometryGroup().mask {
-                        RoundedRectangle(cornerRadius: pose.radius, style: .continuous)
-                            .frame(width: pose.mask.width, height: pose.mask.height)
-                    }
-                    .scaleEffect(pose.scale)
-                    .offset(pose.offset)
-                    .opacity(1 - ease(pair.delay + travel - 115 / 1920.0, 115 / 1920.0))
-                } else {
-                    let t = ease(pair.delay + 0.14 * travel, 0.64 * travel)
-                    content.scaleEffect(1 - 0.2 * t).opacity(1 - t)
-                }
-            } else { content.opacity(1 - ease(0, travel * 0.75)) }
+            let pose = plan?.posterPose(for: id) ?? .init()
+            content.geometryGroup()
+                .clipShape(PosterClip(mask: pose.mask, radius: pose.radius))
+                .scaleEffect(pose.scale)
+                .offset(pose.offset)
+                .opacity(pose.opacity)
         }
+    }
+}
+
+extension LibraryFlight {
+    struct PosterPose: Equatable {
+        var scale: CGFloat = 1
+        var mask: CGSize? = nil
+        var offset: CGSize = .zero
+        var radius: CGFloat = 0
+        var opacity: Double = 1
+    }
+
+    func posterPose(for id: Track.ID) -> PosterPose {
+        guard time > 0 else { return PosterPose() }
+        guard let pair = pairs[id] else {
+            return PosterPose(opacity: 1 - Self.curve(time / (Self.travel * 0.75)))
+        }
+        let elapsed = time - pair.delay
+        guard elapsed > 0 else { return PosterPose() }
+        guard let row = pair.row else {
+            let exit = Self.curve((elapsed - 0.14 * Self.travel) / (0.64 * Self.travel))
+            return PosterPose(scale: 1 - 0.2 * exit, opacity: 1 - exit)
+        }
+        let pose = pair.geometry(to: row, at: time)
+        let fade = Self.posterFade
+        return PosterPose(scale: pose.scale, mask: pose.mask, offset: pose.offset, radius: pose.radius,
+                          opacity: 1 - Self.curve((elapsed - Self.travel + fade) / fade))
+    }
+}
+
+private struct PosterClip: Shape {
+    let mask: CGSize?
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        // At rest allow the hover lift to extend into the surrounding gutter.
+        guard let mask else { return Path(rect.insetBy(dx: -6, dy: -6)) }
+        let box = CGRect(x: rect.midX - mask.width / 2, y: rect.midY - mask.height / 2,
+                         width: mask.width, height: mask.height)
+        return RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: box)
     }
 }

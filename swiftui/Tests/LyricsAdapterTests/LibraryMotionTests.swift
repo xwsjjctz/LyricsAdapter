@@ -96,6 +96,22 @@ final class LibraryMotionTests: XCTestCase {
         XCTAssertEqual(pose.offset, pair.geometry(to: row, at: back.frame(at: 10.55).time).offset)
     }
 
+    func testPosterHandoffMatchesRestingStyleInBothDirections() {
+        let wall = ["matched", "unmatched", "repeat", "repeat"].map {
+            LibraryTile(id: $0, rect: CGRect(x: 20, y: 60, width: 240, height: 160))
+        }
+        let rows = [LibraryTile(id: "matched", rect: row)]
+        let plan = LibraryFlight(wall: wall, rows: rows, top: 0, toList: true)
+        let run = LibraryFlight.Run(start: plan, toList: true, began: 0)
+        let list = run.frame(at: 2)
+        let back = run.reversed(at: 0.45).frame(at: 2)
+        for tile in wall {
+            XCTAssertEqual(plan.posterPose(for: tile.id), .init())
+            XCTAssertEqual(back.posterPose(for: tile.id), .init())
+            XCTAssertEqual(list.posterPose(for: tile.id).opacity, 0, accuracy: 0.0001)
+        }
+    }
+
     func testLandscapeFlightUsesMountedThumbnailAfterScrollAndCentering() throws {
         let wall = CGRect(x: 0, y: 0, width: 1728, height: 1006)
         let list = CGRect(x: 416, y: 208, width: 1128, height: 798)
@@ -216,26 +232,46 @@ final class LibraryMotionTests: XCTestCase {
         XCTAssertNotEqual(nearby.index, 0)
     }
 
-    func testPresetHandoffMatchesScaledDestinationInBothDirections() throws {
-        let wall = LibraryViewport()
-        let songs = tracks(120)
+    func testPresetMovesOnlyThePlayingOccurrenceBetweenDetailFades() throws {
+        var songs = tracks(120)
+        songs[3] = songs[0]
         for (from, to) in [(1200.0, 385.0), (385.0, 1200.0)] {
+            let wall = LibraryViewport()
             wall.metrics = .init(width: from, height: 800)
-            let size = CGSize(width: to, height: 800)
-            let plan = try XCTUnwrap(WallResize(target: size, songs: songs, viewport: wall, preferred: nil))
-            let start = CGRect(x: 20, y: 60, width: 160, height: 320)
-            let end = CGRect(x: 100, y: 120, width: 220, height: 110)
-            XCTAssertEqual(plan.frame(from: start, to: end, in: plan.source), start)
-            XCTAssertEqual(plan.frame(from: start, to: end, in: size), end)
-            let middle = CGSize(width: (from + to) / 2, height: 800)
-            let moving = plan.frame(from: start, to: end, in: middle)
-            XCTAssertLessThanOrEqual(moving.width, end.width)
-            XCTAssertTrue(moving.intersects(CGRect(origin: .zero, size: middle)))
-            let handoff = CGSize(width: from + (to - from) * 0.9, height: 800)
-            let frame = plan.frame(from: start, to: end, in: handoff)
-            XCTAssertEqual(frame.width, end.width * plan.scale(in: handoff), accuracy: 0.001)
-            XCTAssertEqual(frame.midX, handoff.width / 2 + (end.midX - to / 2) * plan.scale(in: handoff), accuracy: 0.001)
+            wall.expandedPoster = 3
+            let plan = try XCTUnwrap(WallResize(target: CGSize(width: to, height: 800),
+                                                songs: songs, viewport: wall, preferred: songs[0].id))
+            func sample(_ p: Double) -> WallResize.Frame {
+                WallResize.Frame(plan, width: from + (to - from) * p)
+            }
+            XCTAssertEqual(sample(0).outgoingDetails, 1)
+            XCTAssertEqual(sample(0).blend, 0)
+            XCTAssertNil(sample(0.08).moving)
+            XCTAssertEqual(sample(0.5).outgoingDetails, 0)
+            XCTAssertEqual(sample(0.5).incomingDetails, 0)
+            XCTAssertEqual(sample(0.5).blend, 0.5, accuracy: 0.001)
+            let tile = try XCTUnwrap(sample(0.5).moving)
+            XCTAssertEqual(tile.id, 3)
+            let start = try XCTUnwrap(plan.tiles.first { $0.id == 3 }).rect
+            let end = try XCTUnwrap(plan.landing)
+            XCTAssertEqual(tile.rect.midX, (start.midX + (to - from) / 2 + end.midX) / 2, accuracy: 0.001)
+            XCTAssertEqual(tile.rect.width, (start.width + end.width) / 2, accuracy: 0.001)
+            XCTAssertNil(sample(0.92).moving)
+            XCTAssertEqual(sample(1).blend, 1)
+            XCTAssertEqual(sample(1).incomingDetails, 1, accuracy: 0.001)
+            XCTAssertEqual(sample(0.5).moving?.rect, tile.rect)
         }
+    }
+
+    func testPresetDoesNotPullAnOffscreenSongIntoView() throws {
+        let songs = tracks(120)
+        let wall = LibraryViewport()
+        wall.metrics = .init(width: 1200, height: 800)
+        wall.expandedPoster = 100
+        let plan = try XCTUnwrap(WallResize(target: CGSize(width: 385, height: 800),
+                                            songs: songs, viewport: wall, preferred: songs[100].id))
+        XCTAssertNil(WallResize.Frame(plan, width: 792.5).moving)
+        XCTAssertNil(wall.resizeAnchor)
     }
 
     func testVisibleWallAtBottomIncludesOnlyIntersectingTiles() throws {
@@ -289,17 +325,29 @@ final class LibraryMotionTests: XCTestCase {
         let toList = LibraryFlight(wall: wall, rows: rows, top: 0, toList: true)
         let toWall = LibraryFlight(wall: wall, rows: rows, top: 0, toList: false)
         XCTAssertEqual(toList.time, 0)
-        XCTAssertEqual(toList.duration, 1.18, accuracy: 0.0001)
+        XCTAssertEqual(toList.duration, 0.75, accuracy: 0.0001)
         XCTAssertEqual(toWall.time, toList.duration)
         let pair = try XCTUnwrap(toWall.pairs["2"])
-        XCTAssertEqual(pair.delay, 0.052, accuracy: 0.0001)
+        XCTAssertEqual(pair.delay, 0.028, accuracy: 0.0001)
         XCTAssertEqual(pair.row, row)
         XCTAssertEqual(pair.drift, 32)
         XCTAssertEqual(pair.progress(at: pair.delay), 0)
         XCTAssertEqual(pair.progress(at: toWall.time), 1)
-        XCTAssertEqual(try XCTUnwrap(toWall.pairs["25"]).delay, 0.28, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(toWall.pairs["25"]).delay, 0.15, accuracy: 0.0001)
         XCTAssertNil(toList.pairs["80"])
         XCTAssertNil(toList.pairs["0"]?.row)
+    }
+
+    func testEachCoverTravelsForSixTenthsAfterItsDelayInBothDirections() throws {
+        let wall = (0..<12).map { LibraryTile(id: "\($0)", rect: row) }
+        for toList in [true, false] {
+            let plan = LibraryFlight(wall: wall, rows: wall, top: 0, toList: toList)
+            let run = LibraryFlight.Run(start: plan, toList: toList, began: 10)
+            let last = try XCTUnwrap(plan.pairs[toList ? "11" : "0"])
+            XCTAssertEqual(last.progress(at: run.frame(at: 10.15).time), toList ? 0 : 1, accuracy: 0.0001)
+            XCTAssertEqual(last.progress(at: run.frame(at: 10.45).time), 0.5, accuracy: 0.0001)
+            XCTAssertEqual(last.progress(at: run.frame(at: 10.75).time), toList ? 1 : 0, accuracy: 0.0001)
+        }
     }
 
     func testFanToGridPreservesSlotsAndOnlyRoundsOuterCorners() {
@@ -343,6 +391,23 @@ final class LibraryMotionTests: XCTestCase {
         let wide = LibraryListLayout(window: CGSize(width: 1728, height: 1006))
         XCTAssertEqual(wide.locateInset(banner: true), 278)
         XCTAssertEqual(wide.locateInset(banner: false), 94)
+    }
+
+    @MainActor
+    func testLocateInsetKeepsListGroupingWhenWallShowsAllSongs() {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".json")
+        let player = Player(sessionURL: url)
+        defer {
+            player.terminate()
+            try? FileManager.default.removeItem(at: url)
+        }
+        let layout = LibraryListLayout(window: CGSize(width: 1728, height: 1006))
+        player.showCategory(.artist)
+        let inset = layout.locateInset(banner: player.listFilter.grouping == .all)
+        player.toggleLibraryLayout()
+        XCTAssertEqual(player.filter.grouping, .all)
+        XCTAssertEqual(player.listFilter.grouping, .artist)
+        XCTAssertEqual(layout.locateInset(banner: player.listFilter.grouping == .all), inset)
     }
 
     func testSettingsSelectsLastPassedHeadingAndLastTabAtBottom() {

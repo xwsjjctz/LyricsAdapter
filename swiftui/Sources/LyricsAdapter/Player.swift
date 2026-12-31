@@ -26,12 +26,18 @@ enum PlayMode: String, Codable, CaseIterable {
 }
 
 struct Preferences: Codable {
+    static let lyricSizeRange = 24.0...42.0
+
+    static func clampedLyricSize(_ size: Double) -> Double {
+        min(lyricSizeRange.upperBound, max(lyricSizeRange.lowerBound, size))
+    }
+
     var volume = 0.5
     var muted = false
     var mode = PlayMode.order
     var list = false
-    var lyricSize = 36.0
-    var lineGap = 30.0
+    var lyricSize = 42.0
+    var lineGap = 36.0
     var blur = 80.0
     var blurLyrics = true
     var wordSync = true
@@ -217,7 +223,8 @@ enum Panel {
     @ObservationIgnored private var playWhenReady = false
 
     var local: [Track] { catalog.local }
-    var filter: GroupFilter { preferences.list ? filters[shelf] ?? GroupFilter() : GroupFilter() }
+    var listFilter: GroupFilter { filters[shelf] ?? GroupFilter() }
+    var filter: GroupFilter { preferences.list ? listFilter : GroupFilter() }
     var browser: Route { Route(shelf: shelf, filter: filter) }
     var tracks: [Track] { catalog.tracks(browser) }
     private var queue: [Track] {
@@ -278,7 +285,7 @@ enum Panel {
                 catalog = Catalog(local: saved.local, playlists: saved.playlists ?? [])
                 preferences = saved.preferences
                 preferences.blur = min(80, max(40, preferences.blur))
-                preferences.lyricSize = min(40, max(24, preferences.lyricSize))
+                preferences.lyricSize = Preferences.clampedLyricSize(preferences.lyricSize)
                 preferences.lineGap = min(48, max(12, preferences.lineGap))
                 preferences.volume = min(1, max(0, preferences.volume))
                 L10n.currentLanguage = preferences.language ?? .system
@@ -392,16 +399,17 @@ enum Panel {
     private(set) var loadingSongs: ProviderPlaylistID?
     private(set) var failedSongs: ProviderPlaylistID?
 
-    func refreshPlaylists(using service: PluginService = .shared) async {
+    func refreshPlaylists(using service: PluginService = .shared, loadRemote: Bool = true) async {
         var lists: [ProviderPlaylist] = []
         var failures: [String] = []
         do {
-            let plugins = try await service.list()
             let libraries = try await service.importedLibraries()
             guard !Task.isCancelled else { return }
             if Set(libraries.keys) != loadedPluginIDs {
                 _ = installQueues(libraries, service: service, resume: false)
             }
+            guard loadRemote else { return }
+            let plugins = try await service.list()
             for plugin in plugins where plugin.canLoadPlaylists {
                 guard !Task.isCancelled else { return }
                 do {
@@ -1044,6 +1052,17 @@ enum Panel {
         updateTime(clock.time, discontinuity: true)
     }
 
+    // Opening the file and priming the decoder can block the first frames
+    // of a poster expansion. Hand the new player to the main actor only once.
+    private nonisolated static func openLocalAudio(_ url: URL, autoplay: Bool) async throws -> sending AVAudioPlayer {
+        try Task.checkCancellation()
+        let sound = try AVAudioPlayer(contentsOf: url)
+        try Task.checkCancellation()
+        if autoplay { sound.prepareToPlay() }
+        try Task.checkCancellation()
+        return sound
+    }
+
     private func load(_ track: Track?, at time: Double, autoplay: Bool) {
         loading?.cancel()
         captions?.cancel()
@@ -1078,12 +1097,12 @@ enum Panel {
         }
         loading = Task {
             do {
-                guard !Task.isCancelled else { return }
-                let sound = try AVAudioPlayer(contentsOf: track.url)
+                let sound = try await Self.openLocalAudio(track.url, autoplay: autoplay)
+                guard !Task.isCancelled, current?.id == track.id else { return }
                 sound.delegate = self
                 sound.isMeteringEnabled = true
                 sound.volume = outputVolume
-                sound.currentTime = clock.time
+                if clock.time > 0 { sound.currentTime = clock.time }
                 audio = sound
                 preparing = false
                 if playWhenReady { resume() }

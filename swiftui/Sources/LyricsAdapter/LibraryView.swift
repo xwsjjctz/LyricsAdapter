@@ -42,6 +42,9 @@ struct LibraryView: View {
         let requested = BrowserPage(route: player.browser, list: player.preferences.list)
         let colors = LibraryColors(dark: scheme == .dark)
         let layoutSize = wallResize?.target ?? hiddenTarget ?? size
+        // Keep one control above both pages. Only the source has reliable
+        // visibility until the destination has scrolled to its anchor.
+        let locatePage = swap?.from ?? displayed ?? requested
         // The outgoing scroller stays in its original position only until the
         // shared artwork has landed. Wall is always the upper layer.
         let pages = swap.map { $0.animate ? [$0.from, $0.to] : [$0.to] } ?? [displayed ?? requested]
@@ -49,21 +52,19 @@ struct LibraryView: View {
             ForEach(pages, id: \.self) { page in
                 layer(page, colors: colors, size: layoutSize)
                     .frame(width: layoutSize.width, height: layoutSize.height)
-                    .scaleEffect(wallResize?.scale(in: size) ?? 1)
-                    .opacity(swap?.animate == true && flight == nil && swap?.to == page
-                             ? 0 : wallResize?.backdropOpacity(at: size.width) ?? 1)
+                    .opacity(swap?.animate == true && flight == nil && swap?.to == page ? 0 : 1)
                     .zIndex(page.list ? 0 : 1)
                     .allowsHitTesting(page == requested && wallResize == nil)
                     .accessibilityHidden(page != requested)
                     .transition(.identity)
             }
             if wallResize == nil {
-                LocateCurrentButton(page: requested, viewport: viewport(requested), layout: LibraryListLayout(window: size))
+                LocateCurrentButton(page: locatePage, viewport: viewport(locatePage),
+                                    layout: LibraryListLayout(window: size))
                     .zIndex(2)
             }
         }
         .frame(width: size.width, height: size.height)
-        .overlay { if let wallResize { ResizingWallCovers(resize: wallResize) } }
         .clipped()
         .coordinateSpace(name: "library")
         .environment(\.measuringLibraryCovers, swap?.animate == true && flight == nil)
@@ -117,6 +118,7 @@ struct LibraryView: View {
         .onChange(of: player.panel) { if player.panel != nil { finish() } }
         .onChange(of: player.locateRequest) { finish() }
         .onChange(of: player.local.count) { finish() }
+        .onChange(of: player.current?.id) { wallResize = nil }
         .task(id: swap?.id) { if let swap { await animate(swap) } }
     }
 
@@ -222,6 +224,7 @@ struct LibraryView: View {
             } else {
                 TrackBrowser(page: page, songs: songs, size: size, viewport: viewport(page),
                              transitioning: swap != nil || wallResize != nil,
+                             resize: wallResize.map { WallResize.Frame($0, width: self.size.width) },
                              anchor: swap?.to == page ? swap?.anchor : nil)
             }
         }
@@ -301,12 +304,14 @@ private struct TrackBrowser: View {
     let size: CGSize
     let viewport: LibraryViewport
     let transitioning: Bool
+    let resize: WallResize.Frame?
     let anchor: Track.ID?
     @State private var palette: CollectionPalette?
     @State private var scroll = ScrollPosition(edge: .top)
     @State private var dragToken = UUID().uuidString
     @State private var dropIndex: Int?
     @State private var bannerEntering = false
+    @State private var posterReflow: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     @Environment(\.libraryColors) private var colors
@@ -320,7 +325,7 @@ private struct TrackBrowser: View {
             axis {
                 if banner {
                     heading.frame(width: split ? layout.portraitHeader : nil).zIndex(1)
-                } else { GroupBrowser() }
+                } else { GroupBrowser().libraryCue(.header) }
                 songList.modifier(BannerEntrance(landscape: layout.landscape, title: false, incoming: bannerEntering))
             }
             // The title swaps sides. Drive its entrance from the persistent
@@ -338,10 +343,15 @@ private struct TrackBrowser: View {
             .background(alignment: .top) {
                 if banner, layout.landscape, let first = songs.first {
                     CollectionTint(track: first).frame(height: layout.sleeve + size.height * 0.1 + 50)
+                        .libraryCue(.surface)
                 }
             }
         } else {
             songScroll
+                .opacity(resize?.blend ?? 1)
+                .overlay {
+                    if let resize { ResizingWallCovers(frame: resize, palette: palette) }
+                }
                 .task(id: player.current?.artworkID ?? songs.first?.artworkID) {
                     guard let track = player.current ?? songs.first else { return }
                     let next = await Artwork.shared.palette(for: track)
@@ -357,7 +367,15 @@ private struct TrackBrowser: View {
         guard viewport.expandedPoster != index else { return }
         let motion: Animation? = animated && !reduced && !transitioning && !player.focus
             ? .smooth(duration: 0.56) : nil
-        withAnimation(motion) { viewport.expandedPoster = index }
+        // Tiles moving underneath a stationary pointer must not start a
+        // competing hover lift. Only the most recent expansion can end it.
+        let token = motion == nil ? nil : UUID()
+        withAnimation(motion, completionCriteria: .removed) {
+            posterReflow = token
+            viewport.expandedPoster = index
+        } completion: {
+            if let token, posterReflow == token { posterReflow = nil }
+        }
     }
 
     private var heading: some View {
@@ -462,7 +480,7 @@ private struct TrackBrowser: View {
             }
         }
         .overlay(alignment: .trailing) {
-            if page.list { SongScrollThumb(state: viewport, scroll: $scroll) }
+            if page.list { SongScrollThumb(state: viewport, scroll: $scroll).libraryCue(.surface) }
         }
         .onHover { viewport.hovered = $0 }
         .onAppear {
@@ -502,9 +520,11 @@ private struct TrackBrowser: View {
                 let current = viewport.expandedPoster == position && player.current?.id == song.id
                 entry(index: position) {
                     WallPoster(track: song, size: rect.size, gap: slot.gap, palette: palette,
-                               current: current, transitioning: transitioning) { activate(position) }
+                               current: current, transitioning: transitioning || posterReflow != nil,
+                               detailsOpacity: resize?.incomingDetails ?? 1) { activate(position) }
                         .frame(width: rect.width, height: rect.height)
                         .libraryCue(.poster(song.id))
+                        .opacity(position == resize?.moving?.id ? 0 : 1)
                 }
                 .offset(x: rect.minX, y: rect.minY)
                 .zIndex(current ? 1 : 0)
@@ -682,7 +702,7 @@ private struct GroupBrowser: View {
     @Environment(Player.self) private var player
 
     var body: some View {
-        let filter = player.filter
+        let filter = player.listFilter
         let groups = player.catalog.groups(player.shelf, by: filter.grouping)
         Menu(filter.name ?? "全部\(filter.grouping.rawValue)") {
             Button("全部") { player.showCategory(.all) }
@@ -754,7 +774,7 @@ private struct LocateCurrentButton: View {
     var body: some View {
         if let current = player.current {
             LocateVisibility(viewport: viewport, item: bounds(of: current.id),
-                             inset: page.list ? layout.locateInset(banner: page.route.filter.grouping == .all) : 24)
+                             inset: layout.locateInset(banner: player.listFilter.grouping == .all))
         }
     }
 }
