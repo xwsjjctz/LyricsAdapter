@@ -32,7 +32,7 @@ internal sealed class WordSweep : IDisposable
         animated = Merge(masks.Concat(ink.Select(g => new Interval(g.Motion.First, g.Motion.Last))));
         feather = lineHeight * .5f;
         bright = new(device, White(.96));
-        dim = new(device, White(.384));
+        dim = new(device, White(.50));
         sweep = new(device, bright.Color, dim.Color);
     }
 

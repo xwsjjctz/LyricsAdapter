@@ -39,13 +39,13 @@ internal sealed partial class Scene
         {
             hadLyrics = hasLyrics;
             var area = l.Artwork(0, hasLyrics);
-            double width = Max(area.Width, 340 * l.Scale) + 128;
+            double width = Max(area.Width, l.MetadataWidth) + 128;
             var bounds = l.Portrait ? new Rect(0, 0, l.Width, 205)
                 : new Rect(area.MidX() - width / 2, 0, width, l.Height);
             metadataLayer ??= new(layers);
             using (var ds = metadataLayer.Begin(bounds)) PaintArtwork(ds, song, 1, 1, Focus.Glass);
             sleeve ??= layers.Group();
-            using var outline = PanelShape(device, cover, ArtworkCorner(1));
+            using var outline = PanelShape(device, cover, coverCorner);
             var geometry = layers.Compositor.CreatePathGeometry(new CompositionPath(outline));
             var clip = layers.Compositor.CreateGeometricClip(geometry);
             sleeve.Clip = clip;
@@ -151,7 +151,7 @@ internal sealed partial class Scene
         if (region.Y < cover.Bottom + 240 && (l.Portrait || region.X < cover.Right + 128))
         {
             PaintArtwork(ds, Track!, 1, 1, Focus.Glass);
-            ds.Cover(art.Get(Track, 1024), cover, ArtworkCorner(1), 1, 1 + .1f * Smooth(zoom));
+            ds.Cover(art.Get(Track, 1024), cover, coverCorner, 1, 1 + .1f * Smooth(zoom));
         }
     }
 

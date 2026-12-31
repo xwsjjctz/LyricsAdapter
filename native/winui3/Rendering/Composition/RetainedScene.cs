@@ -27,7 +27,7 @@ internal sealed partial class Scene
 
     public bool CanCompose(Layout layout, double time, float dpi) =>
         !disposed && scene != null && layout == l && dpi == scene.Dpi && StartupOpacity == 0 &&
-        (!Focus.Open || Track != null) && !Focus.Moving(time) && flight == null;
+        (!Focus.Open || Track != null) && !Focus.Moving(time) && flight == null && coverMove == null;
 
     public bool CheckClock(double time) =>
         host != null && clock.Calibrate(time, player.Position, player.Rate, player.SeekGeneration);

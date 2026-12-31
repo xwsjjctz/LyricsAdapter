@@ -67,7 +67,7 @@ internal sealed partial class LyricStage : IDisposable
     private Row[] rows = [];
     private readonly List<(Rect Area, int Ms)> hits = [];
     private Captions? captions;
-    private (int Size, int Gap, float Width, float Dpi, bool Enhanced) key;
+    private (int Size, int Gap, float Width, float Dpi, bool Enhanced, bool Resizing) key;
     private bool hasDuet;
     private int index = -1, generation = -1, firstRow;
     private int? animatedSeek;
@@ -118,13 +118,12 @@ internal sealed partial class LyricStage : IDisposable
     {
         float em = format.FontSize;
         format.LineSpacingMode = CanvasLineSpacingMode.Uniform;
-        // Melisma's main row and AMLL's secondary row. Center the same
-        // baseline within each line box, including mixed-script lines.
-        format.LineSpacing = em * (translation ? 1.2f : 1.42f);
+        // Wrapped lines share a baseline grid. Inter-group space is added in Reflow.
+        format.LineSpacing = em * (translation ? 1.3f : 1.42f);
         format.LineSpacingBaseline = format.LineSpacing / 2 + em * .36f;
         var layout = new CanvasTextLayout(device, text, format, width, 0);
         LyricFonts.ApplyFallback(layout, text);
-        layout.SetCharacterSpacing(0, text.Length, 0, -em * (translation ? .015f : .025f), 0);
+        if (!translation) layout.SetCharacterSpacing(0, text.Length, 0, -em * .012f, 0);
         layout.SetPairKerning(0, text.Length, true);
 
         // Use the narrowest measure that preserves the same line count.
@@ -147,15 +146,15 @@ internal sealed partial class LyricStage : IDisposable
     }
 
     private void LayoutRows(ICanvasResourceCreator ds, Captions doc, float width, bool compact,
-        Preferences prefs, int active, int count)
+        int active, int count)
     {
         foreach (var row in rows) row.Dispose();
         captions = doc;
         // Match Melisma's group width. Reserve the opposite voice's edge
         // throughout a duet, even if this cache window has only one singer.
         float measure = hasDuet
-            ? compact ? width * .88f : width * .85f - prefs.FontSize * .2f
-            : compact ? width : width - prefs.FontSize * .4f;
+            ? compact ? width * .88f : width * .85f - key.Size * .2f
+            : compact ? width : width - key.Size * .4f;
         // Limit the lifetime and number of DirectWrite layouts, not the
         // timestamp range that can be followed or reached by seeking.
         firstRow = Clamp(active - count / 2, 0, doc.Lines.Length - count);
@@ -163,30 +162,30 @@ internal sealed partial class LyricStage : IDisposable
         for (int i = 0; i < count; i++)
         {
             var line = doc.Lines[firstRow + i];
-            float size = prefs.FontSize * (line.Backing ? .7f : 1);
+            float size = key.Size * (line.Backing ? LyricFonts.BackingScale : 1);
             using var format = new CanvasTextFormat
             {
                 FontFamily = LyricFonts.Primary,
-                FontWeight = Weight(prefs.EnhancedFont ? 800 : 700),
+                FontWeight = Weight(key.Enhanced ? 850 : 750),
                 FontSize = size,
                 WordWrapping = CanvasWordWrapping.Wrap,
                 HorizontalAlignment = line.Right ? CanvasHorizontalAlignment.Right : CanvasHorizontalAlignment.Left
             };
-            var text = Shape(ds, line.Text, format, measure, balance: !compact);
-            float textHeight = Max(format.LineSpacing, text.LayoutBounds.H()) + size * (line.Backing ? .4f : .05f);
+            var text = Shape(ds, line.Text, format, measure, balance: !key.Resizing);
+            float textHeight = Max(format.LineSpacing, text.LayoutBounds.H()) + size * (line.Backing ? .2f : .05f);
             CanvasTextLayout? translated = null;
             float height = textHeight;
             if (!string.IsNullOrWhiteSpace(line.Translation))
             {
-                format.FontSize = Max(10, size * .5f);
-                format.FontWeight = Weight(600);
+                format.FontSize = Max(11, size * LyricFonts.TranslationScale);
+                format.FontWeight = Weight(500);
                 translated = Shape(ds, line.Translation, format, measure, balance: false, translation: true);
                 height += Max(format.LineSpacing, translated.LayoutBounds.H());
             }
             rows[i] = new() { Line = line, Text = text, Translation = translated, Height = height,
                 TextHeight = textHeight, TextX = line.Right ? width - (float)text.RequestedSize.Width : 0,
                 TranslationX = line.Right && translated != null ? width - (float)translated.RequestedSize.Width : 0,
-                Cue = timeline[firstRow + i], Size = size, Scale = .97f };
+                Cue = timeline[firstRow + i], Size = size, Scale = LyricFonts.InactiveScale };
         }
         generation = -1;
         Follow();
@@ -194,7 +193,7 @@ internal sealed partial class LyricStage : IDisposable
 
     // A group changes height only when its backing line enters or leaves.
     // Recalculate these targets on a cue boundary, never on a word tick.
-    private void Reflow(int active, bool playing, bool singing, Layout layout, Preferences prefs,
+    private void Reflow(int active, bool playing, bool singing, Layout layout,
         float padding, (int Start, int End) gap)
     {
         for (int i = 0; i < rows.Length; i++)
@@ -203,10 +202,10 @@ internal sealed partial class LyricStage : IDisposable
             row.Hot = singing && i >= lead && i <= active;
             row.Collapsed = row.Cue.First < firstRow + i && playing && !row.Hot && !Browsing;
         }
-        // Apply the spacing slider once per group. Split the .3em internal
-        // gap between the two hit regions when backing vocals unfold.
-        float outer = Max(0, .4f * prefs.FontSize + (prefs.LineGap - 30) * .5f);
-        float inner = .15f * prefs.FontSize;
+        // Melisma uses .4em above and below each group. Apply the user's
+        // adjustment once across the two adjacent hit regions.
+        float outer = Max(0, .4f * key.Size + (key.Gap - 30) * .5f);
+        float inner = .15f * key.Size;
         float y = 0;
         for (int i = 0; i < rows.Length; i++)
         {
@@ -263,10 +262,13 @@ internal sealed partial class LyricStage : IDisposable
         }
         Rect view = layout.Lyrics;
         if (view.Width < 50 || view.Height < 30) return false;
-        float padding = Min(view.W() * .16f, Max(6, prefs.FontSize * .22f) + prefs.FontSize * .32f);
+        // Shape at the selected size in both orientations. Scaling the
+        // finished row keeps word positions and line breaks stable on focus.
+        int em = prefs.FontSize;
+        float padding = Min(view.W() * .16f, Max(6, em * .22f) + em * .32f);
         float width = view.W() - padding * 2;
         if (width <= 0) return false;
-        var newKey = (prefs.FontSize, prefs.LineGap, view.W(), ds.Dpi, prefs.EnhancedFont);
+        var newKey = (em, prefs.LineGap, view.W(), ds.Dpi, prefs.EnhancedFont, ResizingWindow);
         bool installing = !ReferenceEquals(doc, captions);
         if (installing)
         {
@@ -283,7 +285,7 @@ internal sealed partial class LyricStage : IDisposable
             firstRow + rows.Length < doc.Lines.Length && at >= firstRow + rows.Length - margin)
         {
             key = newKey;
-            LayoutRows(ds, doc, width, view.Width <= 500, prefs, at, count);
+            LayoutRows(ds, doc, width, view.Width <= 500, at, count);
         }
         int active = at - firstRow;
         // Install at zero opacity, using the player's clock. An opening
@@ -322,7 +324,7 @@ internal sealed partial class LyricStage : IDisposable
             changedAt = now;
             followMotion = clicked ? LyricMotion.Seek :
                 returning || gap != default ? LyricMotion.Return : timeline.Follow(firstRow + lead);
-            Reflow(active, playing, singing, layout, prefs, padding, gap);
+            Reflow(active, playing, singing, layout, padding, gap);
             wasPlaying = playing;
             wasSinging = singing;
             wasBrowsing = Browsing;
@@ -344,25 +346,27 @@ internal sealed partial class LyricStage : IDisposable
         Rasterize(ds, layout, prefs, position, playing, reduced, now, alpha, controls, cursor, frame, null);
     }
 
-    // Match FocusDomLyricPlayer: pausing reveals the backing vocals without
-    // enlarging or brightening every surrounding main line.
+    // Browsing restores full size. Pausing reveals the backing vocals
+    // without enlarging every surrounding main line.
     private float ScaleAt(Row row, bool playing) =>
-        row.Hot || Browsing || (row.Line.Backing && !playing) ? 1 : row.Collapsed ? .6f : .97f;
+        row.Hot || Browsing || (row.Line.Backing && !playing) ? 1 : row.Collapsed ? .6f : LyricFonts.InactiveScale;
 
     private float Opacity(Row row, bool hover, bool playing)
     {
         if (row.Collapsed) return 0;
-        float idle = row.Line.Backing && !playing ? .4f : .36f;
+        float idle = row.Line.Backing && !playing ? .4f : .44f;
         float light = row.Hot ? 1 : hover ? .92f : Browsing ? .72f : idle;
         return .96f * light * (row.Line.Backing ? .4f : 1);
     }
 
-    private float BlurAt(Row row, Layout layout)
+    private float BlurAt(Row row)
     {
         int group = row.Cue.Group;
         int first = rows[lead].Cue.Group;
-        int level = group < first ? 2 + first - group : 1 + Abs(group - latestGroup);
-        return Min(5, level * (layout.Width <= 1024 ? .8f : 1));
+        // Keep the next line readable, then soften more distant groups.
+        int distance = group < first ? first - group : Max(0, group - latestGroup);
+        float sigma = .28f + .56f * distance + (group < first ? .24f : 0);
+        return Min(3.6f, sigma * Clamp(row.Size / 34, .65f, 1.15f));
     }
 
     private void Rasterize(CanvasDrawingSession ds, Layout layout, Preferences prefs, int position, bool playing,
@@ -438,7 +442,7 @@ internal sealed partial class LyricStage : IDisposable
             }
             var box = new Rect(view.X + padding, row.Offset, width, row.Height);
             RenderStats.Current?.Row(prefs.WordSync && hot && row.Line.Words.Length > 0);
-            var area = row.Area(box.X(), box.Y(), width, prefs.FontSize * .32f);
+            var area = row.Area(box.X(), box.Y(), width, key.Size * .32f);
             if (!sample.HasValue) hits.Add((area, row.Line.Start));
             bool hover = !highlighted && view.Contains(cursor) && area.Contains(cursor);
             if (hover)
@@ -448,7 +452,7 @@ internal sealed partial class LyricStage : IDisposable
             }
             var before = ds.Transform;
             ds.Transform = Matrix3x2.CreateScale(row.Scale, new Vector2(row.Line.Right ? box.Right.F() : box.X(), box.MidY())) * before;
-            float blur = prefs.BlurLines && !Browsing && !hover && !hot ? BlurAt(row, layout) * (1 - row.Light) : 0;
+            float blur = prefs.BlurLines && !Browsing && !hover && !hot ? BlurAt(row) * (1 - row.Light) : 0;
             float a = Opacity(row, hover, playing);
             ds.Transform = Matrix3x2.CreateTranslation(box.X(), box.Y()) * ds.Transform;
             PaintLine(ds, row, width, a, position, prefs.WordSync && hot, reduced, blur);
@@ -486,7 +490,7 @@ internal sealed partial class LyricStage : IDisposable
     private static void DrawTranslation(CanvasDrawingSession ds, Row row, float opacity)
     {
         if (row.Translation == null) return;
-        ds.DrawTextLayout(row.Translation, row.TranslationX, row.TextHeight, White(opacity * .3f));
+        ds.DrawTextLayout(row.Translation, row.TranslationX, row.TextHeight, White(opacity * .56f));
     }
 
     private static void DrawLine(CanvasDrawingSession ds, Row row, float opacity, int ms, bool sweep, bool reduce,

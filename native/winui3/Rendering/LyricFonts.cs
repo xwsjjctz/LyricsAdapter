@@ -8,6 +8,12 @@ namespace LyricsAdapter.WinUI.Rendering;
 // switch an entire mixed-language line to a different typeface.
 internal static class LyricFonts
 {
+    // At the default 40 px, surrounding lines, backing vocals and the main
+    // translation read as 36, 28 and 22 px respectively.
+    public const float InactiveScale = .90f;
+    public const float BackingScale = .70f;
+    public const float TranslationScale = .55f;
+
     public static readonly string Primary;
     private static readonly string? han;
 
@@ -15,8 +21,10 @@ internal static class LyricFonts
     {
         var installed = new HashSet<string>(CanvasTextFormat.GetSystemFontFamilies(), StringComparer.OrdinalIgnoreCase);
         string? First(params string[] names) => names.FirstOrDefault(installed.Contains);
-        Primary = First("SF Pro Display", "SF Pro Text", "Helvetica Neue", "Arial") ?? "Segoe UI";
-        han = First("PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei UI", "Microsoft YaHei");
+        Primary = First("SF Pro Display", "Segoe UI Variable Display", "Segoe UI Variable",
+            "SF Pro Text", "Helvetica Neue") ?? "Segoe UI";
+        han = First("PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Hiragino Sans GB",
+            "Microsoft YaHei UI", "Microsoft YaHei");
     }
 
     public static void ApplyFallback(CanvasTextLayout layout, string text)

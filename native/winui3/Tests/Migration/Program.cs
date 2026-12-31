@@ -110,6 +110,7 @@ static void RoundTrip(Fixture f, string slot)
 static void FreshInstall(Fixture f, bool? taskbar = null)
 {
     Check(new Preferences().Taskbar, "Taskbar lyrics default on");
+    Check(new Preferences().FontSize == 40, "Focus Mode defaults to 40 px");
     f.SeedElectron("local", taskbar: taskbar);
     f.Apply();
     using var store = new Store(f.Root);
