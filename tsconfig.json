@@ -20,7 +20,7 @@
     "jsx": "react-jsx",
     "paths": {
       "@/*": [
-        "./src/*"
+        "./legacy/electron/src/*"
       ],
       "@lyrics-adapter/plugin-sdk": [
         "./packages/plugin-sdk/index.ts"
@@ -39,13 +39,14 @@
     "forceConsistentCasingInFileNames": true
   },
   "exclude": [
-    "test",
+    "legacy/electron/test",
+    "scripts/tests",
     "dist",
     "dist-electron",
     "release",
     "node_modules",
     "music-source-plugins",
     "dist-music-plugins",
-    "scripts/musicPluginContract.ts"
+    "scripts/plugins/musicPluginContract.ts"
   ]
 }

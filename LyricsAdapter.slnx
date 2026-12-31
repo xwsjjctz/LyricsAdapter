@@ -1,12 +1,12 @@
 <Solution>
-  <Project Path="native/windows-taskbar-host/LyricsAdapter.TaskbarHost.csproj" />
-  <Project Path="native/winui3/Core/LyricsAdapter.Core.csproj" />
-  <Project Path="native/winui3/LyricsAdapter.WinUI.csproj">
+  <Project Path="winui3/windows-taskbar-host/LyricsAdapter.TaskbarHost.csproj" />
+  <Project Path="winui3/Core/LyricsAdapter.Core.csproj" />
+  <Project Path="winui3/LyricsAdapter.WinUI.csproj">
     <Platform Project="x64" />
   </Project>
   <Folder Name="/Tests/">
-    <Project Path="native/winui3/Tests/M4A/M4A.csproj" />
-    <Project Path="native/winui3/Tests/Migration/Migration.csproj" />
-    <Project Path="native/winui3/Tests/Upgrade/StageUpdate.csproj" />
+    <Project Path="winui3/Tests/M4A/M4A.csproj" />
+    <Project Path="winui3/Tests/Migration/Migration.csproj" />
+    <Project Path="winui3/Tests/Upgrade/StageUpdate.csproj" />
   </Folder>
 </Solution>
