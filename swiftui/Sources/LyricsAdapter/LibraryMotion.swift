@@ -220,7 +220,7 @@ struct LibraryCoverFrames: PreferenceKey, Equatable {
 /// All cues use a single clock in seconds. Reversing that clock reverses both
 /// the stagger and the thumbnail handoff, rather than just reversing each tile.
 struct LibraryFlight {
-    static let travel = 0.758, stagger = 0.022
+    static let travel = 0.9, stagger = 0.026
     struct Pair {
         let poster: CGRect
         let row: CGRect?
@@ -252,7 +252,7 @@ struct LibraryFlight {
         // on screen, let those covers fade instead of flying to the same row.
         let rowsByID = Dictionary(grouping: rows, by: \.id)
         let postersByID = Dictionary(grouping: wall, by: \.id)
-        let last = min(1 - Self.travel, Double(max(0, wall.count - 1)) * Self.stagger)
+        let last = min(0.28, Double(max(0, wall.count - 1)) * Self.stagger)
         var pairs: [Track.ID: Pair] = [:]
         for (index, tile) in wall.enumerated() {
             guard postersByID[tile.id]?.count == 1, (rowsByID[tile.id]?.count ?? 0) <= 1 else { continue }
@@ -379,7 +379,7 @@ private struct FlightFrame: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         let total = plan.duration, travel = LibraryFlight.travel
         switch cue {
-        case .surface: content.opacity(ease(0, 380 / 2280.0))
+        case .surface: content.opacity(ease(0, 380 / 1920.0))
         case .header: content.opacity(ease(total * 0.27, total * 0.59))
         case .sidebar:
             let t = ease(total * 0.26, total * 0.5)
@@ -395,7 +395,7 @@ private struct FlightFrame: ViewModifier {
             } else { content.opacity(ease(total * 0.62, total * 0.32)) }
         case .thumbnail(let id):
             if let pair = plan.pairs[id], pair.row != nil {
-                content.opacity(ease(pair.delay + travel - 195 / 2280.0, 80 / 2280.0))
+                content.opacity(ease(pair.delay + travel - 195 / 1920.0, 80 / 1920.0))
             } else { content }
         case .label(let id):
             if let pair = plan.pairs[id], pair.row != nil {
@@ -413,7 +413,7 @@ private struct FlightFrame: ViewModifier {
                     }
                     .scaleEffect(pose.scale)
                     .offset(pose.offset)
-                    .opacity(1 - ease(pair.delay + travel - 115 / 2280.0, 115 / 2280.0))
+                    .opacity(1 - ease(pair.delay + travel - 115 / 1920.0, 115 / 1920.0))
                 } else {
                     let t = ease(pair.delay + 0.14 * travel, 0.64 * travel)
                     content.scaleEffect(1 - 0.2 * t).opacity(1 - t)

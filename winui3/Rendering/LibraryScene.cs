@@ -26,7 +26,7 @@ internal sealed partial class Scene
     private int hoveredPoster = -1, leavingPoster = -1;
     private double posterChanged;
     private float leavingZoom;
-    private const double PosterTravel = .758, PosterDelay = .022;
+    private const double PosterTravel = .9, PosterDelay = .026;
     private record Flight(double Start, double Duration, double ListOffset, double WallOffset, int First)
     {
         public double Delay(int i) => Clamp((i - First) * PosterDelay, 0, Duration - PosterTravel);
@@ -173,7 +173,7 @@ internal sealed partial class Scene
             if (first < 0) first = i;
             count++;
         }
-        double duration = PosterTravel + Min(1 - PosterTravel, Max(0, count - 1) * PosterDelay);
+        double duration = PosterTravel + Min(.28, Max(0, count - 1) * PosterDelay);
         flight = Reduced || Focus.Open || count == 0 ? null : new(time, duration, P.List ? dest : old, wallOffset, first);
     }
     public void Locate(int index)
@@ -367,7 +367,7 @@ internal sealed partial class Scene
 
     private void DrawList(CanvasDrawingSession ds, double offset, float t)
     {
-        float surface = flight == null ? 1 : Smooth(Phase(t, 0, 380d / 2280));
+        float surface = flight == null ? 1 : Smooth(Phase(t, 0, 380d / 1920));
         ds.FillRectangle(l.Screen, P.Light ? White(surface) : Rgb(30, 30, 30, surface));
         float sidebar = flight?.Cue(t, .26, .5) ?? 1;
         var original = ds.Transform;
@@ -408,7 +408,7 @@ internal sealed partial class Scene
                     double drift = Clamp(poster.Top - r.Top, r.Top - firstRow.Top < 32 ? 0 : -32, 32);
                     r = r.Shift(0, drift * (1 - progress));
                     rowAlpha = Smooth(Phase(progress, .53, 1));
-                    thumbAlpha = Smooth(Phase(elapsed, PosterTravel - 195d / 2280, PosterTravel - 115d / 2280));
+                    thumbAlpha = Smooth(Phase(elapsed, PosterTravel - 195d / 1920, PosterTravel - 115d / 1920));
                 }
                 else rowAlpha = plan.Cue(t, .62, .32);
             }
@@ -552,7 +552,7 @@ internal sealed partial class Scene
                     if (!P.List && exit < .99f) songs.Add((r, i));
                     continue;
                 }
-                posterAlpha = 1 - Smooth(Phase(elapsed, PosterTravel - 115d / 2280, PosterTravel));
+                posterAlpha = 1 - Smooth(Phase(elapsed, PosterTravel - 115d / 1920, PosterTravel));
                 double side = Min(r.Width, r.Height), scale = Lerp(1, row.Width / side, travel);
                 var rect = Mix(r, row, travel);
                 r = Box(rect.MidX(), rect.MidY(), Lerp(r.Width, side, travel) * scale, Lerp(r.Height, side, travel) * scale);

@@ -126,7 +126,7 @@ internal sealed class Wall
             Active = active;
         }
         if (!Moving) return;
-        progress = Smooth(Phase((time - start) / .42));
+        progress = Smooth(Phase((time - start) / .56));
         if (progress >= 1) from.Clear();
     }
 

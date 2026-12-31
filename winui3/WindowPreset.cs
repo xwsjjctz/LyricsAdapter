@@ -55,7 +55,8 @@ internal sealed partial class MainWindow
         else
         {
             windowTransition = new(current, target, portrait, Now);
-            if (scene != null) scene.ResizingWindow = true;
+            scene?.SetResizeExtent((float)(Math.Max(current.Width, width) / scale),
+                (float)(Math.Max(current.Height, height) / scale));
             CompositionTarget.Rendering += ResizeWindowFrame;
         }
         Activate();
@@ -70,10 +71,13 @@ internal sealed partial class MainWindow
             return;
         }
         var (from, to, _, start) = transition;
-        float t = Ease((Now - start) / .42, .32, .22);
+        float progress = Phase((Now - start) / .68);
+        float t = progress * progress * (3 - 2 * progress);
         int Between(int a, int b) => a + (int)Math.Round((b - a) * t);
-        var frame = new RectInt32(Between(from.X, to.X), Between(from.Y, to.Y),
-            Between(from.Width, to.Width), Between(from.Height, to.Height));
+        int width = Between(from.Width, to.Width), height = Between(from.Height, to.Height);
+        var frame = new RectInt32(
+            Between(from.X + from.Width / 2, to.X + to.Width / 2) - width / 2,
+            Between(from.Y + from.Height / 2, to.Y + to.Height / 2) - height / 2, width, height);
         if (frame.Equals(to) || scene?.Reduced == true)
         {
             StopWindowTransition();
@@ -91,6 +95,6 @@ internal sealed partial class MainWindow
         if (windowTransition == null) return;
         CompositionTarget.Rendering -= ResizeWindowFrame;
         windowTransition = null;
-        if (scene != null) scene.ResizingWindow = false;
+        scene?.SetResizeExtent(0, 0);
     }
 }

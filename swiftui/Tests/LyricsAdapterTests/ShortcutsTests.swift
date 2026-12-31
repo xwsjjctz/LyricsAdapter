@@ -31,6 +31,23 @@ final class ShortcutsTests: XCTestCase {
         XCTAssertEqual(WindowPreset.landscape.frame(from: portrait, in: small), small)
     }
 
+    func testWindowAnimationKeepsCenterAndEasesAtBothEnds() {
+        let wide = CGRect(x: 100, y: 100, width: 1200, height: 800)
+        let narrow = CGRect(x: 508, y: 100, width: 385, height: 800)
+        let frames = (0...40).map {
+            WindowPreset.interpolatedFrame(from: wide, to: narrow, progress: Double($0) / 40)
+        }
+        XCTAssertEqual(frames.first, wide)
+        XCTAssertEqual(frames.last, narrow)
+        XCTAssertTrue(frames.allSatisfy { floor($0.midX) == 700 && $0.midY == 500 })
+        let steps = zip(frames, frames.dropFirst()).map { $0.width - $1.width }
+        XCTAssertTrue(steps.allSatisfy { $0 >= 0 })
+        XCTAssertLessThan(steps[0], steps[20])
+        XCTAssertLessThan(steps[39], steps[20])
+        XCTAssertEqual(WindowPreset.interpolatedFrame(from: frames[10], to: wide, progress: 0), frames[10])
+        XCTAssertEqual(WindowPreset.interpolatedFrame(from: frames[10], to: wide, progress: 1.1), wide)
+    }
+
     func testDefaultBindingsAndDisplayStrings() {
         XCTAssertEqual(ShortcutAction.toggleLibraryLayout.defaultBinding.displayString, "⌘L")
         XCTAssertEqual(ShortcutAction.toggleWindowOrientation.defaultBinding.displayString, "⇧⌘O")

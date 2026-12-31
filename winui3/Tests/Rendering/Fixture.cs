@@ -250,10 +250,10 @@ internal sealed partial class MainWindow
         }
         wall.Arrange(900, 8, -1, 0, false);
         wall.Arrange(900, 8, 2, 0, true);
-        wall.Arrange(900, 8, 2, .2, true);
+        wall.Arrange(900, 8, 2, .28, true);
         var halfway = wall[2];
-        Check(wall.Moving && halfway.Height > 195 && halfway.Height < 295, "Poster side strip did not expand");
-        wall.Arrange(900, 8, 1, .2, true);
+        Check(wall.Moving && Math.Abs(halfway.Height - 245) < .01, "Poster side strip missed midpoint");
+        wall.Arrange(900, 8, 1, .28, true);
         Check(wall[2] == halfway, "Interrupted poster movement jumped");
         wall.Arrange(900, 8, 1, .3, false);
         Check(!wall.Moving && wall[1].Width == 395 && wall[1].Height == 395, "Reduced poster motion");

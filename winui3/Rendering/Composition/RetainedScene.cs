@@ -25,7 +25,8 @@ internal sealed partial class Scene
     private void WakeAt(double time) => NextWake = Min(NextWake, time);
 
     public bool CanCompose(Layout layout, double time, float dpi) =>
-        !disposed && scene != null && layout == l && dpi == scene.Dpi && StartupOpacity == 0 &&
+        !disposed && !lyrics.ResizingWindow && renderSize.X == layout.Width && renderSize.Y == layout.Height &&
+        scene != null && layout == l && dpi == scene.Dpi && StartupOpacity == 0 &&
         (!Focus.Open || Track != null) && !Focus.Moving(time) && flight == null && coverMove == null;
 
     public bool CheckClock(double time) =>

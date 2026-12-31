@@ -24,6 +24,7 @@ struct LibraryView: View {
     @State private var covers = LibraryCoverFrames()
     @State private var flight: LibraryFlight.Run?
     @State private var wallResize: WallResize?
+    @State private var hiddenTarget: CGSize?
     @State private var visible = false
     let size: CGSize
 
@@ -40,7 +41,7 @@ struct LibraryView: View {
     var body: some View {
         let requested = BrowserPage(route: player.browser, list: player.preferences.list)
         let colors = LibraryColors(dark: scheme == .dark)
-        let layoutSize = wallResize?.target ?? size
+        let layoutSize = wallResize?.target ?? hiddenTarget ?? size
         // The outgoing scroller stays in its original position only until the
         // shared artwork has landed. Wall is always the upper layer.
         let pages = swap.map { $0.animate ? [$0.from, $0.to] : [$0.to] } ?? [displayed ?? requested]
@@ -49,7 +50,8 @@ struct LibraryView: View {
                 layer(page, colors: colors, size: layoutSize)
                     .frame(width: layoutSize.width, height: layoutSize.height)
                     .scaleEffect(wallResize?.scale(in: size) ?? 1)
-                    .opacity(swap?.animate == true && flight == nil && swap?.to == page ? 0 : 1)
+                    .opacity(swap?.animate == true && flight == nil && swap?.to == page
+                             ? 0 : wallResize?.backdropOpacity(at: size.width) ?? 1)
                     .zIndex(page.list ? 0 : 1)
                     .allowsHitTesting(page == requested && wallResize == nil)
                     .accessibilityHidden(page != requested)
@@ -92,21 +94,24 @@ struct LibraryView: View {
                         animate: visible && !reduceMotion && !player.focus)
         }
         .onReceive(NotificationCenter.default.publisher(for: WindowPreset.willResize)) { note in
-            guard !requested.list, visible, !reduceMotion, !player.focus, player.panel == nil,
-                  swap == nil, let target = note.object as? CGSize else { return }
+            guard let target = note.object as? CGSize else { return }
+            // The library stays mounted behind the full-window lyrics.
+            if player.focus { hiddenTarget = target; return }
+            guard !requested.list, visible, !reduceMotion, player.panel == nil, swap == nil else {
+                wallResize = nil
+                return
+            }
+            if let wallResize, target == wallResize.source || target == wallResize.target { return }
             if abs(target.width - size.width) < 1 { wallResize = nil; return }
             wallResize = WallResize(target: target, songs: player.catalog.tracks(requested.route),
                                     viewport: wallViewport, preferred: player.current?.id, selecting: player.selecting)
         }
         .onChange(of: size) {
             if flight != nil { finish() }
-            if let target = wallResize?.target, abs(target.width - size.width) < 1 { wallResize = nil }
         }
-        .task(id: wallResize?.id) {
-            // AppKit can clamp or interrupt a requested window frame.
-            guard let id = wallResize?.id else { return }
-            try? await Task.sleep(for: .milliseconds(700))
-            if !Task.isCancelled, wallResize?.id == id { wallResize = nil }
+        .onReceive(NotificationCenter.default.publisher(for: WindowPreset.didResize)) { _ in
+            hiddenTarget = nil
+            wallResize = nil
         }
         .onChange(of: visible && !reduceMotion && !player.focus) { finish() }
         .onChange(of: player.panel) { if player.panel != nil { finish() } }
@@ -116,6 +121,7 @@ struct LibraryView: View {
     }
 
     private func finish() {
+        hiddenTarget = nil
         wallResize = nil
         swap = nil
         flight = nil
@@ -350,7 +356,7 @@ private struct TrackBrowser: View {
         let index = tapped ?? player.current.flatMap { viewport.index(of: $0.id, in: songs) }
         guard viewport.expandedPoster != index else { return }
         let motion: Animation? = animated && !reduced && !transitioning && !player.focus
-            ? .smooth(duration: 0.42) : nil
+            ? .smooth(duration: 0.56) : nil
         withAnimation(motion) { viewport.expandedPoster = index }
     }
 

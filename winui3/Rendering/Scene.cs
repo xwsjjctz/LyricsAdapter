@@ -24,7 +24,8 @@ internal sealed partial class Scene : IDisposable
     private readonly LyricStage lyrics = new();
     private readonly CanvasDevice device;
     private CanvasRenderTarget? scene, composed;
-    private CanvasRenderTarget CompositeTarget => composed ??= new(device, l.Width, l.Height, scene!.Dpi);
+    private Vector2 resizeExtent, renderSize;
+    private CanvasRenderTarget CompositeTarget => composed ??= new(device, renderSize.X, renderSize.Y, scene!.Dpi);
     private CanvasTextLayout? focusTitle, focusArtist;
     private (string Title, string Artist, float Size, float Width, bool Portrait, float Dpi) metadataKey;
     private Preferences P => library.Options;
@@ -97,7 +98,11 @@ internal sealed partial class Scene : IDisposable
     public int? LyricAt(Point p, double time) => LyricInput(p) ? lyrics.Hit(p, time) : null;
     public void ResetLyrics() => lyrics.Synchronize();
     public void AnimateLyricSeek() => lyrics.AnimateSeek(player.SeekGeneration);
-    public bool ResizingWindow { set => lyrics.ResizingWindow = value; }
+    public void SetResizeExtent(float width, float height)
+    {
+        resizeExtent = new(width, height);
+        lyrics.ResizingWindow = resizeExtent != Vector2.Zero;
+    }
     public float ControlOpacity => Focus.Open
         ? controls * (Focus.Glass ? Phase(Focus.Fraction(now), l.Portrait ? .48 : .56, .92) : (float)Focus.Fraction(now))
         : 1 - Phase(Focus.Fraction(now), 0, .14);
@@ -120,14 +125,21 @@ internal sealed partial class Scene : IDisposable
             coverMove = (cover, coverCorner, now);
         else if (coverMove is { } move && now - move.Start >= CoverDuration)
             coverMove = null;
+        // Keep the two backing textures across intermediate sizes. The canvas
+        // clips to the live client area. Shrink back on the final draw.
+        var size = Vector2.Max(resizeExtent, new Vector2(layout.Width, layout.Height));
         if (scene == null || layout != l || scene.Dpi != ds.Dpi)
         {
             if (scene != null && Focus.Moving(now)) Focus.Set(Focus.Open, now, Focus.Glass, true);
             if (l.Portrait != layout.Portrait) controls = 0;
             l = layout;
-            scene?.Dispose(); composed?.Dispose(); composed = null;
-            scene = new(device, l.Width, l.Height, ds.Dpi);
             flight = null;
+        }
+        if (scene == null || renderSize != size || scene.Dpi != ds.Dpi)
+        {
+            scene?.Dispose(); composed?.Dispose(); composed = null;
+            renderSize = size;
+            scene = new(device, size.X, size.Y, ds.Dpi);
         }
         Advance();
         double p = Track == null ? 0 : Focus.Fraction(now);
