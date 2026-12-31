@@ -1,3 +1,5 @@
+> 历史资料 · Electron 客户端。保留当时的行为、路径与设想，当前开发请查阅[原生双端文档](../../../README.md)。
+
 # Focus Mode 位置实现记录
 
 记录日期：2026-09-16。本文先保留修复前的布局基线，再记录本次横向位移修复，供后续视觉微调比较。
@@ -8,14 +10,14 @@
 
 ### 主体布局
 
-实现：[FocusMode.tsx](../../src/components/focus-mode/FocusMode.tsx)。
+实现：[FocusMode.tsx](../../../../legacy/electron/src/components/focus-mode/FocusMode.tsx)。
 
 - 整页覆盖窗口，内容使用纵向 flex 布局。
 - 顶部预留 `48 × scale`，主体底部外边距为 `96 × scale`。
 - 桌面主体横向排列，最大宽度 `1024 × scale`，左右自动外边距；右内边距 `32 × scale`，左右区块间距 `128 × scale`。
 - 封面和歌曲信息作为一个区块共同垂直居中，区块内边距 `24 × scale`。封面尺寸 `340 × scale`；歌曲信息在封面下方，间距 `28 × scale`，信息最大宽度与封面相同。
 - 标题可占两行，歌手、专辑各一行，因此封面自身的纵向位置会随信息区高度变化。不能把封面中心与整组中心混为一谈。
-- 缩放规则见 [focusModeScale.ts](../../src/components/focus-mode/focusModeScale.ts)：以 1200×800 为基准，取宽高比例中的较小值，限制在 1–1.35，保留三位小数。小窗口不继续缩小。
+- 缩放规则见 [focusModeScale.ts](../../../../legacy/electron/src/components/focus-mode/focusModeScale.ts)：以 1200×800 为基准，取宽高比例中的较小值，限制在 1–1.35，保留三位小数。小窗口不继续缩小。
 
 ### 修复前横向位移
 
@@ -33,11 +35,11 @@
 
 ### 歌词与控制栏
 
-- [FocusLyrics.tsx](../../src/components/focus-mode/FocusLyrics.tsx)：桌面歌词视口最大高度为窗口高度的 60%，左右内边距各 32px；边缘渐隐宽度 72px。它们不随 `scale` 同比放大。
-- [FocusAmlLyrics.tsx](../../src/components/focus-mode/FocusAmlLyrics.tsx)：高亮歌词以行中心对齐歌词视口的 35% 位置。默认歌词字号为 32px，放大窗口不会同步放大字号。
+- [FocusLyrics.tsx](../../../../legacy/electron/src/components/focus-mode/FocusLyrics.tsx)：桌面歌词视口最大高度为窗口高度的 60%，左右内边距各 32px；边缘渐隐宽度 72px。它们不随 `scale` 同比放大。
+- [FocusAmlLyrics.tsx](../../../../legacy/electron/src/components/focus-mode/FocusAmlLyrics.tsx)：高亮歌词以行中心对齐歌词视口的 35% 位置。默认歌词字号为 32px，放大窗口不会同步放大字号。
 - 示例歌曲在 1200×800 下：封面中心 y=314，高亮歌词行中心约 y=304；封面与下方信息整组中心 y=376。当前歌词与封面大致对齐，主体整组高于窗口中线 24px。
 - 无歌词时不渲染歌词区，封面与信息区单独在主体内居中。1200×800 下，整组中心 x=608，比窗口中心右移 8px；纵向位置与同信息高度的有歌词状态相同。
-- [FocusControls.tsx](../../src/components/focus-mode/FocusControls.tsx)：控制栏通过 `left: 50%` 和 `translateX(-50%)` 水平居中，距底部 `24 × scale`。原生与 Web 控制栏宽度不同，但都独立对齐窗口中心。
+- [FocusControls.tsx](../../../../legacy/electron/src/components/focus-mode/FocusControls.tsx)：控制栏通过 `left: 50%` 和 `translateX(-50%)` 水平居中，距底部 `24 × scale`。原生与 Web 控制栏宽度不同，但都独立对齐窗口中心。
 - 控制栏显示或隐藏不改变主体预留空间。进入/退出 Focus Mode 的动画由整页覆盖层负责。
 
 ## 本次修复范围

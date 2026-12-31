@@ -21,7 +21,7 @@ Choose an installer from [GitHub Releases](https://github.com/xwsjjctz/LyricsAda
 | Platform | Installation | System integration |
 | --- | --- | --- |
 | macOS 15 or later · Apple Silicon | Open the `.dmg` and drag the app to Applications | SwiftUI and AppKit, menu bar lyrics and playback controls |
-| Windows · x64 | Run the `.exe` installer | Electron, taskbar lyrics and hover controls |
+| Windows 10 version 2004 or later · x64 | Run `LyricsAdapter-win-x64-Setup.exe` | WinUI 3, taskbar lyrics and hover controls |
 | Android · Preview | Visit [LyricsAdapter-Android](https://github.com/xwsjjctz/LyricsAdapter-Android) | Separate project and releases |
 
 Windows SmartScreen may display a warning. Check the download source before proceeding. On macOS, in-app updates depend on how the build was signed and configured. Check **Settings → General** for the update method available in your build.
@@ -32,14 +32,21 @@ Windows SmartScreen may display a warning. Check the download source before proc
 
 Local playback requires no account. When you reopen the app, it restores your last local playback position and starts paused.
 
-M4A supports embedded covers and word timing in enhanced LRC. Native macOS plays AAC and ALAC directly. Electron plays AAC directly and decodes ALAC into a temporary file on demand, so the first play may take a moment. It uses the system decoder on macOS and requires FFmpeg on PATH on Windows and Linux.
+M4A supports embedded covers and word timing in enhanced LRC. Both apps use system decoders for AAC and ALAC. M4A tags are read-only.
 
 <details>
 <summary>Moving from Electron to SwiftUI on Mac</summary>
 
 When creating its library, the native app first looks for a previous SwiftUI session. If none exists, it attempts a read-only import of local track references, selected preferences, and playback position from `~/.la/state.sqlite3`. Music files stay where they are.
 
-The native app keeps its own data in `~/Library/Application Support/LyricsAdapterSwiftUI/`. Subsequent library changes stay separate. Check your plugins, music service sign-ins, and cloud authorizations in the native app. See the [macOS guide](native/swiftui/README.md) for details.
+The native app keeps its own data in `~/Library/Application Support/LyricsAdapterSwiftUI/`. Subsequent library changes stay separate. Check your plugins, music service sign-ins, and cloud authorizations in the native app. See the [macOS guide](swiftui/README.md) for details.
+
+</details>
+
+<details>
+<summary>Moving from Electron to WinUI 3 on Windows</summary>
+
+The transition installer backs up existing data and imports libraries, accounts and plugins. A separate WinUI 3 installation reads local tracks and selected preferences on first launch. Each app keeps its own data after migration. See [Windows migration and recovery](winui3/README.md#electron-自动切换).
 
 </details>
 
@@ -58,9 +65,9 @@ In landscape, the cover and track details sit on the left. Lyrics extend to the 
 
 Check for embedded lyrics first. If you have an LRC file, give it the same base name as your audio file and put both in the same folder. For example, pair `Coastline.flac` with `Coastline.lrc`. Plain text alone gives the player no precise timing information.
 
-The native macOS app also looks for matching TTML, plain-text QRC, and YRC files. See the [native lyrics guide](native/swiftui/README.md#歌词和数据) for supported formats and lookup order.
+The native macOS app also looks for matching TTML, plain-text QRC, and YRC files. See the [native lyrics guide](swiftui/README.md#歌词和数据) for supported formats and lookup order.
 
-The Electron app checks embedded lyrics and matching LRC files first. When automatic matching is enabled, it can look up missing lyrics through enabled music sources and [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db). Matches are saved in the library and leave the audio files untouched. You can turn matching off from the command palette’s **Features** tab.
+Windows also supports LRC, enhanced LRC, TTML, QRC, and YRC. Keep the old library and any lyric files until you have verified that the lyrics you need are available.
 
 </details>
 
@@ -68,13 +75,13 @@ The Electron app checks embedded lyrics and matching LRC files first. When autom
 
 ### Switch between the poster wall and list
 
-Press `⌘L` on macOS or `Ctrl+L` on Windows to switch between the poster wall and list view. You can also choose either view under **Features** in the command palette.
+The poster wall rearranges artwork as you resize the window and expands the current track to show its details. Press `⌘L` on macOS or `Ctrl+L` on Windows to switch to the list and back. You can also switch views from the command palette under **Features**.
 
 The list has a sidebar for libraries and playlists, with columns for title, artist, album, and duration. A blue row marks the current track. If you scroll away, use the locate button to return to it.
 
 ![The library sidebar and track list with the current track highlighted](docs/images/list.webp)
 
-You can browse another playlist while the current queue keeps playing. Right-click a local track to edit its details or select multiple songs. **Removing a track from your library leaves the file on disk.** The native macOS editor exports a copy with your changes. The Electron editor writes changes back to the audio file.
+You can browse another playlist while the current queue keeps playing. Right-click a local track to edit its details or select multiple songs. **Removing a track from your library leaves the file on disk.** Both apps can export a copy of an MP3 or FLAC file with your changes.
 
 ### Portrait layout
 
@@ -112,9 +119,9 @@ To simplify the sidebar, open **Command palette → Features → Manage Playlist
 <details>
 <summary>Downloads, translation, and plugin development</summary>
 
-Depending on the source, downloads may be available at 128 kbps, 320 kbps, or lossless FLAC quality. On native macOS, choose where to save the file when downloading. In Electron, select a download folder in **Settings → General**. Completed downloads join the local library.
+Depending on the source, downloads may be available at 128 kbps, 320 kbps, or lossless FLAC quality. Choose a destination on macOS or set a download folder in Windows settings.
 
-Electron supports translation plugins in Focus Mode. Configure a supported service, then click **Translate** to display a translation alongside the lyrics.
+On Windows, choose a translation plugin and target language, then confirm to share the current lyrics with the plugin. It may use an external service. Only install plugins you trust.
 
 Music sources are maintained separately in [LyricsAdapter-Music-Plugins](https://github.com/xwsjjctz/LyricsAdapter-Music-Plugins). See the [plugin API](docs/plugins/README.md) and [music source development guide](docs/music-source-plugins.md).
 
@@ -157,47 +164,17 @@ In **Settings → Shortcuts**, click a binding to change it. Press `Esc` to canc
 
 ## Development
 
-Run the following commands from the repository root with Node.js 24.19.0 or a later 24.x version. For both native clients, `:dev` builds and launches the app in Debug mode without Vite. After editing code, quit the app and rerun the command. By default, `:build` creates a Release build without launching the app.
+Active development covers [SwiftUI](swiftui/README.md) and [WinUI 3](winui3/README.md). The frozen [Electron client](legacy/electron/) supports legacy upgrades and recovery. Plugin authors can start with the [plugin guide](docs/plugins/README.md).
 
-### Native macOS
+Use Node.js 24.19.0 as pinned in [.nvmrc](.nvmrc) and run `npm ci` from the repository root. Development builds can use your installed library. Read about [isolating your data](docs/DEBUGGING.md) before you start.
 
-Use macOS 15 or later with Swift 6.1 or later and matching Xcode command line tools.
+| Platform | Tools | Build and run Debug | Local Release build |
+| --- | --- | --- | --- |
+| macOS 15+ | Swift 6.1+ and matching Xcode command line tools | `npm run swift:dev` | `npm run swift:build` |
+| Windows x64 | .NET 10 SDK, Windows SDK 10.0.26100.0 with FXC, uv, MSVC x64 | `npm run winui:dev` | `npm run winui:build` |
 
-```sh
-npm run swift:dev
-npm run swift:build
-```
-
-`swift:build` creates `native/swiftui/LyricsAdapter.app` for Apple Silicon. See the [SwiftUI build guide](native/swiftui/README.md).
-
-### Native Windows
-
-Use Windows x64 with the .NET 10 SDK, Windows SDK 10.0.26100.0 (including FXC), uv and MSVC x64 tools. Run `npm ci` before the first launch.
-
-```powershell
-npm run winui:dev
-npm run winui:build
-```
-
-`winui:build` writes files under `native/winui3/bin/x64/Release/` and prints the executable path. With PowerShell 7 installed, run `npm run winui:pack` to create the LZMS-compressed installer and automatic update files in `native/winui3/.artifacts/publish/installer/`.
-
-Use `npm run winui:dev -- -Preview` to preview the UI without saving library or settings changes. See the [WinUI build guide](native/winui3/README.md) for more options.
-
-### Electron
-
-The development app shares `~/.la` with an installed Electron copy. See [debugging and isolated data](docs/DEBUGGING.md) for ways to keep profiles separate.
-
-```sh
-npm ci
-npm run electron:dev
-```
-
-Use `npm run check:electron` to check, test and build the Electron app, or `npm run test:electron` for Vitest alone.
-
-### Native checks and tests
-
-`npm run check` builds and tests the native app for your platform. `npm test` runs only the native suite. macOS runs SwiftUI and Windows runs WinUI 3. PR checks cover both. See the [contributing guide](CONTRIBUTING.md).
+Quit and rerun after editing. Use `npm test` for the local native test suite and `npm run check` for local PR checks. The Windows check skips plugins and the taskbar host. See the [developer guide](docs/README.md) and [contribution guide](CONTRIBUTING.md) for packaging, check coverage and pull requests.
 
 ## License and credits
 
-The project uses [GPLv3](LICENSE). The app icon uses [CC BY 4.0](assets/app-icon/LICENSE). See the [third-party notices](docs/THIRD_PARTY_NOTICES.md) and [native macOS notices](native/swiftui/NOTICES.md) for component and design credits. Thanks to [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) and its contributors for word-synced lyrics. See the [privacy policy](PRIVACY.md) for data handling details.
+The project uses [GPLv3](LICENSE). The app icon uses [CC BY 4.0](assets/app-icon/LICENSE). See the [third-party notices](docs/THIRD_PARTY_NOTICES.md) and [native macOS notices](swiftui/NOTICES.md) for component and design credits. Thanks to [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) and its contributors for word-synced lyrics. See the [privacy policy](PRIVACY.md) for data handling details.

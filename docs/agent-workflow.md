@@ -1,10 +1,20 @@
-# OpenSpec workflow
+# Working on LyricsAdapter
+
+## Choose the scope
+
+For ordinary work, identify the affected commands, state owners and observable outcome. Follow the [native architecture](architecture/overview.md) and [verification scope](DEBUGGING.md#验证范围). Use [AGENTS.md](../AGENTS.md) for authorization and repository conventions.
+
+- For a platform experiment, change only the named app. Record the configuration, observed behavior and remaining gaps.
+- For shared behavior, check SwiftUI and WinUI 3 together. Compare shortcuts, translated labels, persisted settings, playback and accessibility.
+- Keep the frozen Electron client out of feature work. For compatibility changes trace the plugin contracts, migration helpers, recovery paths and [release inputs](release.md) that still depend on it.
+
+## OpenSpec workflow
 
 Use this workflow when the user requests OpenSpec or continues an existing change.
 Claude and OpenCode commands and skills share these operations. Follow
 [AGENTS.md](../AGENTS.md) for project boundaries and verification.
 
-## Shared decisions
+### Shared decisions
 
 Use the named change or a clear match from context. If needed, inspect
 `openspec list --json`. A sole active change still needs to match the request.
@@ -15,13 +25,13 @@ Use `openspec status --change "<name>" --json` for progress and
 templates and paths. If the CLI is unavailable, continue work that can be verified
 from the repository and identify which operations remain blocked.
 
-## Explore
+### Explore
 
 Explain the relevant behavior, evidence, options and tradeoffs. Leave files
 unchanged for an exploration-only request. If the user asks for implementation,
 continue directly without an exit command or a new approval round.
 
-## Propose
+### Propose
 
 Reuse a matching change or create one with `openspec new change "<kebab-case-name>"`.
 Preserve unrelated changes. Write artifacts in dependency order using the CLI's
@@ -31,7 +41,7 @@ A proposal is ready when the required `applyRequires` artifacts exist and reflec
 the requested outcome and acceptance criteria. Continue to [Apply](#apply) if
 implementation is also authorized.
 
-## Apply
+### Apply
 
 Read status and `openspec instructions apply --change "<name>" --json`, then the
 returned `contextFiles`. Resume pending tasks. Repair missing artifacts from clear
@@ -41,7 +51,7 @@ Follow [verification](../AGENTS.md#verification). Mark tasks complete only when
 their acceptance criteria are met. Leave unverified requirements open and explain
 the gap. For `all_done`, confirm the recorded result. Archive only when authorized.
 
-## Archive
+### Archive
 
 Check status, unfinished tasks and delta specs against `openspec/specs/`. Ask
 before archiving unfinished work unless the user already authorized that outcome.

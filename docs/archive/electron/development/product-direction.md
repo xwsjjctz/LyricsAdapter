@@ -1,3 +1,5 @@
+> 历史资料 · Electron 客户端。保留当时的行为、路径与设想，当前开发请查阅[原生双端文档](../../../README.md)。
+
 # 产品收敛与桌面交互规划
 
 更新日期：2026-09-16。来源：本轮产品讨论及源码核对。
@@ -142,7 +144,7 @@ PROPFIND 属于 WebDAV，不属于 SMB。WebDAV 的普通目录属性（路径�
 
 ## 8. 第一阶段实现：屏蔽音频上传
 
-统一代码开关：[`WEBDAV_AUDIO_UPLOAD_ENABLED`](../../src/constants/features.ts)，固定关闭，不暴露设置项。
+统一代码开关：[`WEBDAV_AUDIO_UPLOAD_ENABLED`](../../../../legacy/electron/src/constants/features.ts)，固定关闭，不暴露设置项。
 
 - 隐藏全局搜索结果和在线浏览页的上传及上传音质菜单。
 - 隐藏云端曲库本地音频上传按钮。

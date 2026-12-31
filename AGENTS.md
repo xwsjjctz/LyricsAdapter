@@ -1,11 +1,15 @@
 # LyricsAdapter
 
-Electron + React + Vite music player. `@/` maps to `src/`.
+Active players are SwiftUI on macOS (`swiftui/`) and WinUI 3 on
+Windows (`winui3/`). The Electron client is frozen.
 
 ## Working agreements
 
-- Keep Electron in sync with SwiftUI and WinUI 3 when changing shared features,
-  keyboard shortcuts or user-facing text.
+- Develop shared features, shortcuts and user-facing text in SwiftUI and
+  WinUI 3 only. Keep those two apps aligned unless a platform-specific demo
+  or change is requested. Do not port changes back to Electron.
+- Preserve migration, recovery, packaging and shared plugin dependencies
+  still used by the native apps. Freezing the client does not retire them.
 - User instructions take precedence over local guidance within allowed permissions.
   Reuse existing authorization and preserve unrelated edits. Before changing behavior,
   identify the affected files, state readers and writers, and observable success criteria.
@@ -29,48 +33,46 @@ what you did not run and any remaining uncertainty.
 
 **Run tests, typechecks or builds only in these cases.**
 
-- The user requests them. For a general test request, run both `npm test`
-  for the local native app and `npm run test:electron` for Electron unit tests.
+- The user requests them. For a general test request, run `npm test`
+  for the local native app.
 - Before opening a GitHub PR into `master` or starting the release workflow,
   run `npm run check` on macOS or Windows. It builds and tests the local
   native app. PR Check covers both SwiftUI and WinUI 3.
 
-Skip Electron E2E unless the user explicitly requests E2E. Run additional
-Electron checks and plugin checks only when specifically requested.
+Run Electron checks (including E2E) and plugin checks only when specifically requested.
 
-When checks are authorized, cover IPC, preload, storage and native changes at the
-affected integration or platform boundary. Inspect UI changes visually.
+When checks are authorized, cover changes at the affected integration or
+platform boundary. Inspect UI changes visually.
 
 Use [.nvmrc](.nvmrc) and [package.json](package.json) for Node and npm scripts.
-Start Vite or Electron when needed. [Debugging](docs/DEBUGGING.md) covers commands,
-loopback ports and isolated E2E data. **Desktop development shares `~/.la` with the
-installed app.** Stop only unneeded processes you started for this task.
+Use `npm run swift:dev` on macOS or `npm run winui:dev` on Windows.
+Development runs may share the installed app's data. Stop only unneeded
+processes you started for this task.
 
 ## Ownership
 
-- Keep `App.tsx` focused on wiring. Components read `useLibraryState(selector)`
-  and emit intent via callbacks. Providers normalize data and resolve streams
-  and downloads. Neither writes slots directly.
-- Route new slot mutations through controllers using `useLibrarySlots` writers.
-  `usePlayerController` owns cross-slot selection, online and playlist playback
-  and lyrics. `useLibraryController` owns removal, reordering, metadata edits and
-  completed downloads. Do not add new [direct writers](docs/architecture/overview.md#曲库状态的写入方).
-- Browsing (`viewSlot`) must not interrupt playback (`activeSlotId`). Keep tracks,
-  selection, time, filters and scroll per slot. `playlist` is play-only alongside
-  `local`, `cloud` and `online`. [Startup](docs/architecture/playback-flow.md#启动恢复)
-  restores the session paused. Live volume and mode are global and saved on the active slot.
-- Preserve local/WebDAV path identity, lazy audio and cached `cover://` covers.
-  Trace [storage](docs/architecture/persistence-current-state.md) through repositories
-  and main-process stores before changing formats. Use `music-tag-native` and retain
-  MP3 `node-id3` behavior unless migrating it explicitly.
-- `electron/` owns windows, files, native integrations, protocols and proxies.
-  Declare IPC once in `src/shared/ipcContract.ts`. Register via `electron/ipc/ipcMainTyped.ts`
-  and expose via typed `invoke`/`listen`/`send` in `electron/preload.ts`. Renderer
-  code uses `src/services/desktopAdapter.ts`. Only the bridge and its tests access
-  `window.electron` directly.
-- Use `src/services/logger.ts` or `electron/logger.ts` for diagnostics. Keep drag
-  regions in `TitleBar.tsx`. Name icon controls with `aria-label` or native
-  `accessibilityLabel`. Show essential help inline. No HTML `title` or native tooltips.
+- [SwiftUI](swiftui/README.md) owns macOS playback and persistence in
+  `swiftui/Sources/LyricsAdapter/`. [WinUI 3](winui3/README.md) keeps its
+  domain and stores in `winui3/Core/`, playback in `winui3/Playback/` and
+  visuals in `winui3/Rendering/`. Trace both [state owners](docs/architecture/overview.md#曲库状态的写入方)
+  before changing a shared feature.
+- Keep browsing independent of playback and [restore sessions paused](docs/architecture/playback-flow.md#启动恢复).
+  Preserve local and remote track identity, lazy audio loading and cached artwork.
+  Trace the [storage formats](docs/architecture/persistence-current-state.md)
+  through both native readers and writers before changing persisted data.
+- Review [rendering](docs/architecture/rendering.md) when changing poster
+  geometry or list transitions. Check hit testing, scrolling, resizing, the
+  current track, repeated songs and reduced motion. Give icon controls
+  accessible names. Show essential help inline and avoid tooltips.
+- Keep the taskbar host in `winui3/windows-taskbar-host/`. WinUI builds the
+  Win32 executable. The Electron installer also packages a build of this host.
+- Use `packages/plugin-sdk/` for the public API and `packages/plugin-runtime/`
+  for the Node host and shared contracts. Check macOS JavaScriptCore behavior
+  separately. Keep active app code independent of `legacy/electron/`.
+- The [archived client](legacy/electron/) is for compatibility work only.
+  Its `@/` alias points to `legacy/electron/src/`. Keep its migration helper,
+  recovery app and Windows transition installer working. Preserve root npm
+  commands and the installed SSH agent's `scripts/buildMacRelease.sh` entry.
 
 ## Git
 
@@ -80,8 +82,8 @@ installed app.** Stop only unneeded processes you started for this task.
   prefix and a Chinese summary, normally within 72 characters. Push with upstream
   tracking and use a PR for `master`. Keep build outputs, `.playwright-mcp/` and
   `.codegraph/` untracked.
-- Release only on explicit request. Review [localRelease.cjs](scripts/localRelease.cjs),
+- Release only on explicit request. Review [localRelease.cjs](scripts/release/localRelease.cjs),
   bump `package.json` and the lockfile, commit and push the branch, then complete
-  [verification](#verification). Follow the [dual-platform workflow](docs/DEBUGGING.md#构建与发布边界)
+  [verification](#verification). Follow the [dual-platform workflow](docs/release.md)
   before `npm run release:publish`. This automatically publishes both platforms after validation.
   Never push `v*` tags. GitHub creates the tag on publication.

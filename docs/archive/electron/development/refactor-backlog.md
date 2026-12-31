@@ -1,10 +1,12 @@
+> 历史资料 · Electron 客户端。保留当时的行为、路径与设想，当前开发请查阅[原生双端文档](../../../README.md)。
+
 # 重构待办
 
 本文是重构工作唯一的现行记录：执行规则、已核实仍未解决的问题，以及历史文档的位置。完成一项后从“待办”中删除，并在提交信息里说明；不另建记录。
 
 ## 执行规则
 
-沿用 2026-07 起的渐进式重构约定（原文见[重构路线图](../archive/refactor-roadmap.md)第 10、12 节）：
+沿用 2026-07 起的渐进式重构约定（原文见[重构路线图](../../refactor-roadmap.md)第 10、12 节）：
 
 1. **迁移优先**：先原样移动代码，再在后续改动中优化。同一次提交不同时移动代码、重新设计逻辑、修改 UI 和数据结构。
 2. **一次只改一个架构边界**，例如只调整 controller 边界时不顺带改存储、IPC 或 WebDAV。
@@ -17,7 +19,7 @@
 
 ### 曲库写入收进 controller
 
-导入、云同步、在线上传和文件重载直接持有 `useLibrarySlots` 的写入函数（`useImport`、`useLibraryCloudSync`、`useOnlineMusicIntegration`、`useLibraryActions`），没有经过 `useLibraryController`。现有写入方见[架构概览](../architecture/overview.md#曲库状态的写入方)，新增写入的约束见 [AGENTS.md](../../AGENTS.md#ownership)。
+导入、云同步、在线上传和文件重载直接持有 `useLibrarySlots` 的写入函数（`useImport`、`useLibraryCloudSync`、`useOnlineMusicIntegration`、`useLibraryActions`），没有经过 `useLibraryController`。现有写入方见[架构概览](../architecture/overview.md#曲库状态的写入方)，新增写入的约束见 [AGENTS.md](../../../../AGENTS.md)。
 
 暂不处理的原因：涉及导入、WebDAV 和在线下载三条流程，需要逐条迁移并补测试。新增曲库变更应直接放进 controller。
 
@@ -63,9 +65,9 @@ components 直接调用 services 的地方中，logger、i18n、通知等是合�
 
 ## 历史文档
 
-以下文档已完成或被本文取代，移入 [`archive/`](../archive/)，仅用于追溯：
+以下文档已完成或被本文取代，移入 [`archive/`](../..)，仅用于追溯：
 
-- [重构计划](../archive/refactor-plan.md)（2026-08，Phase 0–7 诊断与计划）
-- [渐进式重构路线图](../archive/refactor-roadmap.md)（2026-08，目标分层与执行规则原文）
-- [重构待办 RF-001 – RF-011](../archive/refactor-backlog-2026-09.md)（2026-09，逐条记录）
-- [架构评审与整改待办](../archive/architecture-review-2026-10.md)（2026-10，依赖边界、IPC 契约、插件隔离、状态层、沙箱）
+- [重构计划](../../refactor-plan.md)（2026-08，Phase 0–7 诊断与计划）
+- [渐进式重构路线图](../../refactor-roadmap.md)（2026-08，目标分层与执行规则原文）
+- [重构待办 RF-001 – RF-011](../../refactor-backlog-2026-09.md)（2026-09，逐条记录）
+- [架构评审与整改待办](../../architecture-review-2026-10.md)（2026-10，依赖边界、IPC 契约、插件隔离、状态层、沙箱）

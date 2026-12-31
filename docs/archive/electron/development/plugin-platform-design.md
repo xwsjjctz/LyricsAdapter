@@ -1,3 +1,5 @@
+> 历史资料 · Electron 客户端。保留当时的行为、路径与设想，当前开发请查阅[原生双端文档](../../../README.md)。
+
 # 应用插件平台：API 与文档设计草案
 
 状态：核心 1.0.0、music.source 1.0.0、lyrics.translation 1.0.0 和 FocusMode 对照译文已实现，旧音乐源 API v1 保持兼容。准确的已公开接口见[插件 API 文档](../plugins/README.md)。本文其余部分保留总体设计方向，播放器/媒体库/命令/自定义页面、独立进程隔离、通用插件市场等仍是后续设计，不属于当前 SDK。
@@ -21,7 +23,7 @@
 | 运行环境 | 可信 Node 插件可运行 | 超时、取消、清理、故障隔离；限制权限需要实际执行边界 |
 | 第三方分发 | 官方安装包目录 | 作者信任、兼容筛选、第三方目录和更新规则 |
 
-依据：[MusicPluginRegistry](../../electron/services/plugins/musicPluginRegistry.ts)、[PlayerViewModel](../../src/viewmodels/usePlayerViewModel.ts)、[FocusLyrics](../../src/components/focus-mode/FocusLyrics.tsx)、[AML 转换](../../src/components/focus-mode/amllLyrics.ts)、[现有歌词类型](../../src/types/index.ts)。当前内部歌词时间以秒表示，AML 转换成毫秒；`translatedLyric` 已接入插件译文，`romanLyric` 当前仍为空字符串。
+依据：[MusicPluginRegistry](../../../../legacy/electron/electron/services/plugins/musicPluginRegistry.ts)、[PlayerViewModel](../../../../legacy/electron/src/viewmodels/usePlayerViewModel.ts)、[FocusLyrics](../../../../legacy/electron/src/components/focus-mode/FocusLyrics.tsx)、[AML 转换](../../../../legacy/electron/src/components/focus-mode/amllLyrics.ts)、[现有歌词类型](../../../../legacy/electron/src/types/index.ts)。当前内部歌词时间以秒表示，AML 转换成毫秒；`translatedLyric` 已接入插件译文，`romanLyric` 当前仍为空字符串。
 
 ## 三类公共接口
 
@@ -143,7 +145,7 @@ interface LyricsTranslationProvider {
 
 ## Manifest、版本与兼容性
 
-通用 manifest 应区分插件版本、manifest 格式、公共 core API 和使用的扩展点版本。以下使用当前清单字段，地址为示例地址。实际校验规则见[API 参考](../plugins/api.md)：
+通用 manifest 应区分插件版本、manifest 格式、公共 core API 和使用的扩展点版本。以下使用当前清单字段，地址为示例地址。实际校验规则见[API 参考](../../../plugins/api.md)：
 
 ```json
 {

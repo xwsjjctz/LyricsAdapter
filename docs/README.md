@@ -1,36 +1,24 @@
-# LyricsAdapter 文档
+# LyricsAdapter 开发文档
 
-本目录按用途分类。架构与开发文档优先反映当前实现；历史记录只用于追溯，不应视为现行设计。
+播放器在 [macOS](../swiftui/README.md) 和 [Windows](../winui3/README.md) 原生开发。安装和日常操作见[用户指南](../README.md)。首次贡献请读[贡献指南](../CONTRIBUTING.md)。
 
-## 架构
+## 从任务开始
 
-- [架构概览与架构图](./architecture/overview.md)（进程边界、四槽状态、SQLite 持久化与插件宿主）
-- [播放流程](./architecture/playback-flow.md)
-- [持久化现状与 SQLite 迁移边界](./architecture/persistence-current-state.md)
+| 目标 | 入口 |
+| --- | --- |
+| 编译、运行、隔离用户数据或排查日志 | [调试与验证](DEBUGGING.md) |
+| 修改快捷键、曲库、云端或界面 | [常见任务与验收清单](development/native-workflows.md) |
+| 找到两端的状态读写方 | [架构概览](architecture/overview.md)、[播放与歌词时钟](architecture/playback-flow.md) |
+| 排查重启、导入或恢复 | [数据与迁移](architecture/persistence-current-state.md)、[检查 FLAC 标签](guides/verify-flac-metadata.md) |
+| 修改海报拼贴、列表转场与专注模式 | [布局和渲染](architecture/rendering.md) |
+| 接入在线音乐或开发插件 | [音乐源安装](music-source-plugins.md)、[插件支持矩阵](plugins/README.md)、[音乐源开发](development/music-plugin-development.md) |
+| 打包、签名、移交、发布或恢复更新 | [双端发布流程](release.md) |
+| 代理协作与 OpenSpec | [仓库约定](../AGENTS.md)、[变更流程](agent-workflow.md) |
 
-## 开发与维护
+## 目录与职责
 
-- [macOS 签名、公证与应用内更新](DEBUGGING.md#macos-签名公证与应用内更新)（凭证配置、构建边界与首次升级验收）
-- [插件 API 与开发文档](./plugins/README.md)（核心 1.0.0、音乐源与歌词翻译、旧 API 兼容和版本迭代）
-- [应用插件平台设计与后续方向](./development/plugin-platform-design.md)（区分已实现能力和未来扩展）
-- [音乐源插件开发指南（API v1）](./development/music-plugin-development.md)（第三方接入边界、合同、示例与后续改造）
-- [音乐源插件安装与维护](./music-source-plugins.md)
-- [产品收敛与桌面交互规划](./development/product-direction.md)（区分已定方向、待验证方案和本次范围）
-- [命令面板交互方案](./development/command-palette-plan.md)（海报墙单入口，待实施）
-- [重构待办](./development/refactor-backlog.md)（执行规则、已核实的未解决问题；旧计划、路线图与架构评审已归档）
-- [性能优化待办](./development/performance-optimization-todo.md)
-- [页面渲染内存优化分析（Windows 优先）](./development/render-memory-optimization-analysis.md)
-
-## 使用指南
-
-- [验证 FLAC 文件元数据](./guides/verify-flac-metadata.md)
-
-## 许可与致谢
-
-- [第三方声明](./THIRD_PARTY_NOTICES.md)
-
-## 历史归档
-
-[`archive/`](./archive/) 收录旧 UI 方案、迁移尝试、已完成的重构计划、一次性审查和修复记录。它们用于保留上下文，不代表当前实现。
-
-模块级说明以源码注释为准；原 `reference/modules/` 下的逐模块文档已严重滞后于源码，已删除，需要时可从 Git 历史查阅。
+- [swiftui/](../swiftui/) 和 [winui3/](../winui3/) 分别包含应用、测试、资源和平台打包入口。[任务栏宿主](../winui3/windows-taskbar-host/) 随 Windows 客户端维护，旧安装链路仍复用其源码。
+- [packages/plugin-sdk/](../packages/plugin-sdk/) 面向插件作者，[packages/plugin-runtime/](../packages/plugin-runtime/) 提供 JS 运行时与公共契约。[examples/plugins/](../examples/plugins/) 提供可打包示例。
+- [assets/](../assets/) 保存共享图标、字体和许可。另见[第三方声明](THIRD_PARTY_NOTICES.md)和 [SwiftUI 声明](../swiftui/NOTICES.md)。
+- [scripts/native/](../scripts/native/) 负责本机检查与资源工具，[scripts/plugins/](../scripts/plugins/) 负责 SDK 和插件分发，[scripts/release/](../scripts/release/) 负责发布，[scripts/compatibility/](../scripts/compatibility/) 负责旧版升级与恢复。通常从根 [package.json](../package.json) 调用同名 npm 命令。
+- [legacy/electron/](../legacy/electron/) 保留冻结源码和专用测试。[历史资料](archive/README.md) 收录旧版架构、原型、调试记录与审查报告。

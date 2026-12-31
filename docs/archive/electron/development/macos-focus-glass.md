@@ -1,3 +1,5 @@
+> 历史资料 · Electron 客户端。保留当时的行为、路径与设想，当前开发请查阅[原生双端文档](../../../README.md)。
+
 # macOS Native Liquid Glass Surfaces
 
 The main player and FocusMode use region-scoped native playback bars when running on

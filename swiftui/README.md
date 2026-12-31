@@ -1,12 +1,14 @@
 # LyricsAdapter for macOS
 
-[LyricsAdapter](../../README.md) 的 macOS 原生版使用 SwiftUI 和 AppKit 构建。本地播放支持离线使用，音乐源插件通过系统内置的 JavaScriptCore 运行，无需安装 Electron 或 Node.js。
+[LyricsAdapter](../README.md) 的 macOS 原生版使用 SwiftUI 和 AppKit 构建。本地播放支持离线使用，音乐源插件通过系统内置的 JavaScriptCore 运行，无需安装 Electron 或 Node.js。
 
-![原生播放器横屏列表和歌单侧栏](../../docs/images/list.webp)
+![原生播放器横屏列表和歌单侧栏](../docs/images/list.webp)
 
 ## 运行和构建
 
-要求 macOS 15+、Swift 6.1+ 和相应 Xcode 命令行工具。在本目录运行：
+> 使用应用内的对应源码时，请从解压目录运行下方的 SwiftPM 命令。以 `../` 开头的文档、截图与发布入口只在完整仓库中提供，离线构建所需清单、依赖与许可都在源码包内。
+
+要求 macOS 15+、Swift 6.1+ 和相应 Xcode 命令行工具。完整仓库从根目录执行 `npm run swift:dev` 启动调试版，`npm run swift:build` 生成 Apple Silicon 应用包 `swiftui/LyricsAdapter.app`。无 npm 环境或使用分发源码时，进入包含 `Package.swift` 的目录直接运行以下命令。
 
 ```sh
 ./Build.command                  # 构建 Release、打包并打开 LyricsAdapter.app
@@ -16,16 +18,24 @@ xcrun swift run                  # 或直接从 SwiftPM 运行
 
 可以用 Xcode 打开 `Package.swift`。从 Git 检出时，SwiftPM 按 `Package.resolved` 获取 GRDB.swift、MelismaKit 和 Sparkle。应用内的 `CorrespondingSource.zip` 包含 GRDB.swift 和 MelismaKit 的源码及资源，用它离线构建时会跳过 Sparkle。
 
-本地打包默认使用临时签名，不安装、不公证、不发布。仓库的 [macOS 发布流程](../../scripts/buildMacRelease.sh) 面向 Apple Silicon。手动安装只需下载 DMG。签名构建保留 Sparkle 与旧版 Electron 共同使用的应用 ZIP，以及自动升级所需的迁移和恢复 ZIP。
+本地打包默认使用临时签名，不安装、不公证、不发布。仓库的 [macOS 发布流程](../scripts/release/buildMacRelease.sh) 面向 Apple Silicon。手动安装只需下载 DMG。签名构建保留 Sparkle 与旧版 Electron 共同使用的应用 ZIP，以及自动升级所需的迁移和恢复 ZIP。
 
 在 macOS 26 或以上、使用对应 SDK 和 Swift 6.2 或以上构建时，播放栏、音量浮层、搜索、设置和歌单切换器使用 AppKit 的 `NSGlassEffectView`。较早的系统使用常规材质。开启系统「降低透明度」后使用不透明底色。
 
 系统控件的外观还取决于可执行文件的链接 SDK 版本。`Package.swift` 从 `SDKROOT` 读取所用 macOS SDK，避免 Swift Build 将最低部署版本误作 SDK 版本。若新系统中设置分段仍是矩形，可用 `xcrun vtool -show-build LyricsAdapter.app/Contents/MacOS/LyricsAdapter` 核对 `minos` 为 15.0、`sdk` 为实际构建 SDK。
 
+### 调试与隔离
+
+开发版和安装版共用当前用户的数据与钥匙串。需要全新资料时请使用独立 macOS 用户，在该账户内构建或启动副本。退出应用后再备份「歌词和数据」一节列出的目录。启动问题先看终端、Xcode 调试控制台和应用内提示。专注模式渲染异常可用 `LA_DISABLE_MELISMA=1 npm run swift:dev` 对照系统绘制路径。
+
+本机 `npm test` 和 `npm run check` 都通过 SwiftPM 构建并运行测试。打包后另查资源、应用签名和对应源码，详见[调试指南](../docs/DEBUGGING.md)及下文「验证」。
+
 ## 本地播放
 
+海报墙随可用宽度拼排封面，当前曲目展开显示信息。按 **⌘L** 在海报墙和列表之间切换。封面不显示曲序角标。
+
 - 没有可恢复的曲库时，首次启动显示导入入口。拖入 MP3、FLAC、M4A 或文件夹，也可按 **⌘I** 选文件，或在 **⌘K** 命令面板中选择“导入文件夹”。扫描按自然顺序先列出当前目录的文件，再进入子目录；跳过隐藏项和符号链接。单次最多 20,000 个新文件、50,000 个目录。
-- 首次导入与重启保持暂停。点击海报或列表曲目播放，按空格暂停或继续。按 **⌘K** 打开命令面板，切换瀑布流和列表，或选择“黑白切换”切换深浅色。切换时按视口顶部曲目对齐两种布局，封面跟随曲目移动；列表页头四张封面在横屏展开，竖屏拼成方格。开启系统“减少动态效果”后仍保留曲目定位。列表根据侧栏以外的可用宽度显示艺术家、专辑列；窄窗下歌手和专辑移到歌名下方。浏览来源、分类或搜索不会替换正在播放的队列。可拖动重排本地曲目，右键进入多选；移除只更新索引，不删除文件。
+- 首次导入与重启保持暂停。点击海报或列表曲目播放，按空格暂停或继续。按 **⌘K** 打开命令面板，切换瀑布流和列表，或选择“黑白切换”切换深浅色。切换视图时按视口顶部曲目对齐两种布局，封面跟随曲目移动；列表页头四张封面在横屏展开，竖屏拼成方格。开启系统“减少动态效果”后仍保留曲目定位。列表根据侧栏以外的可用宽度显示艺术家、专辑列；窄窗下歌手和专辑移到歌名下方。浏览来源、分类或搜索不会替换正在播放的队列。可拖动重排本地曲目，右键进入多选；移除只更新索引，不删除文件。
 - 打开已有曲库时，会在后台只读检查标签不完整的本地 MP3、FLAC 和 M4A，按字段补齐歌名、歌手和专辑。旧版用文件名和“未知歌手”代替的记录不必重新导入。补全结果保存在原生曲库，找不到文件或标签时保留原记录，不改写音频。
 - 右键本地曲目 → **编辑歌曲信息** → **导出副本**。仅编辑标题、歌手、专辑，须明确选择一个同格式、尚不存在的新文件。原件只读，其他字段、封面和音频数据原样复制。不安全的 ID3 扩展头、标签级去同步、页脚等会拒绝导出。
 - 点击播放条封面、左上角蓝色按钮或按 **⌘↩** 进出专注模式。点击歌词从该句播放；手动滚动停止约 3 秒后恢复跟随。横屏移动鼠标、竖屏移至底部可显示控制条。竖屏按住进度条或音量条时轨道加粗；拖动进度时预览时间，松开后跳播，音量则实时变化。
@@ -56,7 +66,7 @@ QQ 音乐和网易云音乐可从「登录 / Cookie」入口扫码或验证 Cook
 
 在 Mac 仓库根目录运行 `npm run release:build` 即可并行发起 GitHub Actions 的 Windows 打包和本机签名构建。Mac 下载并核对同一提交的产物，取得发布授权后再用 `npm run release:publish` 统一发布。
 
-仅在 Windows 通过 SSH 发起构建时，专用签名机首次使用需按[Mac 首次配置](../../docs/DEBUGGING.md#mac-首次配置)运行 `npm run release:setup-mac -- "$HOME/Downloads/lyricsadapter_mac.pub"`。配置后由 Windows 触发双端构建，Mac 自动检出指定提交并使用本机钥匙串完成签名和公证。
+仅在 Windows 通过 SSH 发起构建时，专用签名机首次使用需按[Mac 首次配置](../docs/release.md#mac-首次配置)运行 `npm run release:setup-mac -- "$HOME/Downloads/lyricsadapter_mac.pub"`。配置后由 Windows 触发双端构建，Mac 自动检出指定提交并使用本机钥匙串完成签名和公证。
 
 也可在干净的仓库根目录单独运行下列命令。它会向 Apple 提交公证并写入本地 `release/mac-<完整提交 SHA>/`，不会创建 GitHub Release。
 
@@ -64,7 +74,7 @@ QQ 音乐和网易云音乐可从「登录 / Cookie」入口扫码或验证 Cook
 npm run release:mac
 ```
 
-独立打包时，从同一提交获取 Windows 的 `release:win` 压缩包，在 Mac 运行 `npm run release:import -- <压缩包路径> <SHA256>` 校验汇总。两端统一公开后，才更新 `sparkle-feed` 分支上的 `appcast.xml`。清单同时保留两种通道，预发布不依赖 GitHub 的 Latest 标记。钥匙串配置、上传和失败处理见[发布流程](../../docs/DEBUGGING.md#构建与发布边界)。
+独立打包时，从同一提交获取 Windows 的 `release:win` 压缩包，在 Mac 运行 `npm run release:import -- <压缩包路径> <SHA256>` 校验汇总。两端统一公开后，才更新 `sparkle-feed` 分支上的 `appcast.xml`。清单同时保留两种通道，预发布不依赖 GitHub 的 Latest 标记。钥匙串配置、上传和失败处理见[发布流程](../docs/release.md#构建与发布边界)。
 
 ## 歌词和数据
 
@@ -116,6 +126,8 @@ LYRICSADAPTER_AUDIO_DIR="/path/to/music" xcrun swift test
 
 普通测试使用临时目录、内存凭据、离线响应、静音测试夹具与自写匿名插件。真实曲库测试逐首核对导入、开头一段 PCM 解码、歌词时序、逐字歌词映射、MP3 / FLAC 标签与旧版占位记录的补全结果，抽样静音播放、跳播、切歌、暂停恢复和移除。标签导出只在测试目录的副本上进行。可选回环验收设置 `LYRICSADAPTER_LOOPBACK_PORT`，仅连接 127.0.0.1 上临时搭建的 Depth 1、Range 音频服务，测试凭据为 loopback / loopback。不要指向生产服务。
 
+在完整仓库的 `swiftui/` 目录下，可以用 `LYRICSADAPTER_AUDIO_DIR="/path/to/fixtures" python3 Tools/Loopback.py --basic` 启动本机 MP3 和 FLAC 服务。用另一个终端在同一目录执行 `LYRICSADAPTER_LOOPBACK_PORT=实际端口 LYRICSADAPTER_CHECK_LEVEL=1 xcrun swift test --filter RemotePlaybackTests`，把端口替换为服务输出的数字。打开电平检查时，文件开头几秒需有非静音片段。完成后用 Ctrl+C 停止服务。
+
 ## 与 Electron 版的差异
 
 两端在标签编辑、歌词匹配和插件能力上仍有差异。原生版的标签编辑器导出副本。插件能否在原生版运行取决于其声明的接口及 JavaScriptCore 宿主支持。SQLite 负责持久化，运行时仍会载入本地曲目索引。
@@ -124,4 +136,4 @@ LYRICSADAPTER_AUDIO_DIR="/path/to/music" xcrun swift test
 
 本项目代码：[GPLv3](LICENSE)。GRDB.swift 为 MIT，MelismaKit 为 AGPLv3，组合及对应源码义务、修改和来源详见 [NOTICES.md](NOTICES.md)。图标与占位封面：[CC BY 4.0](AppAssets/LICENSE)。
 
-“帮助 → 来源、许可证与对应源码”可定位 `Contents/Resources/CorrespondingSource.zip`。迁出时保留构建脚本的可执行位、隐藏的 `.gitignore`、清单、锁文件、`Packaging/`、源码、测试、资源和许可；若从分发源码迁出，请同时保留 `Vendor/`。不需要复制 `.build/`、应用包、个人音乐或存档。
+“帮助 → 来源、许可证与对应源码”可定位 `Contents/Resources/CorrespondingSource.zip`。迁出时保留构建脚本的可执行位、隐藏的 `.gitignore`、清单、锁文件、`Packaging/`、源码、测试、资源和许可；若从分发源码迁出，请同时保留 `Vendor/`。无需复制 `.build/`、应用包、个人音乐或存档。
