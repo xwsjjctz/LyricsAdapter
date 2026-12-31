@@ -29,15 +29,14 @@ what you did not run and any remaining uncertainty.
 
 **Run tests, typechecks or builds only in these cases.**
 
-- The user requests them. For a general test request, run `npm test` for the
-  local native app only.
+- The user requests them. For a general test request, run both `npm test`
+  for the local native app and `npm run test:electron` for Electron unit tests.
 - Before opening a GitHub PR into `master` or starting the release workflow,
   run `npm run check` on macOS or Windows. It builds and tests the local
   native app. PR Check covers both SwiftUI and WinUI 3.
 
-Run Electron or plugin checks only on explicit request, even when updating
-Electron code. A request for Electron tests alone excludes E2E. Run Electron
-E2E only if the user specifically requests it.
+Skip Electron E2E unless the user explicitly requests E2E. Run additional
+Electron checks and plugin checks only when specifically requested.
 
 When checks are authorized, cover IPC, preload, storage and native changes at the
 affected integration or platform boundary. Inspect UI changes visually.
