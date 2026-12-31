@@ -16,7 +16,7 @@ struct WallResize: Identifiable {
     let songs: [Track]
     let tiles: [Tile]
 
-    init?(target: CGSize, songs: [Track], viewport: LibraryViewport, preferred: Track.ID?) {
+    init?(target: CGSize, songs: [Track], viewport: LibraryViewport, preferred: Track.ID?, selecting: Bool = false) {
         let old = viewport.metrics
         guard old.width > 0, old.height > 0, target.width > 0, target.height > 0,
               abs(old.width - target.width) > 1, !songs.isEmpty else { return nil }
@@ -31,8 +31,8 @@ struct WallResize: Identifiable {
         let unit = target.width / CGFloat(columns)
         let bands = viewport.bands(songs.count, columns: columns)
         guard let last = bands.last else { return nil }
-        let next = LibraryViewport.Metrics(width: target.width, height: target.height,
-                                           content: CGFloat(last.top + last.height) * unit)
+        let content = CGFloat(last.top + last.height) * unit + WallBand.controlsInset(selecting: selecting)
+        let next = LibraryViewport.Metrics(width: target.width, height: target.height, content: content)
         let offset = viewport.resizedOffset(from: old, to: next, songs: songs, list: false, preferred: preferred) ?? 0
         let landing = WallBand.visible(in: bands, unit: unit, offset: min(next.range, offset), height: next.height)
         // An index identifies an occurrence even in playlists with repeats.

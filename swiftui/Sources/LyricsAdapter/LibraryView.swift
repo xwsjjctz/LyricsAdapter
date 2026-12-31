@@ -96,7 +96,7 @@ struct LibraryView: View {
                   swap == nil, let target = note.object as? CGSize else { return }
             if abs(target.width - size.width) < 1 { wallResize = nil; return }
             wallResize = WallResize(target: target, songs: player.catalog.tracks(requested.route),
-                                    viewport: wallViewport, preferred: player.current?.id)
+                                    viewport: wallViewport, preferred: player.current?.id, selecting: player.selecting)
         }
         .onChange(of: size) {
             if flight != nil { finish() }
@@ -215,6 +215,7 @@ struct LibraryView: View {
                 .frame(maxWidth: .infinity).padding(.bottom, 102)
             } else {
                 TrackBrowser(page: page, songs: songs, size: size, viewport: viewport(page),
+                             transitioning: swap != nil || wallResize != nil,
                              anchor: swap?.to == page ? swap?.anchor : nil)
             }
         }
@@ -262,7 +263,7 @@ private struct TrackFields: View {
     }
 }
 
-private struct NowPlayingBars: View {
+struct NowPlayingBars: View {
     @Environment(Player.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var visible = false
@@ -293,7 +294,9 @@ private struct TrackBrowser: View {
     let songs: [Track]
     let size: CGSize
     let viewport: LibraryViewport
+    let transitioning: Bool
     let anchor: Track.ID?
+    @State private var palette: CollectionPalette?
     @State private var scroll = ScrollPosition(edge: .top)
     @State private var dragToken = UUID().uuidString
     @State private var dropIndex: Int?
@@ -333,7 +336,22 @@ private struct TrackBrowser: View {
             }
         } else {
             songScroll
+                .task(id: player.current?.artworkID ?? songs.first?.artworkID) {
+                    guard let track = player.current ?? songs.first else { return }
+                    let next = await Artwork.shared.palette(for: track)
+                    guard !Task.isCancelled else { return }
+                    withAnimation(reduced ? nil : .easeInOut(duration: 0.45)) { palette = next }
+                }
+                .onChange(of: songs) { updateExpandedPoster(animated: false) }
         }
+    }
+
+    private func updateExpandedPoster(animated: Bool, tapped: Int? = nil) {
+        let index = tapped ?? player.current.flatMap { viewport.index(of: $0.id, in: songs) }
+        guard viewport.expandedPoster != index else { return }
+        let motion: Animation? = animated && !reduced && !transitioning && !player.focus
+            ? .smooth(duration: 0.42) : nil
+        withAnimation(motion) { viewport.expandedPoster = index }
     }
 
     private var heading: some View {
@@ -368,16 +386,20 @@ private struct TrackBrowser: View {
         let columns = WallBand.columns(for: size.width)
         let unit = size.width / CGFloat(columns)
         let bands = page.list ? [] : viewport.bands(songs.count, columns: columns)
+        let controlsInset = WallBand.controlsInset(selecting: player.selecting)
         func locate(_ animated: Bool, onlyIfOutside: Bool = false) {
             guard let id = player.current?.id, let index = viewport.index(of: id, in: songs) else { return }
             let metrics = viewport.metrics
-            let tile = page.list ? nil : WallBand.bounds(of: index, in: bands, unit: unit)
-            if onlyIfOutside, let tile, tile.overlaps(metrics.offset...(metrics.offset + metrics.height)) { return }
+            let tile = page.list ? nil : WallBand.bounds(
+                of: index, in: viewport.bands(songs.count, columns: columns), unit: unit)
+            let viewportHeight = metrics.height > 0 ? metrics.height : size.height
+            let usableHeight = max(1, viewportHeight - controlsInset)
+            if onlyIfOutside, let tile,
+               tile.lowerBound >= metrics.offset && tile.upperBound <= metrics.offset + usableHeight { return }
             viewport.resizeAnchor = nil
-            withAnimation(animated ? .smooth(duration: 0.4) : nil) {
+            withAnimation(animated && !reduced ? .smooth(duration: 0.4) : nil) {
                 if let tile {
-                    let height = metrics.height > 0 ? metrics.height : size.height
-                    scroll.scrollTo(y: max(0, (tile.lowerBound + tile.upperBound - height) / 2))
+                    scroll.scrollTo(y: max(0, (tile.lowerBound + tile.upperBound - usableHeight) / 2))
                 } else {
                     scroll.scrollTo(id: index, anchor: .center)
                 }
@@ -396,29 +418,20 @@ private struct TrackBrowser: View {
                     }
                 } else {
                     ForEach(bands) { band in
-                        ZStack(alignment: .topLeading) {
-                            Color.clear
-                            ForEach(band.slots.indices, id: \.self) { index in
-                                let slot = band.slots[index]
-                                let song = songs[band.id + index]
-                                entry(index: band.id + index) {
-                                    Poster(track: song, columns: slot.w, rows: slot.h,
-                                           edge: CGFloat(max(slot.w, slot.h)) * unit, viewport: viewport)
-                                        .frame(width: CGFloat(slot.w) * unit, height: CGFloat(slot.h) * unit)
-                                        .libraryCue(.poster(song.id))
-                                }
-                                .offset(x: CGFloat(slot.x) * unit, y: CGFloat(slot.y) * unit)
-                                .zIndex(player.current?.id == song.id ? 1 : 0)
-                            }
+                        wallBand(band, unit: unit) { index in
+                            let song = songs[index]
+                            let sameTrack = player.current?.id == song.id
+                            player.activate(song)
+                            guard !player.selecting, player.current?.id == song.id else { return }
+                            updateExpandedPoster(animated: true, tapped: index)
+                            if sameTrack { locate(true, onlyIfOutside: true) }
                         }
-                        .frame(width: size.width, height: CGFloat(band.height) * unit)
-                        .id(band.id)
                     }
                 }
             }
             .scrollTargetLayout()
             .padding(.horizontal, page.list ? LibraryListLayout.gutter : 0)
-            .padding(.bottom, page.list ? (player.selecting ? 174 : 102) : 0)
+            .padding(.bottom, page.list ? (player.selecting ? 174 : 102) : controlsInset)
         }
         .scrollPosition($scroll)
         .scrollIndicators(.never)
@@ -448,10 +461,12 @@ private struct TrackBrowser: View {
         .onHover { viewport.hovered = $0 }
         .onAppear {
             viewport.resizeAnchor = nil
-            viewport.clickedPoster = nil
+            if !page.list { updateExpandedPoster(animated: false) }
             if let anchor, let index = songs.firstIndex(where: { $0.id == anchor }) {
                 if page.list { scroll.scrollTo(id: index, anchor: .top) }
-                else if let y = WallBand.top(of: index, in: bands, unit: unit) { scroll.scrollTo(y: y) }
+                else if let y = WallBand.top(of: index, in: viewport.bands(songs.count, columns: columns), unit: unit) {
+                    scroll.scrollTo(y: y)
+                }
             } else if let saved = player.scrollOffsets[page] {
                 scroll.scrollTo(y: saved)
             } else {
@@ -461,16 +476,36 @@ private struct TrackBrowser: View {
         .onDisappear {
             if player.catalog.shelves.contains(page.route.shelf) { player.scrollOffsets[page] = viewport.metrics.offset }
         }
-        .onChange(of: player.current?.id) { _, id in
+        .onChange(of: player.current?.id) {
             viewport.resizeAnchor = nil
-            defer { viewport.clickedPoster = nil }
-            // A click already names an on-screen tile, even if the same
-            // track also appears in a different band of a legacy playlist.
-            if !page.list, let id, viewport.clickedPoster == id { return }
+            if !page.list { updateExpandedPoster(animated: true) }
             if player.active.shelf == page.route.shelf { locate(true, onlyIfOutside: true) }
         }
         .onChange(of: songs.count) { viewport.resizeAnchor = nil }
         .onChange(of: player.locateRequest) { locate(true) }
+    }
+
+    private func wallBand(_ band: WallBand, unit: CGFloat, activate: @escaping (Int) -> Void) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            ForEach(band.slots.indices, id: \.self) { index in
+                let slot = band.slots[index]
+                let position = band.id + index
+                let song = songs[position]
+                let rect = slot.rect(unit: unit)
+                let current = viewport.expandedPoster == position && player.current?.id == song.id
+                entry(index: position) {
+                    WallPoster(track: song, size: rect.size, gap: slot.gap, palette: palette,
+                               current: current, transitioning: transitioning) { activate(position) }
+                        .frame(width: rect.width, height: rect.height)
+                        .libraryCue(.poster(song.id))
+                }
+                .offset(x: rect.minX, y: rect.minY)
+                .zIndex(current ? 1 : 0)
+            }
+        }
+        .frame(width: size.width, height: CGFloat(band.height) * unit)
+        .id(band.id)
     }
 
     @ViewBuilder
@@ -664,7 +699,7 @@ private struct TrackSelectionMark: View {
     }
 }
 
-private struct SelectionBadge: View {
+struct SelectionBadge: View {
     let selected: Bool
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -685,76 +720,6 @@ struct TrackLabel: View {
             Text(track.artist).font(.system(size: 11)).foregroundStyle(.secondary).frame(height: 15)
         }
         .lineLimit(1)
-    }
-}
-
-private struct Poster: View {
-    @Environment(Player.self) private var player
-    @State private var hovering = false
-    let track: Track
-    let columns: Int
-    let rows: Int
-    let edge: CGFloat
-    let viewport: LibraryViewport
-    @Environment(\.displayScale) private var displayScale
-
-    var body: some View {
-        let selected = player.current?.id == track.id
-        let big = columns >= 4 && rows >= 3
-        let detail = columns > 2 || rows > 2 || selected || hovering
-        return Button {
-            player.activate(track)
-            if !player.selecting, !selected, player.current?.id == track.id {
-                viewport.clickedPoster = track.id
-            }
-        } label: {
-            Cover(track: track, pixels: edge * displayScale <= 512 ? 512 : 896, poster: true)
-                .scaleEffect(hovering ? 1.04 : 1)
-                .overlay {
-                    LinearGradient(stops: [.init(color: .clear, location: 0.35),
-                                           .init(color: .black.opacity(0.18), location: 0.58),
-                                           .init(color: .black.opacity(0.72), location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                        .opacity(detail ? 1 : 0.6)
-                        .libraryCue(.label(track.id))
-                }
-                .overlay(alignment: .bottomLeading) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(track.title)
-                            .font(.system(size: big ? 19 : 13, weight: .heavy))
-                            .lineLimit(big ? 2 : 1)
-                        if detail {
-                            Text(track.artist).font(.system(size: big ? 12 : 11, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.78)).lineLimit(1)
-                        }
-                    }
-                    .padding(.horizontal, big ? 14 : 10).padding(.bottom, big ? 13 : 9)
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.45), radius: 3)
-                    .libraryCue(.label(track.id))
-                }
-                .clipped()
-                .overlay { if selected && !player.selecting { PulseRing(clock: player.clock) } }
-                .overlay { if player.selecting { SelectionBadge(selected: player.selection.contains(track.id)) } }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).focusable(false)
-        .onHover { inside in
-            withAnimation(.easeOut(duration: 0.42)) { hovering = inside }
-        }
-        .accessibilityLabel("\(player.selecting ? "选择" : "播放") \(track.title) · \(track.artist)")
-        .accessibilityAddTraits(player.selecting && player.selection.contains(track.id) ? .isSelected : [])
-    }
-}
-
-private struct PulseRing: View {
-    let clock: PlaybackClock
-
-    var body: some View {
-        let tint = Color(red: 0.97, green: 0.62, blue: 0.84)
-        Rectangle().strokeBorder(tint.opacity(0.65 + clock.level * 0.35), lineWidth: 3)
-            .shadow(color: tint.opacity(0.6), radius: 8 + clock.level * 22)
-            .allowsHitTesting(false)
     }
 }
 

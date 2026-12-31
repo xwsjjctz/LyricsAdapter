@@ -83,12 +83,36 @@ struct Session: Codable {
 @Observable final class PlaybackClock {
     var time: TimeInterval = 0
     var captionTime: TimeInterval = 0
-    var level = 0.0
+    private(set) var level = 0.0
+    private(set) var posterLevel = 0.0
+    @ObservationIgnored private var peak = 0.12
+    @ObservationIgnored private var envelope = 0.0
     var line = -1
     private(set) var seekGeneration = 0
     private(set) var lastSeekWasLyricTap = false
 
+    /// Preserve the raw backdrop level. Adapt the poster to each recording
+    /// with a fast attack and a softer release, independent of the frame rate.
+    func updateMeter(_ sample: Double, elapsed: Double) {
+        level = sample.isFinite ? min(1, max(0, sample)) : 0
+        let dt = min(0.1, max(0, elapsed))
+        peak = max(0.12, level, peak * exp(-dt / 8))
+        let ratio = max(0, level - 0.016) / (peak - 0.016)
+        let target = ratio * ratio
+        envelope += (target - envelope) * (1 - exp(-dt * (target > envelope ? 16 : 5)))
+        let next = (envelope * 64).rounded() / 64
+        if next != posterLevel { posterLevel = next }
+    }
+
+    func resetMeter() {
+        level = 0
+        peak = 0.12
+        envelope = 0
+        posterLevel = 0
+    }
+
     func markSeek(lyricTap: Bool = false) {
+        resetMeter()
         lastSeekWasLyricTap = lyricTap
         seekGeneration &+= 1
     }
@@ -1107,7 +1131,7 @@ enum Panel {
     private func stopClock() {
         ticker?.invalidate()
         ticker = nil
-        clock.level = 0
+        clock.resetMeter()
         playing = false
         syncSystem()
     }
@@ -1120,12 +1144,20 @@ enum Panel {
 
     @objc private func tick() {
         guard let currentTime = audio?.currentTime ?? stream?.elapsed else { return }
-        let jumped = abs(currentTime - clock.time) >= 0.35
+        let elapsed = currentTime - clock.time
+        let jumped = abs(elapsed) >= 0.35
         if jumped { clock.markSeek() }
         updateTime(currentTime, discontinuity: jumped)
-        guard let audio else { return }
-        audio.updateMeters()
-        clock.level = min(1, pow(10, Double(audio.averagePower(forChannel: 0)) / 32))
+        if let audio {
+            audio.updateMeters()
+            var power: Float = -160
+            for channel in 0..<audio.numberOfChannels {
+                power = max(power, audio.averagePower(forChannel: channel))
+            }
+            clock.updateMeter(pow(10, Double(power) / 32), elapsed: elapsed)
+        } else {
+            clock.updateMeter(stream?.meterLevel ?? 0, elapsed: elapsed)
+        }
     }
 
     private func updateTime(_ time: Double, discontinuity: Bool = false) {

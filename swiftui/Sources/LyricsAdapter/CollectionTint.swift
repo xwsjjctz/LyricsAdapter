@@ -44,7 +44,7 @@ struct CollectionPalette: Sendable {
     }
 }
 
-private extension Artwork {
+extension Artwork {
     func palette(for track: Track) async -> CollectionPalette? {
         guard track.url.isFileURL || track.artworkURL != nil || track.embeddedCover != nil,
               let image = await image(for: track, pixels: 128), !Task.isCancelled else { return nil }

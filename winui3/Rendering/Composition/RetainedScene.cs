@@ -17,7 +17,6 @@ internal sealed partial class Scene
     private SurfaceLayer? libraryLayer;
     private PlayingIndicator? indicator;
     private Rect indicatorBox;
-    private double meterAt, meterDue;
     private bool libraryMoving, showingFocus;
     private readonly record struct Hover(int Song, Shelf? Shelf, bool Heading);
     private Hover hover;
@@ -66,7 +65,9 @@ internal sealed partial class Scene
     private void ComposeLibrary(CompositionHost layers, RenderDirty dirty)
     {
         libraryLayer ??= new(layers);
+        posterCaption ??= new(layers);
         posters ??= layers.Group();
+        posterGlow ??= new(layers);
         indicator ??= new(layers);
         bool pointer = (dirty & RenderDirty.Pointer) != 0;
         var current = pointer ? LibraryHover() : hover;
@@ -84,17 +85,7 @@ internal sealed partial class Scene
             target.DrawImage(scene);
         }
         if (redraw || (dirty & (RenderDirty.Transport | RenderDirty.Clock)) != 0)
-            indicator.Place(indicatorBox, P.List, P.List ? (float)ListClipTop : 0, !Reduced && player.Rate > 0);
-        if (indicator.Metered)
-        {
-            if (now + .001 >= meterDue)
-            {
-                indicator.Level(player.Level((float)Clamp(now - meterAt, .001, .1)));
-                meterAt = now;
-                meterDue = now - meterDue >= BackdropPeriod ? now + BackdropPeriod : meterDue + BackdropPeriod;
-            }
-            WakeAt(meterDue);
-        }
+            indicator.Place(indicatorBox, P.List ? (float)ListClipTop : 0, !Reduced && player.Rate > 0);
         ComposeLibraryOverlays(layers, redraw, pointer);
         ComposePosters(layers, redraw);
         ComposeTransport(layers, dirty, redraw);

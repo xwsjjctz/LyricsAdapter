@@ -3,13 +3,21 @@
 // Swift port with local band coordinates; see NOTICES.md for the original files.
 import Foundation
 
-/// Direct port of wallLayout.ts / wallPacker.ts. A band is a lazy scrolling
-/// unit; tiles in a band are local coordinates, not absolute document offsets.
-struct WallBand: Identifiable {
-    struct Slot {
+/// A lazy scrolling band stores tile positions in local grid units.
+struct WallBand: Identifiable, Equatable {
+    struct Slot: Equatable {
         var x, y, w, h: Int
+        var gap: CGFloat = 0
         init(_ x: Int, _ y: Int, _ w: Int, _ h: Int) {
             self.x = x; self.y = y; self.w = w; self.h = h
+        }
+
+        /// Drawing, hit areas, flight endpoints and resize snapshots use the same inset.
+        func rect(unit: CGFloat) -> CGRect {
+            guard unit > gap else { return .zero }
+            return CGRect(x: CGFloat(x) * unit, y: CGFloat(y) * unit,
+                          width: CGFloat(w) * unit, height: CGFloat(h) * unit)
+                .insetBy(dx: gap / 2, dy: gap / 2)
         }
     }
     let id: Int  // first track index
@@ -17,105 +25,108 @@ struct WallBand: Identifiable {
     let top: Int
     let height: Int
 
-    private static let compact: [[Slot]] = [
-        [], [.init(0,0,6,3)],
-        [.init(0,0,4,4), .init(4,0,2,4)],
-        [.init(0,0,4,2), .init(4,0,2,4), .init(0,2,4,2)],
-        [.init(0,0,4,2), .init(4,0,2,2), .init(0,2,2,2), .init(2,2,4,2)],
-        [.init(0,0,4,4), .init(4,0,2,4), .init(0,4,2,2), .init(2,4,2,2), .init(4,4,2,2)],
-        [.init(0,0,4,2), .init(4,0,2,2), .init(0,2,2,4), .init(2,2,4,2), .init(2,4,2,2), .init(4,4,2,2)],
-        [.init(0,0,2,2), .init(2,0,2,2), .init(4,0,2,4), .init(0,2,4,2),
-         .init(0,4,4,4), .init(4,4,2,2), .init(4,6,2,2)]
+    static func controlsInset(selecting: Bool) -> CGFloat { selecting ? 150 : 90 }
+
+    // One six-column panel in portrait, two on a laptop. Intermediate widths
+    // get a narrow strip of sleeves instead of stretching the main pictures.
+    static func columns(for width: CGFloat) -> Int {
+        max(6, Int((width / 300).rounded()) * 3)
+    }
+
+    // Each full panel can give any of its five songs a four-cell square.
+    // Keep the panel footprint constant so expanding never moves other bands.
+    private static let panels: [[Slot]] = [
+        [.init(0,0,4,4), .init(4,0,2,2), .init(4,2,2,2), .init(0,4,3,2), .init(3,4,3,2)],
+        [.init(0,0,3,3), .init(3,0,3,3), .init(0,3,2,3), .init(2,3,2,3), .init(4,3,2,3)],
+        [.init(0,0,2,2), .init(2,0,2,2), .init(4,0,2,2), .init(0,2,3,4), .init(3,2,3,4)],
+        [.init(0,0,4,3), .init(4,0,2,3), .init(0,3,2,3), .init(2,3,2,3), .init(4,3,2,3)]
     ]
 
-    private static func hash(_ seed: Int) -> Double {
-        var x = UInt32(truncatingIfNeeded: seed + 1) &* 0x9e3779b1
-        x = (x ^ (x >> 16)) &* 0x85ebca6b
-        x = (x ^ (x >> 13)) &* 0xc2b2ae35
-        return Double(x ^ (x >> 16)) / 4_294_967_296
-    }
-
-    private static func block(_ width: Int, hero: Bool) -> [Slot] {
-        if hero && width == 7 {
-            return [.init(0,0,4,4), .init(4,0,3,3), .init(4,3,3,3), .init(0,4,2,2), .init(2,4,2,2)]
-        }
-        if hero {
-            return [.init(0,0,4,4), .init(4,0,2,2), .init(4,2,2,2),
-                    .init(0,4,2,2), .init(2,4,2,2), .init(4,4,2,2)]
-        }
-        if width == 6 { return [.init(0,0,3,3), .init(3,0,3,3), .init(0,3,3,3), .init(3,3,3,3)] }
-        if width == 2 { return [.init(0,0,2,2), .init(0,2,2,2), .init(0,4,2,2)] }
-        return [.init(0,0,width,3), .init(0,3,width,3)]
-    }
-
-    private static func wide(_ band: Int, columns: Int) -> [Slot] {
-        let count = columns < 12 && band % 2 == 1 ? 0 : max(1, Int((Double(columns) / 11).rounded()))
-        var heroes = (0..<count).map { hash(band * 31 + $0) < 0.5 ? 7 : 6 }
-        if columns - heroes.reduce(0, +) == 1 { heroes[0] = 13 - heroes[0] }
-        var left = columns - heroes.reduce(0, +)
-        var blocks: [(width: Int, hero: Bool)] = []
-        let choices = hash(band * 17 + 3) < 0.3 ? [4, 6, 3, 2] : [6, 3, 2]
-        for width in choices {
-            while left >= width && left - width != 1 {
-                blocks.append((width, false))
-                left -= width
-                if width == 4 { break }
+    private static func panel(_ number: Int, count: Int) -> [Slot] {
+        switch count {
+        case 1: return [.init(0,0,6,4)]
+        case 2: return [.init(0,0,3,3), .init(3,0,3,3)]
+        case 3: return [.init(0,0,4,4), .init(4,0,2,2), .init(4,2,2,2)]
+        case 4: return [.init(0,0,3,3), .init(3,0,3,3), .init(0,3,3,3), .init(3,3,3,3)]
+        default:
+            return panels[number % panels.count].map { slot in
+                var tile = slot
+                if number % 3 == 2 { tile.x = 6 - tile.x - tile.w }
+                if number % 5 >= 3 { tile.y = 6 - tile.y - tile.h }
+                return tile
             }
         }
-        let rotate = Int(hash(band * 7) * Double(blocks.count))
-        blocks = Array(blocks.dropFirst(rotate)) + Array(blocks.prefix(rotate))
-        for (index, width) in heroes.enumerated() {
-            let fraction = (Double(index) + (band % 2 == 0 ? 0.2 : 0.7)) / Double(count)
-            let position = Int((fraction * Double(blocks.count)).rounded()) + index
-            blocks.insert((width, true), at: min(position, blocks.count))
-        }
-        var origin = 0
-        var result: [Slot] = []
-        for (index, item) in blocks.enumerated() {
-            for var tile in block(item.width, hero: item.hero) {
-                if hash(band * 101 + index) < 0.5 { tile.x = item.width - tile.x - tile.w }
-                if hash(band * 211 + index) < 0.35 { tile.y = 6 - tile.y - tile.h }
-                tile.x += origin
-                result.append(tile)
-            }
-            origin += item.width
-        }
-        return result
     }
 
     static func pack(_ count: Int, columns: Int) -> [WallBand] {
+        precondition(columns >= 6 && columns.isMultiple(of: 3))
         var bands: [WallBand] = []
         var start = 0
+        let gap: CGFloat = columns == 6 ? 3 : 5
         while start < count {
-            let remaining = count - start
-            var slots: [Slot]
-            if columns == 6 {
-                slots = count == 1 ? [Slot(0,0,2,2)] : compact[min(remaining, 7)]
-                if bands.count % 2 == 1 {
-                    for i in slots.indices { slots[i].x = 6 - slots[i].x - slots[i].w }
+            var slots: [Slot] = []
+            for x in stride(from: 0, to: columns, by: 6) {
+                let left = count - start - slots.count
+                guard left > 0 else { break }
+                let group: [Slot]
+                if columns - x == 3 {
+                    let height = left < 3 ? 3 : 2
+                    group = (0..<min(left, 3)).map { Slot(0, $0 * height, 3, height) }
+                } else {
+                    group = panel(bands.count * 3 + x / 6, count: min(5, left))
                 }
-            } else {
-                slots = wide(bands.count, columns: columns)
-                if remaining < slots.count {
-                    let big = remaining >= 3
-                    slots = big ? [Slot(0,0,4,4)] : []
-                    var x = big ? 4 : 0, y = 0
-                    while slots.count < remaining {
-                        if x + 2 > columns {
-                            y += 2
-                            x = big && y < 4 ? 4 : 0
-                        }
-                        slots.append(Slot(x,y,2,2))
-                        x += 2
-                    }
+                for var tile in group {
+                    tile.x += x
+                    tile.gap = gap
+                    slots.append(tile)
                 }
             }
             slots.sort { ($0.y, $0.x) < ($1.y, $1.x) }
-            let top = bands.last.map { $0.top + $0.height } ?? 0
             let height = slots.reduce(0) { max($0, $1.y + $1.h) }
-            bands.append(WallBand(id: start, slots: slots, top: top, height: height))
+            bands.append(WallBand(id: start, slots: slots, top: bands.count * 6, height: height))
             start += slots.count
         }
         return bands
+    }
+
+    /// Keep each occurrence's array index, even when a playlist repeats a song.
+    /// Pick the closest corner for the enlarged artwork and let its neighbours
+    /// occupy the remaining rectangles in reading order.
+    static func expanding(_ index: Int, in bands: [WallBand]) -> [WallBand] {
+        guard let first = bands.first, !first.slots.isEmpty, index >= 0 else { return bands }
+        // All bands except the tail have the same capacity.
+        let n = index / first.slots.count
+        guard bands.indices.contains(n) else { return bands }
+        let band = bands[n], i = index - band.id
+        var slots = band.slots
+        guard slots.indices.contains(i) else { return bands }
+        let active = slots[i]
+        let origin = active.x / 6 * 6
+        let members = slots.indices.filter { slots[$0].x / 6 == active.x / 6 }
+        let template: [Slot]
+        switch members.count {
+        case 5: template = panels[0]
+        case 4: template = [.init(0,0,4,4), .init(4,0,2,4), .init(0,4,3,2), .init(3,4,3,2)]
+        case 3 where active.w == 3:
+            template = [.init(0,0,3,3), .init(0,3,3,2), .init(0,5,3,1)]
+        case 3: template = panel(0, count: 3)
+        default: return bands
+        }
+        let width = template.reduce(0) { max($0, $1.x + $1.w) }
+        let height = template.reduce(0) { max($0, $1.y + $1.h) }
+        let positions = template.map { slot in
+            var tile = slot
+            if active.x - origin + active.w / 2 >= width / 2 { tile.x = width - tile.x - tile.w }
+            if active.y + active.h / 2 >= height / 2 { tile.y = height - tile.y - tile.h }
+            tile.x += origin
+            tile.gap = active.gap
+            return tile
+        }
+        slots[i] = positions[0]
+        let rest = positions.dropFirst().sorted { ($0.y, $0.x) < ($1.y, $1.x) }
+        for (j, slot) in zip(members.filter({ $0 != i }), rest) { slots[j] = slot }
+        var result = bands
+        result[n] = WallBand(id: band.id, slots: slots, top: band.top, height: band.height)
+        return result
     }
 }

@@ -115,6 +115,11 @@ final class RemotePlaybackTests: XCTestCase {
             if i > 0 { player.step(1) }
             XCTAssertEqual(player.current?.title, song.title)
             try await until(player) { player.playing && player.clock.time > 0.08 && (player.current?.duration ?? 0) > 0 }
+            // Some external fixtures start with a long silence. Opt in for
+            // fixtures with a known audible section near the start.
+            if ProcessInfo.processInfo.environment["LYRICSADAPTER_CHECK_LEVEL"] == "1" {
+                try await until(player) { player.clock.posterLevel > 0.05 }
+            }
             player.browse(.source(.local))
             XCTAssertEqual(player.active.shelf, .cloud(.pan123))
             XCTAssertTrue(player.playing)
@@ -123,6 +128,7 @@ final class RemotePlaybackTests: XCTestCase {
             try await until(player) { player.playing && player.clock.time > duration * 0.55 + 0.1 }
             player.pause()
             XCTAssertFalse(player.playing)
+            XCTAssertEqual(player.clock.posterLevel, 0)
             XCTAssertEqual(player.clock.time, duration * 0.55, accuracy: 2)
             player.toggle()
             try await until(player) { player.playing }

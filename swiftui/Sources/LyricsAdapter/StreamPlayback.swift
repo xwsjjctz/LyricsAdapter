@@ -7,6 +7,7 @@ import AVFoundation
     enum Event { case ready, running(Bool), duration(Double), metadata(M4AMovie), finished, failed }
     private var inspection: Task<Void, Never>?
     private let source: RemoteAudioSource
+    private let meter = StreamAudioMeter()
     private var observations: [NSKeyValueObservation] = []
     private var notifications: [NSObjectProtocol] = []
     private var changed: ((Event) -> Void)?
@@ -30,7 +31,10 @@ import AVFoundation
             item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
                 Task { @MainActor in
                     switch item.status {
-                    case .readyToPlay: self?.changed?(.ready)
+                    case .readyToPlay:
+                        guard let self, self.source.player.currentItem === item else { return }
+                        self.meter.attach(to: item)
+                        self.changed?(.ready)
                     case .failed: self?.changed?(.failed)
                     default: break
                     }
@@ -57,8 +61,20 @@ import AVFoundation
     }
 
     func setVolume(_ volume: Float) { source.player.volume = volume }
-    func play() { source.player.play() }
-    func pause() { source.player.pause() }
+    func play() {
+        meter.reset()
+        source.player.play()
+    }
+
+    func pause() {
+        source.player.pause()
+        meter.reset()
+    }
+
+    var meterLevel: Double {
+        guard !seeking, source.player.timeControlStatus == .playing else { return 0 }
+        return meter.level
+    }
 
     var elapsed: Double? {
         let time = source.player.currentTime().seconds
@@ -69,10 +85,13 @@ import AVFoundation
         seekID &+= 1
         let id = seekID
         seeking = true
+        meter.reset()
         source.player.seek(to: CMTime(seconds: seconds, preferredTimescale: 60_000),
                            toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
-                if self?.seekID == id { self?.seeking = false }
+                guard let self, self.seekID == id else { return }
+                self.meter.reset()
+                self.seeking = false
             }
         }
     }
@@ -83,7 +102,7 @@ import AVFoundation
         observations.removeAll()
         for token in notifications { NotificationCenter.default.removeObserver(token) }
         notifications.removeAll()
-        source.player.pause()
+        pause()
         source.cancel()
     }
 }

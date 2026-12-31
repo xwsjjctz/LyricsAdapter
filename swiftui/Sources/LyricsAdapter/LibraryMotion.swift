@@ -18,7 +18,15 @@ import SwiftUI
     var hovered = false
     @ObservationIgnored var frame = CGRect.zero
     @ObservationIgnored var resizeAnchor: WallAnchor?
-    @ObservationIgnored var clickedPoster: Track.ID?
+
+    // Keep the tapped occurrence when a legacy playlist repeats a track.
+    var expandedPoster: Int? {
+        didSet {
+            currentIndex = expandedPoster
+            resizeAnchor = nil
+            expanded = nil
+        }
+    }
 
     // Window resizing can invalidate the surrounding layout many times.
     // Validate the hint against the live array after filtering or reordering.
@@ -34,7 +42,20 @@ import SwiftUI
     // Band packing depends on count and columns, not the scroll position, the
     // playing song, the window height or the actual identities in those slots.
     @ObservationIgnored private var packed: [(count: Int, columns: Int, bands: [WallBand])] = []
+    @ObservationIgnored private var expanded: (count: Int, columns: Int, index: Int, bands: [WallBand])?
+
     func bands(_ count: Int, columns: Int) -> [WallBand] {
+        let base = baseBands(count, columns: columns)
+        guard let expandedPoster else { return base }
+        if let expanded, expanded.count == count, expanded.columns == columns, expanded.index == expandedPoster {
+            return expanded.bands
+        }
+        let result = WallBand.expanding(expandedPoster, in: base)
+        expanded = (count, columns, expandedPoster, result)
+        return result
+    }
+
+    private func baseBands(_ count: Int, columns: Int) -> [WallBand] {
         // Keep both ends of a preset switch. Measuring the outgoing wall
         // must not evict the layout the incoming scroll view just prepared.
         if let hit = packed.first(where: { $0.count == count && $0.columns == columns }) { return hit.bands }
@@ -57,7 +78,8 @@ import SwiftUI
         if resizeAnchor == nil {
             guard old.offset >= 1 else { return 0 }
             let previous = bands(songs.count, columns: WallBand.columns(for: old.width))
-            resizeAnchor = WallAnchor(songs: songs, bands: previous, viewport: old, preferred: preferred)
+            let preferredIndex = preferred.flatMap { index(of: $0, in: songs) }
+            resizeAnchor = WallAnchor(songs: songs, bands: previous, viewport: old, preferredIndex: preferredIndex)
         }
         let columns = WallBand.columns(for: next.width)
         return resizeAnchor?.offset(songs: songs, bands: bands(songs.count, columns: columns),
@@ -93,8 +115,6 @@ import SwiftUI
 }
 
 extension WallBand {
-    static func columns(for width: CGFloat) -> Int { width < 720 ? 6 : max(8, Int((width / 200).rounded()) * 2) }
-
     // Binary search skips all bands above the visible window. Coordinates
     // stay relative to the scroll viewport, including partially visible art.
     static func visible(in bands: [Self], unit: CGFloat, offset: CGFloat, height: CGFloat)
@@ -109,8 +129,7 @@ extension WallBand {
         for band in bands.dropFirst(lo) {
             if CGFloat(band.top) * unit >= offset + height { break }
             for (i, slot) in band.slots.enumerated() {
-                let rect = CGRect(x: CGFloat(slot.x) * unit, y: CGFloat(band.top + slot.y) * unit - offset,
-                                  width: CGFloat(slot.w) * unit, height: CGFloat(slot.h) * unit)
+                let rect = slot.rect(unit: unit).offsetBy(dx: 0, dy: CGFloat(band.top) * unit - offset)
                 if rect.maxY > 0, rect.minY < height { result.append((band.id + i, rect)) }
             }
         }
@@ -131,8 +150,8 @@ extension WallBand {
         let band = bands[lo - 1]
         guard band.slots.indices.contains(index - band.id) else { return nil }
         let slot = band.slots[index - band.id]
-        let top = CGFloat(band.top + slot.y) * unit
-        return top...(top + CGFloat(slot.h) * unit)
+        let rect = slot.rect(unit: unit).offsetBy(dx: 0, dy: CGFloat(band.top) * unit)
+        return rect.minY...rect.maxY
     }
 }
 
@@ -143,14 +162,12 @@ struct WallAnchor {
     let id: Track.ID
     let fraction: CGFloat
 
-    init?(songs: [Track], bands: [WallBand], viewport: LibraryViewport.Metrics, preferred: Track.ID? = nil) {
+    init?(songs: [Track], bands: [WallBand], viewport: LibraryViewport.Metrics, preferredIndex: Int? = nil) {
         guard viewport.width > 0, viewport.height > 0, !songs.isEmpty else { return nil }
         let unit = viewport.width / CGFloat(WallBand.columns(for: viewport.width))
         let middle = viewport.height / 2
         let visible = WallBand.visible(in: bands, unit: unit, offset: viewport.offset, height: viewport.height)
-        let playing = preferred.flatMap { id in
-            visible.first { songs.indices.contains($0.index) && songs[$0.index].id == id }
-        }
+        let playing = preferredIndex.flatMap { index in visible.first { $0.index == index } }
         let nearest = visible.min { abs($0.rect.midY - middle) < abs($1.rect.midY - middle) }
         guard let best = playing ?? nearest, songs.indices.contains(best.index) else { return nil }
         index = best.index
@@ -231,12 +248,15 @@ struct LibraryFlight {
     var time: Double
 
     init(wall: [LibraryTile], rows: [LibraryTile], top: CGFloat, toList: Bool) {
-        // A legacy playlist can reference the same local song more than once.
-        let rowByID = Dictionary(rows.map { ($0.id, $0.rect) }, uniquingKeysWith: { first, _ in first })
+        // A filter can change row indices between views. If an ID occurs twice
+        // on screen, let those covers fade instead of flying to the same row.
+        let rowsByID = Dictionary(grouping: rows, by: \.id)
+        let postersByID = Dictionary(grouping: wall, by: \.id)
         let last = min(1 - Self.travel, Double(max(0, wall.count - 1)) * Self.stagger)
         var pairs: [Track.ID: Pair] = [:]
         for (index, tile) in wall.enumerated() {
-            let row = rowByID[tile.id]
+            guard postersByID[tile.id]?.count == 1, (rowsByID[tile.id]?.count ?? 0) <= 1 else { continue }
+            let row = rowsByID[tile.id]?.first?.rect
             let drift: CGFloat = row.map { min(32, max($0.minY - top < 32 ? 0 : -32, tile.rect.minY - $0.minY)) } ?? 0
             pairs[tile.id] = Pair(poster: tile.rect, row: row, delay: min(last, Double(index) * Self.stagger), drift: drift)
         }

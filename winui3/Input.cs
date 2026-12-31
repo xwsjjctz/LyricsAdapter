@@ -257,7 +257,11 @@ internal sealed partial class MainWindow
         {
             if (!scene.Selection.Add(s.Id)) scene.Selection.Remove(s.Id);
         }
-        else player.Play(lib.View, s, scene.Visible);
+        else
+        {
+            if (!Pref.List) scene.ClickedPoster = i;
+            player.Play(lib.View, s, scene.Visible);
+        }
     }
 
     private async void Import(bool folder)

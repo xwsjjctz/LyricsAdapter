@@ -1,10 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Geometry and handoff cases from test/e2e/electron.poster-wall.spec.ts.
+// Geometry and handoff cases from legacy/electron/test/e2e/electron.poster-wall.spec.ts.
 import SwiftUI
 import XCTest
 @testable import LyricsAdapter
 
 final class LibraryMotionTests: XCTestCase {
+    func testPosterMeterFollowsAudioAndClearsOnSeekOrStop() {
+        let clock = PlaybackClock()
+        for _ in 0..<30 { clock.updateMeter(0.001, elapsed: 1 / 30) }
+        XCTAssertEqual(clock.posterLevel, 0)
+        clock.updateMeter(0.5, elapsed: 1 / 30)
+        let attack = clock.posterLevel
+        XCTAssertGreaterThan(attack, 0.3)
+        XCTAssertLessThan(attack, 1)
+        XCTAssertEqual(clock.level, 0.5)
+        clock.updateMeter(0, elapsed: 1 / 30)
+        XCTAssertLessThan(clock.posterLevel, attack)
+        XCTAssertGreaterThan(clock.posterLevel, attack * 0.75)
+        for _ in 0..<60 { clock.updateMeter(0, elapsed: 1 / 30) }
+        XCTAssertEqual(clock.posterLevel, 0)
+        clock.updateMeter(1, elapsed: 1 / 60)
+        clock.markSeek()
+        XCTAssertEqual(clock.posterLevel, 0)
+        clock.updateMeter(0.2, elapsed: 1 / 60)
+        clock.resetMeter()
+        XCTAssertEqual(clock.level, 0)
+        XCTAssertEqual(clock.posterLevel, 0)
+    }
+
     private let row = CGRect(x: 268, y: 184, width: 40, height: 40)
 
     private func tracks(_ count: Int) -> [Track] {
@@ -97,6 +120,78 @@ final class LibraryMotionTests: XCTestCase {
         XCTAssertEqual(end.mask.height * end.scale, thumbnail.height, accuracy: 0.001)
     }
 
+    func testWallPacksPartialBandsAndExpandsOnlyTheTappedPanel() throws {
+        let widths: [CGFloat] = [385, 749, 750, 1049, 1050, 1440]
+        XCTAssertEqual(widths.map { WallBand.columns(for: $0) }, [6, 6, 9, 9, 12, 15])
+        for columns in [6, 9, 12, 15] {
+            let capacity = (columns / 6) * 5 + columns % 6
+            for tail in 1...capacity {
+                let count = capacity + tail
+                let bands = WallBand.pack(count, columns: columns)
+                let last = try XCTUnwrap(bands.last)
+                XCTAssertEqual(last.id, capacity)
+                XCTAssertEqual(last.slots.count, tail)
+                XCTAssertEqual(last.top, 6)
+                for i in last.slots.indices {
+                    let expanded = WallBand.expanding(last.id + i, in: bands)
+                    XCTAssertEqual(expanded.first, bands.first)
+                    let end = try XCTUnwrap(expanded.last)
+                    XCTAssertEqual(end.height, last.height)
+                    let panel = last.slots[i].x / 6
+                    var occupied = Set<Int>()
+                    for (j, slot) in end.slots.enumerated() {
+                        if last.slots[j].x / 6 != panel { XCTAssertEqual(slot, last.slots[j]) }
+                        XCTAssertEqual(slot.gap, columns == 6 ? 3 : 5)
+                        XCTAssertTrue(slot.x >= 0 && slot.y >= 0 && slot.x + slot.w <= columns && slot.y + slot.h <= end.height)
+                        for y in slot.y..<(slot.y + slot.h) {
+                            for x in slot.x..<(slot.x + slot.w) {
+                                XCTAssertTrue(occupied.insert(y * columns + x).inserted)
+                            }
+                        }
+                    }
+                    let area = last.slots.reduce(0) { $0 + $1.w * $1.h }
+                    XCTAssertEqual(occupied.count, area)
+                    if last.slots.filter({ $0.x / 6 == panel }).count >= 3 {
+                        let side = columns - panel * 6 == 3 ? 3 : 4
+                        XCTAssertEqual(end.slots[i].w, side)
+                        XCTAssertEqual(end.slots[i].h, side)
+                    }
+                }
+            }
+        }
+    }
+
+    func testExpandedOccurrenceSurvivesResizeAndClearsAfterFiltering() throws {
+        let wall = LibraryViewport()
+        var songs = tracks(24)
+        songs[8] = songs[0]
+        wall.expandedPoster = 8
+        XCTAssertEqual(wall.index(of: songs[0].id, in: songs), 8)
+        let old = LibraryViewport.Metrics(offset: 30, width: 1200, height: 800)
+        let next = LibraryViewport.Metrics(width: 900, height: 800)
+        _ = wall.resizedOffset(from: old, to: next, songs: songs, list: false, preferred: songs[0].id)
+        XCTAssertEqual(wall.resizeAnchor?.index, 8)
+        let narrow = wall.bands(songs.count, columns: 9)
+        let bounds = try XCTUnwrap(WallBand.bounds(of: 8, in: narrow, unit: 100))
+        XCTAssertEqual(bounds.upperBound - bounds.lowerBound, 395)
+        let short = Array(songs.prefix(3))
+        XCTAssertEqual(wall.index(of: songs[0].id, in: short), 0)
+        XCTAssertNil(WallBand.bounds(of: 8, in: wall.bands(short.count, columns: 9), unit: 100))
+        wall.expandedPoster = nil
+        XCTAssertNil(wall.resizeAnchor)
+        XCTAssertEqual(wall.bands(songs.count, columns: 9), WallBand.pack(songs.count, columns: 9))
+    }
+
+    func testRepeatedVisibleSongsFadeWithoutSharingFlightEndpoints() {
+        let tile = LibraryTile(id: "repeat", rect: row)
+        let other = LibraryTile(id: "other", rect: row.offsetBy(dx: 0, dy: 44))
+        for (posters, rows) in [([tile, tile, other], [tile, other]), ([tile, other], [tile, tile, other])] {
+            let flight = LibraryFlight(wall: posters, rows: rows, top: 0, toList: true)
+            XCTAssertNil(flight.pairs[tile.id])
+            XCTAssertEqual(flight.pairs[other.id]?.row, other.rect)
+        }
+    }
+
     func testWallResizeKeepsVisiblePlayingSongAcrossColumnChanges() throws {
         let songs = tracks(200)
         let wide = WallBand.pack(songs.count, columns: 12)
@@ -104,7 +199,7 @@ final class LibraryMotionTests: XCTestCase {
         let tile = try XCTUnwrap(WallBand.bounds(of: index, in: wide, unit: 100))
         let center = (tile.lowerBound + tile.upperBound) / 2
         let metrics = LibraryViewport.Metrics(offset: center - 240, width: 1200, height: 800)
-        let anchor = try XCTUnwrap(WallAnchor(songs: songs, bands: wide, viewport: metrics, preferred: songs[index].id))
+        let anchor = try XCTUnwrap(WallAnchor(songs: songs, bands: wide, viewport: metrics, preferredIndex: index))
         XCTAssertEqual(anchor.index, index)
         for width: CGFloat in [900, 721, 700, 385, 1200] {
             let columns = WallBand.columns(for: width)
@@ -117,7 +212,7 @@ final class LibraryMotionTests: XCTestCase {
         var reordered = songs
         reordered.swapAt(index, index + 1)
         XCTAssertNil(anchor.offset(songs: reordered, bands: wide, unit: 100, height: 800))
-        let nearby = try XCTUnwrap(WallAnchor(songs: songs, bands: wide, viewport: metrics, preferred: songs[0].id))
+        let nearby = try XCTUnwrap(WallAnchor(songs: songs, bands: wide, viewport: metrics, preferredIndex: 0))
         XCTAssertNotEqual(nearby.index, 0)
     }
 

@@ -219,6 +219,48 @@ internal sealed partial class MainWindow
         }
         var sync = new PlaybackClock();
         CheckWordRendering();
+        var wall = new Wall();
+        foreach (int width in new[] { 385, 749, 750, 900, 1200, 1500 })
+        foreach (int count in Enumerable.Range(1, 16))
+        {
+            wall.Arrange(width, count, -1, 0, false);
+            double height = wall.Height;
+            var original = Enumerable.Range(0, count).Select(i => wall[i]).ToArray();
+            Check(wall.Gap == (width < 750 ? 3 : 5), "Poster breakpoint");
+            for (int active = 0; active < count; active++)
+            {
+                wall.Arrange(width, count, active, 0, false);
+                Check(wall.Height == height, "Expanded panel moved the next band");
+                for (int i = 0; i < count; i++)
+                {
+                    var tile = wall[i];
+                    var (first, end) = wall.VisibleRange(tile.Top, tile.Height);
+                    Check(first <= i && i < end && tile.Left >= 0 && tile.Top >= 0 &&
+                        tile.Right <= width && tile.Bottom <= height, "Poster bounds or culling");
+                    if (width == 1200 && (original[i].Left < 600) != (original[active].Left < 600))
+                        Check(tile == original[i], "Expansion crossed panel edge");
+                    for (int j = 0; j < i; j++)
+                    {
+                        var other = wall[j];
+                        Check(tile.Left >= other.Right || tile.Right <= other.Left ||
+                            tile.Top >= other.Bottom || tile.Bottom <= other.Top, "Overlapping posters");
+                    }
+                }
+            }
+        }
+        wall.Arrange(900, 8, -1, 0, false);
+        wall.Arrange(900, 8, 2, 0, true);
+        wall.Arrange(900, 8, 2, .2, true);
+        var halfway = wall[2];
+        Check(wall.Moving && halfway.Height > 195 && halfway.Height < 295, "Poster side strip did not expand");
+        wall.Arrange(900, 8, 1, .2, true);
+        Check(wall[2] == halfway, "Interrupted poster movement jumped");
+        wall.Arrange(900, 8, 1, .3, false);
+        Check(!wall.Moving && wall[1].Width == 395 && wall[1].Height == 395, "Reduced poster motion");
+        Check(Scene.PosterPulse(float.NaN) == 0 && Scene.PosterPulse(0) == 0 &&
+            Scene.PosterPulse(.01f) == 0 && Scene.PosterPulse(.25f) > 0 &&
+            Scene.PosterPulse(.25f) < Scene.PosterPulse(.75f) && Scene.PosterPulse(2) == 1,
+            "Poster glow must follow measured audio and stay dark without a signal");
         Check(sync.Calibrate(0, 1, 1, 0) && !sync.Calibrate(.6, 1.62, 1, 0) &&
             sync.Calibrate(1.2, 2, 1, 0), "Clock drift");
         Check(sync.Calibrate(1.3, 2, 0, 0) && !sync.Calibrate(2.3, 2, 0, 0) &&
@@ -415,5 +457,29 @@ internal sealed partial class MainWindow
         await Hover(new(-100, -100));
         await Task.Delay(500);
         Check(stats.LibraryDraws == painted, "Poster hover repainted library");
+        if (!stage.Reduced)
+        {
+            stage.Locate(5);
+            Request(RenderDirty.Library);
+            await WaitFor(() => stats.LibraryDraws > painted && stage.MeteringPoster && !stage.NeedsFrame, "Visible poster meter");
+            painted = stats.LibraryDraws;
+            player.ToggleMute();
+            await Task.Delay(150);
+            Check(!stage.MeteringPoster, "Muted poster meter");
+            player.ToggleMute();
+            await WaitFor(() => stage.MeteringPoster, "Unmuted poster meter");
+            await Task.Delay(200);
+            Check(stats.LibraryDraws == painted, "Meter updates redrew the library");
+            stage.Scroll(stage.MaxScroll);
+            Request(RenderDirty.Library);
+            await WaitFor(() => !stage.MeteringPoster && !stage.NeedsFrame, "Offscreen poster meter");
+        }
+        else Check(!stage.MeteringPoster, "Reduced-motion poster meter");
+        player.Pause();
+        stage.Locate(5);
+        Request(RenderDirty.Library);
+        int pausedDraws = stats.LibraryDraws;
+        await WaitFor(() => stats.LibraryDraws > pausedDraws && !stage.NeedsFrame, "Paused poster locate");
+        Check(!stage.MeteringPoster, "Paused poster meter");
     }
 }

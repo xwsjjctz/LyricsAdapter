@@ -9,6 +9,12 @@ namespace LyricsAdapter.WinUI.Rendering;
 
 internal readonly record struct CollectionTint(Color Main, Color Secondary)
 {
+    public Color PosterStart { get; private init; }
+    public Color PosterEnd { get; private init; }
+    public static readonly CollectionTint PosterDefault = new(Tone(33), Tone(61))
+    {
+        PosterStart = Tone(-118, .46, .32), PosterEnd = Tone(-83, .48, .16)
+    };
     public static CollectionTint? Sample(byte[] pixels, int width, int height)
     {
         var buckets = new (double Weight, double X, double Y)[12];
@@ -31,16 +37,20 @@ internal readonly record struct CollectionTint(Color Main, Color Secondary)
         if (buckets[0].Weight == 0) return null;
         double Hue(int i) => Atan2(buckets[i].Y, buckets[i].X) * 180 / PI;
         double main = Hue(0), second = buckets[1].Weight >= buckets[0].Weight * .12 ? Hue(1) : main + 28;
-        return new(Tone(main), Tone(second));
+        return new(Tone(main), Tone(second))
+        {
+            PosterStart = Tone(main, .46, .32), PosterEnd = Tone(second, .48, .16)
+        };
     }
 
-    private static Color Tone(double hue)
+    // The collection accent is HSL(hue, 88%, 64%) expressed as HSV.
+    private static Color Tone(double hue, double saturation = .6336 / .9568, double brightness = .9568)
     {
-        // HSL(hue, 88%, 64%).
         byte Channel(int n)
         {
             double k = (n + (Round(hue) + 360) / 30) % 12;
-            return (byte)Round(255 * (.64 - .3168 * Clamp(Min(k - 3, 9 - k), -1, 1)));
+            double mix = (1 + Clamp(Min(k - 3, 9 - k), -1, 1)) / 2;
+            return (byte)Round(255 * brightness * (1 - saturation * mix));
         }
         return Paint.Rgb(Channel(0), Channel(8), Channel(4));
     }
