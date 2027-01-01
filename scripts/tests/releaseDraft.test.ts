@@ -10,12 +10,16 @@ const require = createRequire(import.meta.url);
 const { generateMacUpdateMetadata } = require('../../scripts/release/generateMacUpdateMetadata.cjs');
 const { names, manifest, manifestName, fileInfo, digest, tag, prerelease, verifyMacFiles } =
   require('../../scripts/release/macReleaseManifest.cjs');
-const { stage, inspect, inventory, publish } = require('../../scripts/release/releaseDraft.cjs');
 const { prepare, sshArgs, buildMac, combine, publishLocal, updateFeed } = require('../../scripts/release/localRelease.cjs');
 const { exportWindows, importWindows } = require('../../scripts/release/windowsTransfer.cjs');
 const { parse } = require('../../scripts/release/macSsh.cjs');
 const { version } = require('../../package.json');
 const sha = 'f'.repeat(40);
+const publicNames = [
+  `LyricsAdapter-${version}-mac-arm64.zip`, `LyricsAdapter-${version}-mac-arm64.dmg`,
+  'LyricsAdapter-win-x64-Setup.exe', 'releases.win.json',
+  `LyricsAdapter.Desktop-${version}-full.nupkg`, `LyricsAdapter.Desktop-${version}-delta.nupkg`,
+].sort();
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach(root => fs.rmSync(root, { recursive: true, force: true })));
 
@@ -23,7 +27,6 @@ async function fixture() {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'la-publish-'));
   roots.push(workspace);
   const dir = path.join(workspace, 'signed-mac');
-  const download = path.join(workspace, 'release-mac');
   fs.mkdirSync(dir);
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const key = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
@@ -34,15 +37,8 @@ async function fixture() {
   const signature = sign(null, Buffer.from(JSON.stringify(payload)), privateKey).toString('base64');
   fs.writeFileSync(path.join(dir, manifestName), JSON.stringify({ payload, signature }));
 
-  const release = path.join(workspace, 'release');
   const installer = path.join(workspace, 'desktop/installer');
-  fs.mkdirSync(release);
   fs.mkdirSync(installer, { recursive: true });
-  const exe = 'LyricsAdapter-Setup-' + version + '.exe';
-  fs.writeFileSync(path.join(release, exe), 'exe');
-  fs.writeFileSync(path.join(release, exe + '.blockmap'), 'blockmap');
-  const sha512 = createHash('sha512').update('exe').digest('base64');
-  fs.writeFileSync(path.join(release, 'latest.yml'), JSON.stringify({ version, files: [{ url: exe, sha512 }] }));
   fs.writeFileSync(path.join(installer, 'LyricsAdapter-win-x64-Setup.exe'), 'setup');
   const Assets = ['Full', 'Delta'].map(Type => {
     const FileName = `LyricsAdapter.Desktop-${version}-${Type.toLowerCase()}.nupkg`;
@@ -56,6 +52,7 @@ async function fixture() {
   const draft = { id: 42, tag_name: tag, prerelease, target_commitish: sha, draft: true, assets: [] as Asset[] };
   const bytes = new Map<number, Buffer>();
   let created = false;
+  let interruptAfter = Infinity;
   const api = async (url: string, opts: { file?: string; method?: string; body?: object } = {}) => {
     if (url.endsWith('/releases/tags/' + encodeURIComponent(tag))) return draft;
     if (url.endsWith('/git/ref/heads/dev') || url.endsWith('/git/ref/heads/master')) return { object: { sha } };
@@ -67,6 +64,7 @@ async function fixture() {
       return draft;
     }
     if (url.includes('/42/assets?') && opts.file) {
+      if (bytes.size === interruptAfter) throw new Error('Upload interrupted');
       const id = bytes.size + 1;
       const info = fileInfo(opts.file);
       expect(draft.assets.some(item => item.name === info.name)).toBe(false);
@@ -78,19 +76,22 @@ async function fixture() {
     if (url.endsWith('/releases/42')) {
       if (opts.method === 'PATCH') {
         expect(opts.body).toEqual({ draft: false, target_commitish: sha, tag_name: tag, prerelease });
-        expect(draft.assets).toHaveLength(15);
+        expect(draft.assets.map(asset => asset.name).sort()).toEqual(publicNames);
         draft.draft = false;
       }
       return draft;
     }
     throw new Error('Unexpected request ' + url);
   };
-  const upload = () => stage(api, sha, 'dev', dir, key);
-  const check = (commit = sha) => inspect(api, commit, 42, undefined, undefined, key);
-  const fetchFiles = (hash: string) => inspect(api, sha, 42, download, hash, key);
-  const finalize = (hash: string) => publish(api, sha, 42, hash, workspace, key);
-  const prepare = (id?: number) => inventory(api, sha, 'dev', id, workspace, key);
-  return { upload, check, fetchFiles, finalize, prepare, draft, bytes, dir, installer, key, workspace, api };
+  const publish = () => publishLocal(api, { sha, branch: 'dev' }, workspace, key);
+  const interrupt = async (count = 2) => {
+    interruptAfter = count;
+    await expect(publish()).rejects.toThrow('Upload interrupted');
+    interruptAfter = Infinity;
+    expect(draft.assets).toHaveLength(count);
+    expect(draft.draft).toBe(true);
+  };
+  return { publish, interrupt, draft, bytes, dir, installer, key, workspace, api };
 }
 
 describe('local dual-platform release', () => {
@@ -99,9 +100,7 @@ describe('local dual-platform release', () => {
     const ref = { sha, branch: 'master' };
     fs.renameSync(f.dir, path.join(f.workspace, 'mac-' + sha));
     const archive = await exportWindows(ref, f.workspace, async (_: unknown, dir: string) => {
-      for (const folder of ['release', 'desktop']) {
-        fs.cpSync(path.join(f.workspace, folder), path.join(dir, folder), { recursive: true });
-      }
+      fs.cpSync(path.join(f.workspace, 'desktop'), path.join(dir, 'desktop'), { recursive: true });
     });
     await expect(combine(ref, f.workspace, archive, '0'.repeat(64), f.key)).rejects.toThrow('SHA-256');
     const other = fs.mkdtempSync(path.join(f.workspace, 'other-'));
@@ -112,7 +111,7 @@ describe('local dual-platform release', () => {
     await expect(combine(ref, f.workspace, archive, undefined, f.key)).rejects.toThrow('already exists');
     await publishLocal(f.api, ref, output, f.key);
     expect(f.draft.draft).toBe(false);
-    expect(f.draft.assets).toHaveLength(15);
+    expect(f.draft.assets).toHaveLength(6);
     expect(f.draft.assets.some(file => file.name.endsWith('.7z'))).toBe(false);
     expect(f.draft.assets.some(file => file.name === 'windows-release.json')).toBe(false);
   });
@@ -132,19 +131,25 @@ describe('local dual-platform release', () => {
     expect(manifest(sha, []).lock).toBe(digest(Buffer.from(lf)));
   });
 
-  it('only updates Sparkle after the same signed appcast is public at this commit', async () => {
+  it('uses the local signed appcast only after verifying the exact public release and ZIP', async () => {
     const f = await fixture();
     let plans = 0;
     const plan = () => { plans++; return { current: true }; };
-    await f.upload();
-    await expect(updateFeed(f.api, sha, f.workspace, plan)).rejects.toThrow('not public');
-    await publishLocal(f.api, { sha, branch: 'dev' }, f.workspace, f.key);
-    await expect(updateFeed(f.api, '0'.repeat(40), f.workspace, plan)).rejects.toThrow('not public');
+    const feed = (commit = sha) => updateFeed(f.api, commit, f.workspace, plan, f.key);
+    await f.interrupt();
+    await expect(feed()).rejects.toThrow('not public');
+    await f.publish();
+    await expect(feed('0'.repeat(40))).rejects.toThrow('not public');
     expect(plans).toBe(0);
-    await updateFeed(f.api, sha, f.workspace, plan);
+    await feed();
     expect(plans).toBe(1);
+    const zip = f.draft.assets[0]!;
+    const original = f.bytes.get(zip.id)!;
+    f.bytes.set(zip.id, Buffer.from('bad'));
+    await expect(feed()).rejects.toThrow('Corrupt download');
+    f.bytes.set(zip.id, original);
     fs.appendFileSync(path.join(f.dir, 'appcast.xml'), 'changed');
-    await expect(updateFeed(f.api, sha, f.workspace, plan)).rejects.toThrow('mismatch');
+    await expect(feed()).rejects.toThrow('appcast');
     expect(plans).toBe(1);
   });
 
@@ -160,7 +165,7 @@ describe('local dual-platform release', () => {
     }
   });
 
-  it('transfers eight Mac files, caches a verified batch and only publishes on the separate step', async () => {
+  it('transfers four Mac files, caches a verified batch and only publishes on the separate step', async () => {
     const f = await fixture();
     const ref = { sha, branch: 'dev' };
     const calls: string[] = [];
@@ -173,20 +178,18 @@ describe('local dual-platform release', () => {
       key: f.key, check: transfer,
       mac: (_: unknown, dir: string) => buildMac(ref, dir, transfer, f.key),
       windows: async (_: unknown, dir: string) => {
-        for (const folder of ['release', 'desktop']) {
-          fs.cpSync(path.join(f.workspace, folder), path.join(dir, folder), { recursive: true });
-        }
+        fs.cpSync(path.join(f.workspace, 'desktop'), path.join(dir, 'desktop'), { recursive: true });
       },
     };
     const output = await prepare(ref, f.workspace, builders);
     expect(calls).toEqual(['la-check', 'la-build dev ' + sha,
       ...[manifestName, ...names].map(name => 'la-read ' + sha + ' ' + name)]);
     expect(await prepare(ref, f.workspace, builders)).toBe(output);
-    expect(calls).toHaveLength(10);
+    expect(calls).toHaveLength(6);
     expect(f.draft.assets).toHaveLength(0);
     await publishLocal(f.api, ref, output, f.key);
     expect(f.draft.draft).toBe(false);
-    expect(f.draft.assets).toHaveLength(15);
+    expect(f.draft.assets).toHaveLength(6);
     fs.appendFileSync(path.join(output, 'desktop/installer/LyricsAdapter-win-x64-Setup.exe'), 'bad');
     await expect(prepare(ref, f.workspace, builders)).rejects.toThrow('changed');
   });
@@ -209,107 +212,80 @@ describe('local dual-platform release', () => {
     expect(f.draft.assets).toHaveLength(0);
   });
 
-  it('automatically stages signed Mac assets and retries only matching Windows bytes', async () => {
+  it('resumes matching Mac and Windows uploads without publishing local or legacy files', async () => {
     const f = await fixture();
-    const first = await f.prepare();
-    expect(first).toEqual({ id: 42, hash: f.draft.assets[0]!.digest });
-    expect(f.draft.draft).toBe(true);
-    expect(await f.prepare(42)).toEqual(first);
-    const file = path.join(f.workspace, 'release', 'latest.yml');
-    f.draft.assets.push({ ...fileInfo(file), id: 99, state: 'uploaded' });
-    expect(await f.prepare()).toEqual(first);
-    f.draft.assets.at(-1)!.digest = 'sha256:bad';
-    await expect(f.prepare()).rejects.toThrow('conflicting asset');
-    f.draft.assets.pop();
-    await f.fetchFiles(first.hash);
-    await f.finalize(first.hash);
+    fs.writeFileSync(path.join(f.dir, 'latest-mac.yml'), 'legacy');
+    fs.mkdirSync(path.join(f.workspace, 'release'));
+    fs.writeFileSync(path.join(f.workspace, 'release/latest.yml'), 'legacy');
+    await f.interrupt(3);
+    const setup = f.draft.assets[2]!;
+    const original = setup.digest;
+    setup.digest = 'sha256:bad';
+    await expect(f.publish()).rejects.toThrow('conflicting asset');
+    setup.digest = original;
+    await f.publish();
     expect(f.draft.draft).toBe(false);
   });
 
   it('refuses damaged inputs before creating a draft', async () => {
     const f = await fixture();
     fs.appendFileSync(path.join(f.dir, names[0]), 'corrupted');
-    await expect(f.prepare()).rejects.toThrow();
+    await expect(f.publish()).rejects.toThrow();
     expect(f.draft.assets).toHaveLength(0);
     const other = await fixture();
     fs.writeFileSync(path.join(other.installer, 'releases.win.json'), '{"Assets":[]}');
-    await expect(other.prepare()).rejects.toThrow('Velopack');
+    await expect(other.publish()).rejects.toThrow('Velopack');
     expect(other.draft.assets).toHaveLength(0);
   });
 
-  it('resumes the signed draft, verifies both platforms and publishes only after the last upload', async () => {
+  it('requires a delta even with a valid full package', async () => {
     const f = await fixture();
-    await f.upload();
-    expect(f.draft.draft).toBe(true);
-    expect(f.draft.assets).toHaveLength(8);
-    f.draft.assets.pop();
-    await f.upload();
-    const hash = await f.check();
-    await f.fetchFiles(hash);
-    await f.finalize(hash);
-    expect(f.draft.draft).toBe(false);
-    await expect(f.check()).rejects.toThrow('unpublished');
+    const file = path.join(f.installer, 'releases.win.json');
+    const feed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    feed.Assets.pop();
+    fs.writeFileSync(file, JSON.stringify(feed));
+    await expect(f.publish()).rejects.toThrow('delta');
+    expect(f.draft.assets).toHaveLength(0);
   });
 
-  it('refuses different commits, injected assets, modified helpers and changed manifests', async () => {
+  it('refuses different commits, injected assets and missing or conflicting signed ZIPs', async () => {
     const f = await fixture();
-    await f.upload();
-    const hash = await f.check();
-    await expect(f.check('a'.repeat(40))).rejects.toThrow('unpublished');
+    await f.interrupt();
     f.draft.target_commitish = 'a'.repeat(40);
-    await expect(f.check('a'.repeat(40))).rejects.toThrow('Signed macOS');
+    await expect(f.publish()).rejects.toThrow('unpublished');
     f.draft.target_commitish = sha;
-    f.draft.assets.push({ ...f.draft.assets[0]!, name: 'other.exe' });
-    await expect(f.check()).rejects.toThrow('only macOS');
+    f.draft.assets.push({ ...f.draft.assets[0]!, name: 'mac-release.json' });
+    await expect(f.publish()).rejects.toThrow('conflicting asset');
     f.draft.assets.pop();
-    const recovery = f.draft.assets.at(-1)!;
-    recovery.digest = digest(Buffer.from('bad'));
-    await expect(f.check()).rejects.toThrow('Signed macOS');
-    const signed = f.draft.assets[0]!;
-    signed.digest = digest(Buffer.from('swap'));
-    await expect(f.fetchFiles(hash)).rejects.toThrow('changed');
+    f.draft.assets[0]!.digest = digest(Buffer.from('bad'));
+    await expect(f.publish()).rejects.toThrow('conflicting asset');
+    f.draft.assets.shift();
+    await expect(f.publish()).rejects.toThrow('signed ZIP');
     expect(f.draft.draft).toBe(true);
   });
 
-  it('resumes only byte-identical Windows uploads when the final job is retried', async () => {
+  it('rejects an invalid local manifest signature on resume', async () => {
     const f = await fixture();
-    await f.upload();
-    const hash = await f.check();
-    const win = fileInfo(path.join(f.workspace, 'release/latest.yml'));
-    f.draft.assets.push({ ...win, id: 80, state: 'uploaded', digest: digest(Buffer.from('other run')) });
-    await expect(f.fetchFiles(hash)).rejects.toThrow('conflicting asset');
-    f.draft.assets.at(-1)!.digest = win.digest;
-    await f.fetchFiles(hash);
-    await f.finalize(hash);
-    expect(f.draft.draft).toBe(false);
-  });
-
-  it('rejects invalid manifest signatures even if GitHub reports the updated digest', async () => {
-    const f = await fixture();
-    await f.upload();
-    const asset = f.draft.assets[0]!;
-    const original = JSON.parse(f.bytes.get(asset.id)!.toString());
-    const changed = Buffer.from(JSON.stringify({ ...original, signature: Buffer.alloc(64).toString('base64') }));
-    asset.digest = digest(changed);
-    asset.size = changed.length;
-    f.bytes.set(asset.id, changed);
-    await expect(f.check()).rejects.toThrow('signing keys');
+    await f.interrupt();
+    const file = path.join(f.dir, manifestName);
+    const original = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...original, signature: Buffer.alloc(64).toString('base64') }));
+    await expect(f.publish()).rejects.toThrow('signing keys');
     expect(f.draft.draft).toBe(true);
   });
 
   it('blocks redirected appcasts, incorrect downloads and damaged Windows updates', async () => {
     const f = await fixture();
-    await f.upload();
-    const hash = await f.check();
+    await f.interrupt();
     const xml = path.join(f.dir, 'appcast.xml');
-    fs.writeFileSync(xml, fs.readFileSync(xml, 'utf8').replace('github.com', 'example.org'));
-    expect(() => verifyMacFiles(f.dir, f.key)).toThrow('appcast');
-    await f.fetchFiles(hash);
-    fs.appendFileSync(path.join(f.installer, `LyricsAdapter.Desktop-${version}-delta.nupkg`), 'bad');
-    await expect(f.finalize(hash)).rejects.toThrow('Velopack');
-    expect(f.draft.draft).toBe(true);
-    expect(f.draft.assets).toHaveLength(8);
+    const original = fs.readFileSync(xml, 'utf8');
+    fs.writeFileSync(xml, original.replace('github.com', 'example.org'));
+    await expect(f.publish()).rejects.toThrow('appcast');
+    fs.writeFileSync(xml, original);
     f.bytes.set(1, Buffer.from('changed'));
-    await expect(f.check()).rejects.toThrow('Corrupt download');
+    await expect(f.publish()).rejects.toThrow('Corrupt download');
+    fs.appendFileSync(path.join(f.installer, `LyricsAdapter.Desktop-${version}-delta.nupkg`), 'bad');
+    await expect(f.publish()).rejects.toThrow('Velopack');
+    expect(f.draft.draft).toBe(true);
   });
 });

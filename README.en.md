@@ -37,7 +37,7 @@ M4A supports embedded covers and word timing in enhanced LRC. Both apps use syst
 <details>
 <summary>Moving from Electron to SwiftUI on Mac</summary>
 
-When creating its library, the native app first looks for a previous SwiftUI session. If none exists, it attempts a read-only import of local track references, selected preferences, and playback position from `~/.la/state.sqlite3`. Music files stay where they are.
+To migrate accounts and plugins, install the [v0.8.2 Mac release](https://github.com/xwsjjctz/LyricsAdapter/releases/tag/v0.8.2) and complete the import before updating. For local tracks alone, install the latest DMG directly. When creating its library, the native app first looks for a previous SwiftUI session. If none exists, it attempts a read-only import of local track references, selected preferences, and playback position from `~/.la/state.sqlite3`. Music files stay where they are.
 
 The native app keeps its own data in `~/Library/Application Support/LyricsAdapterSwiftUI/`. Subsequent library changes stay separate. Check your plugins, music service sign-ins, and cloud authorizations in the native app. See the [macOS guide](swiftui/README.md) for details.
 
@@ -46,7 +46,7 @@ The native app keeps its own data in `~/Library/Application Support/LyricsAdapte
 <details>
 <summary>Moving from Electron to WinUI 3 on Windows</summary>
 
-The transition installer backs up existing data and imports libraries, accounts and plugins. A separate WinUI 3 installation reads local tracks and selected preferences on first launch. Each app keeps its own data after migration. See [Windows migration and recovery](winui3/README.md#electron-自动切换).
+To migrate accounts and plugins, run the [v0.8.2 transition installer](https://github.com/xwsjjctz/LyricsAdapter/releases/download/v0.8.2/LyricsAdapter-Setup-0.8.2.exe) first. It backs up your data and imports your library, accounts and plugins. Then update from the native app. A separate WinUI 3 installation reads local tracks and selected preferences on first launch. Each app keeps its own data after migration. See [Windows migration and recovery](winui3/README.md#electron-自动切换).
 
 </details>
 

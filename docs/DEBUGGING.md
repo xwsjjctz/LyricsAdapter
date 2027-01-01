@@ -51,7 +51,7 @@
 
 ## 构建与发布边界
 
-本地构建供开发验收。签名、公证、Windows 过渡安装器与发布命令见[双端发布流程](release.md#构建与发布边界)。`npm run release:publish` 会公开发布，仅在明确获准后执行。
+本地构建供开发验收。签名、公证、Windows 更新包与发布命令见[双端发布流程](release.md#构建与发布边界)。`npm run release:publish` 会公开发布，仅在明确获准后执行。
 
 ### macOS 签名、公证与应用内更新
 

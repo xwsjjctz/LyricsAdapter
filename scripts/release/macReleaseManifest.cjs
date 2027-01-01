@@ -19,8 +19,8 @@ const manifestName = 'mac-release.json';
 const base = `LyricsAdapter-${version}-mac-arm64`;
 const zip = base + '.zip';
 const dmg = base + '.dmg';
-const names = [zip, dmg, zip + '.blockmap', 'latest-mac.yml', 'appcast.xml',
-  `LyricsAdapter-Migration-${version}-mac-arm64.zip`, `LyricsAdapter-Recovery-${version}-mac-arm64.zip`];
+const publicMacNames = [zip, dmg];
+const names = [...publicMacNames, 'appcast.xml'];
 
 function digest(bytes) {
   return 'sha256:' + createHash('sha256').update(bytes).digest('hex');
@@ -55,18 +55,20 @@ function verifyManifest(bytes, sha, files, key = publicKey) {
 // to another tag, release channel or repository.
 function verifyMacFiles(dir, key = publicKey) {
   const files = names.map(name => fileInfo(path.join(dir, name)));
-  const meta = require('./verifyReleaseArtifacts.cjs').verifyReleaseArtifacts(dir, 'mac');
-  if (meta.path !== zip || meta.files.length !== 2 || meta.files[0].url !== zip
-      || meta.files[1].url !== dmg || meta.sha512 !== meta.files[0].sha512
-      || meta.minimumSystemVersion !== '24.0.0' || !meta.releaseDate) {
-    throw new Error('Unexpected Electron macOS update targets');
-  }
   const xml = fs.readFileSync(path.join(dir, 'appcast.xml'), 'utf8');
+  const releaseDate = xml.match(/<pubDate>([^<]+)<\/pubDate>/)?.[1];
+  if (!Number.isFinite(Date.parse(releaseDate))) throw new Error('Invalid Sparkle appcast date');
   const edSignature = xml.match(/sparkle:edSignature="([^"]+)"/)?.[1];
   verifySparkleSignature(fs.readFileSync(path.join(dir, zip)), edSignature, key);
   const expected = buildAppcastXml({ version, buildVersion: version, zipFileName: zip,
-    zipSize: files[0].size, releaseDate: meta.releaseDate, edSignature, repository });
+    zipSize: files[0].size, releaseDate, edSignature, repository });
   if (xml !== expected) throw new Error('Unexpected Sparkle appcast');
+  return files;
+}
+
+function verifyMac(dir, sha, key) {
+  const files = verifyMacFiles(dir, key);
+  verifyManifest(fs.readFileSync(path.join(dir, manifestName)), sha, files, key);
   return files;
 }
 
@@ -89,6 +91,6 @@ function signRelease(dir, sha) {
   }
 }
 
-module.exports = { publicKey, repository, tag, prerelease, manifestName, names, digest, fileInfo,
-  manifest, verifyManifest, verifyMacFiles };
+module.exports = { publicKey, repository, tag, prerelease, manifestName, publicMacNames, names, digest, fileInfo,
+  manifest, verifyManifest, verifyMacFiles, verifyMac };
 if (require.main === module) signRelease(process.argv[2], process.argv[3]);

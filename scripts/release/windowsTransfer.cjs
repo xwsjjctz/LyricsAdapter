@@ -27,9 +27,8 @@ async function exportWindows(ref, directory, build) {
     await build(ref, staging);
     const receipt = windowsInventory(staging, ref.sha);
     fs.writeFileSync(path.join(staging, inventory), JSON.stringify(receipt, null, 2), { flag: 'wx' });
-    const entries = windowsPaths.filter(file => receipt.files.some(item => item.name === path.basename(file)));
     const temp = path.join(staging, name);
-    await tar.c({ cwd: staging, file: temp, portable: true, gzip: true }, [inventory, ...entries]);
+    await tar.c({ cwd: staging, file: temp, portable: true, gzip: true }, [inventory, ...windowsPaths]);
     fs.copyFileSync(temp, output, fs.constants.COPYFILE_EXCL);
     return output;
   } finally {

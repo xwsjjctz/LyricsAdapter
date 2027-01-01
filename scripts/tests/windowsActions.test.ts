@@ -15,7 +15,7 @@ const job = {
   path: '.github/workflows/verify-windows.yml', head_branch: ref.branch, head_sha: ref.sha,
   event: 'workflow_dispatch', status: 'completed', conclusion: 'success',
 };
-const archives = ['release-win', 'release-desktop'].map((name, i) => ({
+const archives = ['release-desktop'].map((name, i) => ({
   name, id: i + 10, expired: false, size_in_bytes: 105, digest: 'sha256:' + '1'.repeat(64),
   workflow_run: { id: job.id, head_branch: ref.branch, head_sha: ref.sha },
 }));
@@ -34,13 +34,13 @@ describe('Windows Actions artifacts for Mac release', () => {
     }
   });
 
-  it('requires two different unexpired archives tied to the run with SHA-256 digests', () => {
+  it('requires exactly one unexpired native archive tied to the run with a SHA-256 digest', () => {
     expect(() => checkArtifacts(archives, 42, ref)).not.toThrow();
     expect(() => checkArtifacts(archives.slice(1), 42, ref)).toThrow();
     expect(() => checkArtifacts([archives[0], archives[0]], 42, ref)).toThrow();
-    for (const change of [{ expired: true }, { name: 'other' }, { digest: null }, { size_in_bytes: 0 },
+    for (const change of [{ expired: true }, { name: 'release-win' }, { digest: null }, { size_in_bytes: 0 },
       { workflow_run: { ...archives[0]!.workflow_run, id: 41 } }]) {
-      expect(() => checkArtifacts([{ ...archives[0], ...change }, archives[1]], 42, ref)).toThrow();
+      expect(() => checkArtifacts([{ ...archives[0], ...change }], 42, ref)).toThrow();
     }
   });
 
@@ -54,20 +54,22 @@ describe('Windows Actions artifacts for Mac release', () => {
         const info = fileInfo(zip);
         return { ...archives[0], size_in_bytes: info.size, digest: info.digest };
       };
-      fs.writeFileSync(path.join(dir, 'latest.yml'), 'metadata');
-      const good = make('latest.yml');
+      fs.writeFileSync(path.join(dir, 'latest.yml'), 'legacy');
+      await expect(unpack(zip, make('latest.yml'), dir)).rejects.toThrow('Unexpected');
+      fs.writeFileSync(path.join(dir, 'releases.win.json'), 'metadata');
+      const good = make('releases.win.json');
       await expect(unpack(zip, { ...good, digest: 'wrong' }, dir)).rejects.toThrow('SHA-256');
       await expect(unpack(zip, good, dir)).resolves.toBe(1);
-      expect(fs.readFileSync(path.join(dir, 'release/latest.yml'), 'utf8')).toBe('metadata');
+      expect(fs.readFileSync(path.join(dir, 'desktop/installer/releases.win.json'), 'utf8')).toBe('metadata');
       const setup = 'LyricsAdapter-win-x64-Setup.exe';
       fs.writeFileSync(path.join(dir, setup), 'native');
-      await expect(unpack(zip, { ...make(setup), name: 'release-desktop' }, dir)).resolves.toBe(1);
+      await expect(unpack(zip, make(setup), dir)).resolves.toBe(1);
       expect(fs.readFileSync(path.join(dir, 'desktop/installer', setup), 'utf8')).toBe('native');
       fs.writeFileSync(path.join(dir, 'other.exe'), 'unexpected');
       await expect(unpack(zip, make('other.exe'), dir)).rejects.toThrow('Unexpected');
-      fs.unlinkSync(path.join(dir, 'latest.yml'));
-      fs.symlinkSync('other.exe', path.join(dir, 'latest.yml'));
-      await expect(unpack(zip, make('latest.yml'), dir)).rejects.toThrow('Unexpected');
+      fs.unlinkSync(path.join(dir, 'releases.win.json'));
+      fs.symlinkSync('other.exe', path.join(dir, 'releases.win.json'));
+      await expect(unpack(zip, make('releases.win.json'), dir)).rejects.toThrow('Unexpected');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

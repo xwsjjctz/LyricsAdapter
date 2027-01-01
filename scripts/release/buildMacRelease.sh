@@ -25,11 +25,6 @@ work="$(mktemp -d "$PWD/release/.mac-build.XXXXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 git archive "$sha" | tar -x -C "$work"
 cd "$work"
-npm ci
-npm run native:rebuild:macos-statusbar
-npm run build
-node scripts/compatibility/buildMacRecovery.cjs
-node scripts/compatibility/buildMacMigration.cjs
 bash swiftui/Build.command --release --output-dir "$work/release"
 node scripts/release/macReleaseManifest.cjs release "$sha"
 mv release "$destination"

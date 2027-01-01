@@ -2,18 +2,10 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { createHash, createPrivateKey, createPublicKey, sign, verify } = require('node:crypto');
+const { createPrivateKey, createPublicKey, sign, verify } = require('node:crypto');
 
 const REPOSITORY = 'xwsjjctz/LyricsAdapter';
 const MINIMUM_MACOS_VERSION = '15.0';
-
-function sha512Of(filePath) {
-  const bytes = fs.readFileSync(filePath);
-  return {
-    size: bytes.length,
-    sha512: createHash('sha512').update(bytes).digest('base64'),
-  };
-}
 
 function escapeXml(value) {
   return String(value)
@@ -115,36 +107,11 @@ async function generateMacUpdateMetadata({
   const edSignature = archiveSignature || signSparkleEd25519(zipBytes, edPrivateKey);
   verifySparkleSignature(zipBytes, edSignature, edPublicKey);
 
-  const { dump } = require('js-yaml');
-  const { buildBlockMap } = require('app-builder-lib/out/targets/blockmap/blockmap');
-  const blockMapPath = `${zipPath}.blockmap`;
-  const zipMeta = await buildBlockMap(zipPath, 'gzip', blockMapPath);
-  const dmgMeta = sha512Of(dmgPath);
-
-  // electron-updater / Squirrel.Mac metadata: enables existing signed Electron
-  // macOS installations to auto-update directly into the SwiftUI native bundle.
-  const latestMac = {
-    version,
-    // electron-updater compares os.release() (Darwin), Sparkle compares macOS.
-    // macOS 15 is Darwin 24. Keep older Macs on the compatible Electron build.
-    minimumSystemVersion: '24.0.0',
-    files: [
-      { url: zipName, sha512: zipMeta.sha512, size: zipMeta.size },
-      { url: dmgName, sha512: dmgMeta.sha512, size: dmgMeta.size },
-    ],
-    path: zipName,
-    sha512: zipMeta.sha512,
-    releaseDate,
-  };
-  const latestMacPath = path.join(directory, 'latest-mac.yml');
-  fs.writeFileSync(latestMacPath, dump(latestMac, { lineWidth: -1 }), 'utf8');
-
-  // Sparkle 2 appcast.xml: enables future in-app updates from the SwiftUI app.
   const appcastXml = buildAppcastXml({
     version,
     buildVersion,
     zipFileName: zipName,
-    zipSize: zipMeta.size,
+    zipSize: zipBytes.length,
     releaseDate,
     edSignature,
     repository,
@@ -152,14 +119,7 @@ async function generateMacUpdateMetadata({
   const appcastPath = path.join(directory, 'appcast.xml');
   fs.writeFileSync(appcastPath, appcastXml, 'utf8');
 
-  return {
-    latestMacPath,
-    blockMapPath,
-    appcastPath,
-    edSigned: Boolean(edSignature),
-    zipMeta,
-    dmgMeta,
-  };
+  return { appcastPath, edSigned: Boolean(edSignature) };
 }
 
 function verifySparkleSignature(bytes, signature, edPublicKey) {
@@ -201,7 +161,7 @@ if (require.main === module) {
   const archiveSignature = getArg('--ed-signature', '');
   generateMacUpdateMetadata({ directory, version, buildVersion, zipName, dmgName, archiveSignature })
     .then(result => {
-      console.log(`[MacUpdateMetadata] Generated latest-mac.yml, ${path.basename(result.blockMapPath)}, and appcast.xml (edSigned=${result.edSigned}).`);
+      console.log(`[MacUpdateMetadata] Generated appcast.xml (edSigned=${result.edSigned}).`);
     })
     .catch(error => {
       console.error(`[MacUpdateMetadata] ${error.message}`);

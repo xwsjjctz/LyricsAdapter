@@ -11,8 +11,7 @@ const { windowsPaths, windowsFiles } = require('./releaseDraft.cjs');
 
 const actions = 'repos/' + repository + '/actions';
 const workflow = 'verify-windows.yml';
-// upload-artifact roots each ZIP at the common directory of its input files.
-const artifacts = new Map([['release-win', 'release'], ['release-desktop', 'desktop/installer']]);
+const artifactName = 'release-desktop';
 const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', timeout: 60000 }).trim();
 const api = endpoint => JSON.parse(gh('api', '--hostname', 'github.com', endpoint));
 
@@ -42,16 +41,15 @@ function checkRun(job, id, ref) {
 }
 
 function checkArtifacts(list, id, ref) {
-  if (list.length !== artifacts.size || new Set(list.map(a => a.name)).size !== artifacts.size) {
-    throw new Error('Expected exactly one Windows installer and one native artifact archive.');
+  if (list.length !== 1 || list[0].name !== artifactName) {
+    throw new Error('Expected only the native Windows artifact archive.');
   }
-  for (const a of list) {
-    const source = a.workflow_run;
-    if (!artifacts.has(a.name) || a.expired !== false || !Number.isSafeInteger(a.id) || a.id <= 0 ||
-        source?.id !== id || source.head_sha !== ref.sha || source.head_branch !== ref.branch ||
-        !Number.isSafeInteger(a.size_in_bytes) || a.size_in_bytes <= 0 || !/^sha256:[a-f0-9]{64}$/.test(a.digest)) {
-      throw new Error('Invalid, expired or mismatched Windows artifact: ' + a.name);
-    }
+  const [a] = list;
+  const source = a.workflow_run;
+  if (a.expired !== false || !Number.isSafeInteger(a.id) || a.id <= 0 ||
+      source?.id !== id || source.head_sha !== ref.sha || source.head_branch !== ref.branch ||
+      !Number.isSafeInteger(a.size_in_bytes) || a.size_in_bytes <= 0 || !/^sha256:[a-f0-9]{64}$/.test(a.digest)) {
+    throw new Error('Invalid, expired or mismatched Windows artifact: ' + a.name);
   }
 }
 
@@ -61,8 +59,7 @@ async function unpack(zip, artifact, staging) {
     throw new Error('GitHub artifact SHA-256 or size mismatch: ' + artifact.name);
   }
   // Write regular files to fixed names only. Never let ZIP metadata choose an output path.
-  const prefix = artifacts.get(artifact.name) + '/';
-  const files = new Map(windowsPaths.filter(p => p.startsWith(prefix)).map(p => [p.slice(prefix.length), p]));
+  const files = new Map(windowsPaths.map(p => [path.basename(p), p]));
   const archive = await Open.file(zip);
   for (const entry of archive.files) {
     const relative = files.get(entry.path);
@@ -103,20 +100,13 @@ async function fromActions(ref, staging, requested, run) {
   if (completed.status !== 'completed') throw new Error('Windows build not complete.');
   const { artifacts: list } = api(endpoint + '/artifacts');
   checkArtifacts(list, id, ref);
-  // Both writers must stop before prepare() can clean its private staging folder.
-  const results = await Promise.allSettled(list.map(async a => {
-    const zip = path.join(staging, a.name + '.zip');
-    console.log('Downloading ' + a.name + ' ' + a.digest);
-    await run('gh', ['api', '--hostname', 'github.com', actions + '/artifacts/' + a.id + '/zip'],
-      { timeout: 30 * 60_000 }, zip);
-    const count = await unpack(zip, a, staging);
-    fs.unlinkSync(zip);
-    return count;
-  }));
-  const count = results.reduce((total, result) => {
-    if (result.status === 'rejected') throw result.reason;
-    return total + result.value;
-  }, 0);
+  const [artifact] = list;
+  const zip = path.join(staging, artifactName + '.zip');
+  console.log('Downloading ' + artifactName + ' ' + artifact.digest);
+  await run('gh', ['api', '--hostname', 'github.com', actions + '/artifacts/' + artifact.id + '/zip'],
+    { timeout: 30 * 60_000 }, zip);
+  const count = await unpack(zip, artifact, staging);
+  fs.unlinkSync(zip);
   if (windowsFiles(staging).length !== count) throw new Error('Unexpected files outside Windows update metadata.');
   const receipt = { id, sha: ref.sha, artifacts: list.map(({ id, name, digest }) => ({ id, name, digest })) };
   fs.writeFileSync(path.join(staging, 'windows-actions.json'), JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx' });

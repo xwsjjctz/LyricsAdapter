@@ -107,7 +107,7 @@ final class M4ATests: XCTestCase {
             throw XCTSkip("Set LYRICSADAPTER_TAGGED_M4A to a local tagged M4A")
         }
         let url = URL(fileURLWithPath: path)
-        XCTAssertEqual(Importer.scan([url]).files, [url])
+        XCTAssertEqual(Importer.scan([url]).files, [url.standardizedFileURL])
         let loaded = await Importer.track(at: url)
         let track = try XCTUnwrap(loaded)
         let fields = await AudioTagEditor.fields(at: url)

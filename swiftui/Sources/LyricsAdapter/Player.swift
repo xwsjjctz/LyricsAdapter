@@ -195,7 +195,6 @@ enum Panel {
     private(set) var preparing = false
     private(set) var lyrics: [LyricLine] = []
     private(set) var importStatus: String?
-    var accountImportStatus: String?
     var preferences = Preferences() {
         didSet {
             if preferences.volume != oldValue.volume || preferences.muted != oldValue.muted {

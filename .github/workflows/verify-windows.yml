@@ -1,6 +1,6 @@
 name: Verify Windows
 
-# Mac release:build requests these two artifacts. This workflow cannot publish.
+# Mac release:build requests the native installer and updates. This workflow cannot publish.
 on:
   workflow_dispatch:
 
@@ -45,8 +45,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Keep native setup/update assets out of electron-builder's latest.yml
-      # and out of the Electron verification and blockmap glob patterns.
       - name: Setup .NET for LyricsAdapter
         uses: actions/setup-dotnet@v6
         with:
@@ -67,32 +65,6 @@ jobs:
           WIN_SIGN_PASSWORD: ${{ secrets.WIN_SIGN_PASSWORD }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: ./winui3/Release.ps1 -Tag $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY
-
-      - name: Build Windows NSIS transition installer
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-          LYRICSADAPTER_TRANSITION: '1'
-        run: npm run electron:build:win -- --publish never
-
-      - name: Report Windows package size
-        run: npm run size:win
-
-      - name: Verify Electron handoff against the native update package
-        shell: pwsh
-        run: ./winui3/VerifyTransition.ps1 -CheckInstaller
-
-      - name: Verify release artifacts and update metadata
-        run: npm run release:verify -- win
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-win
-          if-no-files-found: error
-          path: |
-            release/*.exe
-            release/*.exe.blockmap
-            release/latest.yml
 
       - name: Upload Windows native artifacts
         uses: actions/upload-artifact@v7
