@@ -6,15 +6,14 @@ const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const { spawn, execFileSync } = require('node:child_process');
 const { pipeline } = require('node:stream/promises');
-const { repository, tag, names, manifestName, manifest, fileInfo, verifyManifest, verifyMacFiles } = require('./macReleaseManifest.cjs');
-const { github, inventory, inspect, publish, windowsFiles, readAsset } = require('./releaseDraft.cjs');
+const { repository, tag, names, manifestName, manifest, fileInfo, verifyMac } = require('./macReleaseManifest.cjs');
+const { github, publishLocal, verifyPublished, windowsFiles } = require('./releaseDraft.cjs');
 const { exportWindows, importWindows } = require('./windowsTransfer.cjs');
 const { fromActions, runId } = require('./windowsActions.cjs');
 
 const text = (cmd, args, input) => execFileSync(cmd, args, { input, encoding: 'utf8', windowsHide: true }).trim();
 const git = (...args) => text('git', args);
 const remote = 'https://github.com/' + repository + '.git';
-const root = '/repos/' + repository;
 
 function temporary() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'la-'));
@@ -65,10 +64,6 @@ function sshArgs(alias, request) {
 function ssh(request, destination) {
   return run('ssh', sshArgs(process.env.LA_MAC_HOST || 'lyricsadapter-mac', request),
     { timeout: destination ? 30 * 60_000 : 125 * 60_000 }, destination);
-}
-
-function verifyMac(dir, sha, key) {
-  verifyManifest(fs.readFileSync(path.join(dir, manifestName)), sha, verifyMacFiles(dir, key), key);
 }
 
 async function buildMac({ branch, sha }, output, transfer = ssh, key) {
@@ -194,29 +189,14 @@ function feedPlan(output) {
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }
 
-async function updateFeed(api, sha, output, planFeed = feedPlan) {
-  const live = await api(root + '/releases/tags/' + encodeURIComponent(tag));
-  if (live.draft !== false || live.tag_name !== tag || live.target_commitish !== sha) throw new Error('Release not public at this commit.');
-  const xml = await readAsset(api, live.assets.find(a => a.name === 'appcast.xml'));
-  if (!xml.equals(fs.readFileSync(path.join(output, 'signed-mac/appcast.xml')))) throw new Error('Public appcast mismatch.');
+async function updateFeed(api, sha, output, planFeed = feedPlan, key) {
+  await verifyPublished(api, sha, output, key);
   const plan = planFeed(output);
   if (plan.current) return;
   const blob = text('git', ['hash-object', '-w', '--stdin'], plan.xml);
   const tree = text('git', ['mktree'], '100644 blob ' + blob + '\tappcast.xml\n');
   const commit = git('commit-tree', tree, ...(plan.parent ? ['-p', plan.parent] : []), '-m', 'chore: 更新 Sparkle 发布清单 ' + tag);
   git('push', '--no-follow-tags', originUrl(), commit + ':' + plan.ref);
-}
-
-async function publishLocal(api, ref, output, key) {
-  const { sha, branch } = ref;
-  const { id, hash } = await inventory(api, sha, branch, undefined, output, key);
-  const workspace = temporary();
-  try {
-    // The fetched signed files must be identical to the verified local build.
-    const dir = path.join(workspace, 'release-mac');
-    await inspect(api, sha, id, dir, hash, key, windowsFiles(output).map(fileInfo));
-    await publish(api, sha, id, hash, output, key, dir);
-  } finally { fs.rmSync(workspace, { recursive: true, force: true }); }
 }
 
 async function main(mode, archive, checksum) {

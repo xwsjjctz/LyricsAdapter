@@ -25,6 +25,6 @@ macOS 使用 SwiftUI、AppKit 与 AVFoundation，Windows 使用 WinUI 3、Win2D 
 
 [插件 SDK](../../packages/plugin-sdk/) 面向插件作者。[共享运行时](../../packages/plugin-runtime/) 供 Windows 适配器和兼容工具使用。SwiftUI 在 JavaScriptCore 中实现对应接口。契约可在两端解析，实际可用的操作仍取决于[宿主支持范围](../plugins/README.md)。
 
-[Electron](../../legacy/electron/) 保留旧版数据和安装兼容用途。Windows 过渡包与 WinUI 共用同一份任务栏宿主源码。macOS 仍要构建账户迁移助手和恢复包。修改目录或打包输入时，应同时查看[双端发布流程](../release.md)。
+[Electron](../../legacy/electron/) 保留旧版数据和安装兼容用途。Windows 过渡包与 WinUI 共用同一份任务栏宿主源码。macOS 保留本地曲库导入。账户迁移助手和恢复包仅供 0.8.2 等历史版本使用，相关[兼容代码](../../swiftui/Packaging/Migration/)不参与新版编译。修改目录或打包输入时，应同时查看[双端发布流程](../release.md)。
 
 继续阅读[Google Drive 授权与扫描](gdrive-music-source.md)、[播放与歌词时钟](playback-flow.md)、[数据库与迁移](persistence-current-state.md)、[海报、列表与专注模式](rendering.md)。旧的四槽状态、IPC 与 React 组件说明请查阅 [Electron 归档](../archive/electron/architecture/overview.md)。

@@ -29,7 +29,7 @@
 
 首次创建时依次查找同目录的 `session.json`、旧 SwiftUIDemo 会话和 [Electron 数据](../../swiftui/Sources/LyricsAdapter/ElectronMigration.swift)。已有数据库以自身内容为准。可用的 Electron 数据通过路径去重补入遗漏歌曲，曲目和 `electronImport` 标记一起提交。失败后保留原库并可重试，成功后已移除歌曲不会因重启重新出现。
 
-账户、插件和远程队列需要用户确认签名迁移助手。发生启动或迁移问题时可按[恢复 Electron](../../swiftui/README.md#恢复-electron)回退程序。两套存档独立，回退后编辑不会双向同步。
+如需从 Electron 迁移账户、插件和远程队列，请先在 [0.8.2 完成导入](../../swiftui/README.md#从-electron-导入账户和插件)。新版继续读取已导入的数据，停用迁移助手和应用内回退。两套存档独立，编辑不会双向同步。
 
 ### Windows
 

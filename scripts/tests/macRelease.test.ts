@@ -145,7 +145,7 @@ describe('macOS release prerequisites', () => {
     expect(fs.readFileSync(feed, 'utf8')).toBe(xml);
   });
 
-  it('generates Electron-compatible latest-mac.yml, blockmap and Ed25519-signed Sparkle appcast.xml', async () => {
+  it('generates only the Ed25519-signed Sparkle appcast for the native release', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'la-mac-meta-'));
     roots.push(directory);
     const zipName = `LyricsAdapter-${version}-mac-arm64.zip`;
@@ -176,9 +176,7 @@ describe('macOS release prerequisites', () => {
     });
 
     expect(result.edSigned).toBe(true);
-    expect(() => verifyReleaseArtifacts(directory, 'mac')).not.toThrow();
-    expect(require('js-yaml').load(fs.readFileSync(path.join(directory, 'latest-mac.yml'), 'utf8')))
-      .toMatchObject({ minimumSystemVersion: '24.0.0' });
+    expect(fs.readdirSync(directory).sort()).toEqual([zipName, dmgName, 'appcast.xml'].sort());
 
     const appcast = fs.readFileSync(result.appcastPath, 'utf8');
     expect(appcast).toContain(`<sparkle:shortVersionString>${version}</sparkle:shortVersionString>`);

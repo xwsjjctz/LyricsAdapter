@@ -37,7 +37,7 @@ M4A 支持内嵌封面和增强 LRC 逐字歌词。macOS 与 Windows 使用系�
 <details>
 <summary>从 Mac 版 Electron 升级到 SwiftUI</summary>
 
-首次创建原生曲库时，应用优先读取已有的 SwiftUI 存档。没有原生存档时，会尝试从 `~/.la/state.sqlite3` 只读导入本地曲目、部分偏好和播放进度。原音乐文件保留在原位置。
+如需迁移旧版账户和插件，请先安装 [v0.8.2 的 Mac 版](https://github.com/xwsjjctz/LyricsAdapter/releases/tag/v0.8.2)，完成导入后再升级。只需本地曲库时，可直接安装新版 DMG。首次创建原生曲库时，应用优先读取已有的 SwiftUI 存档。没有原生存档时，会尝试从 `~/.la/state.sqlite3` 只读导入本地曲目、部分偏好和播放进度。原音乐文件保留在原位置。
 
 原生版使用独立的 `~/Library/Application Support/LyricsAdapterSwiftUI/` 目录。两版后续的曲库变动不会相互同步。插件、平台登录和云端授权请在原生版里重新确认。详见 [macOS 版说明](swiftui/README.md)。
 
@@ -46,7 +46,7 @@ M4A 支持内嵌封面和增强 LRC 逐字歌词。macOS 与 Windows 使用系�
 <details>
 <summary>从 Windows 版 Electron 升级到 WinUI 3</summary>
 
-旧客户端通过过渡安装包备份数据并导入曲库、账户和插件。单独安装 WinUI 3 时，首次启动只读导入可用的本地曲库和部分设置。两版随后各自保存，详情见 [Windows 迁移与恢复](winui3/README.md#electron-自动切换)。
+如需迁移账户和插件，先使用 [v0.8.2 的过渡安装器](https://github.com/xwsjjctz/LyricsAdapter/releases/download/v0.8.2/LyricsAdapter-Setup-0.8.2.exe) 备份并导入旧版数据，再从原生版更新。单独安装 WinUI 3 时，首次启动只读导入可用的本地曲库和部分设置。两版随后各自保存，详情见 [Windows 迁移与恢复](winui3/README.md#electron-自动切换)。
 
 </details>
 

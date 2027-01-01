@@ -58,20 +58,6 @@ final class ElectronMigrationTests: XCTestCase {
         return dbURL
     }
 
-    func testOfferSkipsLocalOnlyProfilesAndOrphanCredentials() throws {
-        let db = try createElectronDB(settings: ["qq_music_cookie": "enc:orphan"])
-        XCTAssertFalse(ElectronMigration.hasAccountData(at: db))
-        let folder = root.appending(path: "music-plugins/qq")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data("{}".utf8).write(to: folder.appending(path: "manifest.json"))
-        XCTAssertTrue(ElectronMigration.hasAccountData(at: db))
-    }
-
-    func testOfferRecognizesCloudConfigWithoutDecodingIt() throws {
-        let db = try createElectronDB(settings: ["webdav-config": "enc:fixture"])
-        XCTAssertTrue(ElectronMigration.hasAccountData(at: db))
-    }
-
     func testMigratesLocalTracksSettingsAndPlaybackReadOnly() throws {
         let songA = root.appending(path: "Alpha.flac").path
         let songB = root.appending(path: "Beta.mp3").path
@@ -90,6 +76,9 @@ final class ElectronMigrationTests: XCTestCase {
                 ("cloud", 0, "c-1", #"{"id":"c-1","webdavPath":"/remote.flac"}"#)
             ],
             settings: [
+                "webdav-config": "enc:fixture",
+                "gdrive-config": "enc:fixture",
+                "qq_music_cookie": "enc:fixture",
                 "app-language": "en",
                 "app-theme": "default-light",
                 "la_library_layout": "list",

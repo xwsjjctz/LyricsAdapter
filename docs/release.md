@@ -8,10 +8,15 @@
 2. 同步 [package.json](../package.json)、[package-lock.json](../package-lock.json) 版本，准备 `.github/release-notes/v<版本>.md`。通过 PR 合入 `master`，按待发提交构建。核对 [PR 检查](../.github/workflows/pr-check.yml)，在发布工作流前运行 `npm run check`。版本以 `0.` 开头或带预发布后缀时，已有预发布用户会收到更新。
 3. 确认工作区干净，分支已推送。默认由 Mac 发起双端构建，也可在两端单独打包或由 Windows 连接 Mac 签名。三种方式都需要相同的版本、锁文件与提交。
 
-| 平台 | 发布输入和产物 | 旧版兼容 |
+每次 GitHub Release 只上传以下 6 个附件。GitHub 自动提供的两个源码压缩包不计入。
+
+| 平台 | 手动安装 | 应用内更新 |
 | --- | --- | --- |
-| [macOS](../scripts/release/buildMacRelease.sh) | Apple Silicon 应用、DMG、ZIP、Sparkle 与更新元数据、签名清单 | 先构建[账户迁移助手](../scripts/compatibility/buildMacMigration.cjs)和[恢复版](../scripts/compatibility/buildMacRecovery.cjs)，将校验信息写入主应用。[恢复步骤](../swiftui/README.md#恢复-electron) |
-| [Windows](../scripts/release/buildWindowsRelease.ps1) | [原生安装器和 Velopack 更新包](../winui3/Release.ps1)、`releases.win.json` | [嵌入](../scripts/compatibility/embedWindowsTransition.cjs)同版本原生安装器，保留 NSIS 过渡版、`latest.yml` 和 blockmap。[迁移与失败恢复](../winui3/README.md#electron-自动切换) |
+| [macOS](../scripts/release/buildMacRelease.sh) | `LyricsAdapter-<版本>-mac-arm64.dmg` | `LyricsAdapter-<版本>-mac-arm64.zip` |
+| [Windows](../scripts/release/buildWindowsRelease.ps1) | `LyricsAdapter-win-x64-Setup.exe` | `releases.win.json`、`LyricsAdapter.Desktop-<版本>-full.nupkg`、`LyricsAdapter.Desktop-<版本>-delta.nupkg` |
+
+- Mac 的 `mac-release.json` 留在签名批次内，`appcast.xml` 只合并到 `sparkle-feed` 分支。Sparkle 下载签名 ZIP。Windows 按通道选择已发布且有 SHA-256 的完整包生成差分。首个正式版若没有历史正式版完整包，可用最近的 0.x 完整包作基准。缺少可用基准或差分包时停止发包，客户端仍可回退到完整包。
+- **保留 [v0.8.2](https://github.com/xwsjjctz/LyricsAdapter/releases/tag/v0.8.2) 和全部历史附件。** Mac 用户如需[迁移账户和插件](../swiftui/README.md#从-electron-导入账户和插件)，请先在 0.8.2 完成导入。后续版本只保留本地曲库导入，构建和运行均不下载迁移助手或恢复版，也不打包 ShipIt。旧版 Windows 用户可用 [0.8.2 过渡安装器](../winui3/README.md#electron-自动切换)迁移。新版本不再为 Electron 提供自动升级。
 
 本地 Windows 产物默认未签名。托管验证的可选证书配置见 [WinUI 发布说明](../winui3/README.md#发布到-github)。下载摘要用于核对传输内容，系统仍会检查发布者和签名。
 
@@ -38,13 +43,13 @@
 
 ## 构建与发布边界
 
-默认在 Apple Silicon Mac 上启动打包并统一发布。Windows 使用 [Verify Windows](../.github/workflows/verify-windows.yml) 构建，Mac 本机签名、公证并校验两端产物。[PR 检查](../.github/workflows/pr-check.yml) 在两端各运行一次 `npm run check`。macOS 通过 SwiftPM 构建应用并测试。Windows 使用 PowerShell、.NET 10、Windows SDK 和 uv 构建精简 WinUI 3 应用，再用 `--preview` 验证账户、曲库、歌词时序、迁移与恢复。发布时仍构建完整原生包和升级所需的迁移包。
+默认在 Apple Silicon Mac 上启动打包并统一发布。Windows 使用 [Verify Windows](../.github/workflows/verify-windows.yml) 构建，Mac 本机签名、公证并校验两端产物。[PR 检查](../.github/workflows/pr-check.yml) 在两端各运行一次 `npm run check`。macOS 通过 SwiftPM 构建应用并测试。Windows 使用 PowerShell、.NET 10、Windows SDK 和 uv 构建精简 WinUI 3 应用，再用 `--preview` 验证账户、曲库、歌词时序、迁移与恢复。发布时构建完整的原生安装包和更新包。
 
 ### 推荐方式，在 Mac 上启动双端构建
 
 1. 同步已推送的 `master`，确认工作区干净并使用 `.nvmrc` 指定的 Node，运行 `npm ci`。准备上文的 Apple 和 Sparkle 钥匙串配置、可用的 `uv python find --offline '>=3.9'` 和已登录的 GitHub CLI。账号需要触发和读取 Actions 的权限，发布时还需要仓库写权限。验证构建也可使用 `dev`，合并后须按新提交重建。
 2. 在 Mac 运行 **`npm run release:build`**。它会触发 Windows 工作流，同时在 Mac 本地构建签名包。整个过程保持登录和钥匙串可用。无需 Windows 电脑或 SSH，Apple 和 Sparkle 私钥仅在 Mac 上使用。GitHub Actions 仅上传构建产物，不会创建 Release。
-3. Mac 只接受同一仓库、分支、提交的指定工作流成功运行生成的 `release-win` 和 `release-desktop`。它核对两份 ZIP 的大小及 GitHub SHA-256，按白名单解包，校验 NSIS、Velopack 和 Mac 签名清单后写入 `release/local-<完整提交号>/`。本机保留 `windows-actions.json` 记录来源，`verified.json` 记录待发布文件摘要。两份记录均不公开。
+3. Mac 只接受同一仓库、分支、提交的指定工作流成功运行生成的 `release-desktop`。它核对 ZIP 的大小及 GitHub SHA-256，按白名单解包，校验 Velopack 和 Mac 签名清单后写入 `release/local-<完整提交号>/`。本机保留 `windows-actions.json` 记录来源，`verified.json` 记录待发布文件摘要。两份记录均不公开。
 4. 如下载或签名中断，可用 **`npm run release:build -- <运行编号>`** 接续同一次 Windows 构建。编号见日志或 Actions 运行页 URL 末尾。已取消、失败或产物过期的运行不可复用，重新执行不带编号的命令即可新建运行。已有同一提交的签名包或已验证批次会复核后复用。
 5. 取得发布授权并完成[发布前检查](../AGENTS.md#verification)后，在 Mac 运行 **`npm run release:publish`**。它复查文件，创建或续传草稿，核对附件后统一公开并更新 Sparkle。若仅更新源失败，保留原文件并用 `npm run release:feed` 重试。
 
@@ -52,14 +57,14 @@
 
 无需 SSH 服务。两台机器都先同步要发布的 `master`，确认 `git rev-parse HEAD` 一致、工作区干净、Node 版本与 `.nvmrc` 一致，并运行 `npm ci`。合并产生新提交时，不能复用合并前 `dev` 的包。Windows 安装下节列出的构建工具和 GitHub CLI，需能读取历史发布。Mac 需要本机签名环境、uv 可用的 Python 3.9+ 和已登录且有仓库发布权限的 GitHub CLI。
 
-1. Windows 执行 `npm run release:win`。脚本从提交单独导出源码，测试、打包并解包检查。把输出的 `release/LyricsAdapter-v<版本>-win-x64-<完整提交号>.tar.gz` 原样传给 Mac，同时通过可信渠道提供命令打印的 SHA-256。这份内部传输包包含 LZMS 压缩的原生安装器、Velopack 更新包、NSIS 过渡安装器、更新元数据和 `windows-release.json`。不要只传安装器。
-2. Mac 可同时运行 `npm run release:mac`，在 `release/mac-<完整提交号>/` 生成七个签名分发文件和清单。
+1. Windows 执行 `npm run release:win`。脚本从提交单独导出源码，测试、打包并解包检查。把输出的 `release/LyricsAdapter-v<版本>-win-x64-<完整提交号>.tar.gz` 原样传给 Mac，同时通过可信渠道提供命令打印的 SHA-256。这份内部传输包包含 LZMS 压缩的原生安装器、Velopack 更新包、更新元数据和 `windows-release.json`。不要只传安装器。
+2. Mac 可同时运行 `npm run release:mac`，在 `release/mac-<完整提交号>/` 生成 DMG、ZIP、Sparkle 更新源和签名清单。
 3. Mac 运行 `npm run release:import -- "/path/to/Windows.tar.gz" <SHA256>`，按文件名白名单解包，核对提交号、依赖锁、版本、摘要、更新元数据和 Mac 签名清单。只导入可信 Windows 构建机提供的文件。Windows 包未签名，传输摘要用于检查文件完整性。通过后生成 `release/local-<完整提交号>/verified.json` 及双端文件。已有批次不会被覆盖。以上三步都不会创建草稿或公开版本。
 4. 获得发布授权、完成[发布前检查](../AGENTS.md#verification)后，在 Mac 执行 **`npm run release:publish`**。命令复核同一提交的文件，自动创建或续传草稿、公开两个平台的安装包并更新 Sparkle。传输压缩包和 Windows 内部清单不作为附件发布。如果仅更新源失败，保留原文件，使用 `npm run release:feed` 重试。
 
 ### Windows 首次配置
 
-安装 Git、PowerShell 7、[指定版本的 Node](../.nvmrc)、.NET 10 SDK、Visual Studio C++ 构建工具、7-Zip、uv 和 Python 3.9+。安装仓库依赖（`npm ci`），用 `gh auth login` 登录 GitHub。确认 `uv python find --offline '>=3.9'` 可用。
+安装 Git、PowerShell 7、[指定版本的 Node](../.nvmrc)、.NET 10 SDK、Visual Studio C++ 构建工具、uv 和 Python 3.9+。安装仓库依赖（`npm ci`），用 `gh auth login` 登录 GitHub。确认 `uv python find --offline '>=3.9'` 可用。
 
 仅在使用 SSH 联动方式时，Windows 还要安装 OpenSSH 客户端并具有发布和推送权限，按以下步骤配置。独立打包可跳过剩余 SSH 配置。
 
@@ -107,15 +112,15 @@
 | `npm run release:publish` | **直接公开发布**。有同一提交的已验证产物就复核并复用，否则先打包。创建或续传草稿，核对下载内容和全部摘要后公开，最后更新 Sparkle。仅在明确获准且完成[发布前检查](../AGENTS.md#verification)后执行。 |
 | `npm run release:feed` | 只重试已公开版本的 Sparkle 清单更新，要求保留原提交和本地产物。 |
 
-- Windows 保存到 `release/local-<完整提交号>/`，包括 `verified.json`、`desktop/`、`release/` 和 `signed-mac/`。Mac 保存到 `~/.lyricsadapter-ssh/<完整提交号>/`，日志在 `~/.lyricsadapter-ssh/build.log`。当前 Windows 构建未签名。安装包会解包检查，本地流程不会在日常使用的电脑安装历史版本。手动 [Verify Windows](../.github/workflows/verify-windows.yml) 保留 WinUI 原生迁移测试和安装包校验，不执行旧版安装升级演练。
-- SSH 中断可重试原命令。中途失败的临时目录不会作为已验证版本复用。草稿只续传缺失文件，若摘要冲突、上传未完成或缺少签名清单，先人工核对，不要覆盖产物或手动公开。
+- Windows 保存到 `release/local-<完整提交号>/`，包括 `verified.json`、`desktop/` 和 `signed-mac/`。Mac 保存到 `~/.lyricsadapter-ssh/<完整提交号>/`，日志在 `~/.lyricsadapter-ssh/build.log`。当前 Windows 构建未签名。安装包会解包检查，本地流程不会在日常使用的电脑安装历史版本。手动 [Verify Windows](../.github/workflows/verify-windows.yml) 保留 WinUI 原生迁移测试和安装包校验，不执行旧版安装升级演练。
+- SSH 中断可重试原命令。中途失败的临时目录不会作为已验证版本复用。草稿只续传缺失文件，若摘要冲突、上传未完成或草稿缺少签名 ZIP，先人工核对，不要覆盖产物或手动公开。
 - GitHub 在公开时创建版本标签，禁止自行推送 `v*`。公开后才把已核验的 `appcast.xml` 合并至 `sparkle-feed`，保留正式与预发布通道。若此步失败，保留本地文件，在同一提交上运行 `npm run release:feed`。
 
 
 ## 首次验收与用户迁移
 
 1. 使用独立测试更新源构建两个递增版本 A、B，保持应用 ID `com.lyricsadapter.app` 和开发者签名身份连续。
-   Electron 通过 electron-builder 的 `publish` 配置指定测试源。SwiftUI 另行隔离 Sparkle、迁移助手和恢复版的下载地址，避免触及生产更新源。
+   隔离 Sparkle 和 Velopack 测试源，避免触及生产更新源。
 2. 浏览器下载 A 的 DMG，安装到“应用程序”。检查正常首次启动、断网启动、菜单栏歌词、元数据读写、插件与登录状态。
 3. 向测试源提供 B 的 DMG、ZIP 及对应更新元数据。在 A 内检查更新，确认设置里更新进度的变化、重启安装和 B 的版本号。
 4. 确认曲库、播放进度、音量、设置、插件与凭证保留；覆盖断网、下载失败、保存失败与重试。
@@ -124,8 +129,6 @@
 
 0.x 构建继续接收预发布，稳定 1.x 及以后默认只接收正式版，带预发布后缀的构建接收预发布。
 **现有 0.x 用户会接收 GitHub 预发布，不能用同一仓库的 Pre-release 标记隔离内部更新测试。**
-Electron 过渡更新支持 blockmap 增量下载，失败自动退回全量。Windows 用 `.exe.blockmap`，macOS 用 `.zip.blockmap`。过渡后分别由 Velopack 和 Sparkle 负责更新。正式升级测试必须使用安装包，开发模式或普通 E2E 不等同于签名升级验收。
+旧版 Electron 的 `latest*.yml`、blockmap 和 NSIS 过渡安装包仅保留在历史版本。正式升级测试必须使用安装包，开发模式或普通 E2E 不等同于签名升级验收。
 
-官方参考：[Developer ID 证书](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)、
-[electron-builder 26 公证](https://www.electron.build/v26/docs/notarization/)、
-[electron-builder 26 自动更新](https://www.electron.build/v26/docs/features/auto-update/)。
+官方参考：[Developer ID 证书](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)。

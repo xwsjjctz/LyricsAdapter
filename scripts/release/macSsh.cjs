@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Installed outside any checkout. The SSH key can request a build of a trusted
-// branch tip, check the signing session, or read one of the eight release files.
+// branch tip, check the signing session, or read files listed in the signed inventory.
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');

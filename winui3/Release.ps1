@@ -10,14 +10,20 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "native-$([guid]::NewGuid())"
 [void][IO.Directory]::CreateDirectory($work)
 
 # Use only a previously published package, never the contents of a draft.
-# On the first native release (or without an eligible base) vpk emits a full update.
+# Public releases require both a full update and a delta for this channel.
 $history = gh api "repos/$Repository/releases?per_page=100" | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Could not check prior native releases.' }
-$previous = $history | Where-Object {
-    !$_.draft -and ($preview -or !$_.prerelease) -and $_.tag_name -match '^v\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$' -and
+$candidates = $history | Where-Object {
+    !$_.draft -and $_.tag_name -match '^v\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$' -and
         [semver]$_.tag_name.Substring(1) -lt [semver]$version -and
         $_.assets.name -contains "LyricsAdapter.Desktop-$($_.tag_name.Substring(1))-full.nupkg"
-} | Sort-Object { [semver]$_.tag_name.Substring(1) } -Descending | Select-Object -First 1
+} | Sort-Object { [semver]$_.tag_name.Substring(1) } -Descending
+$previous = $candidates | Where-Object { $preview -or !$_.prerelease } | Select-Object -First 1
+# The first stable release can offer a delta to existing 0.x users.
+# Never offer a preview as an update or use it in place of a stable base.
+if (!$preview -and !$previous) {
+    $previous = $candidates | Where-Object { $_.tag_name -match '^v0\.' } | Select-Object -First 1
+}
 $options = @{}
 if ($previous) {
     $name = "LyricsAdapter.Desktop-$($previous.tag_name.Substring(1))-full.nupkg"
@@ -31,6 +37,7 @@ if ($previous) {
     }
 }
 $env:GH_TOKEN = $null
+if (!$options.PreviousPackage) { throw 'A verified previous full package is required to publish a Windows delta.' }
 # GitHub generates the full changelog when staging the draft.
 $notes = "$PSScriptRoot/../.github/release-notes/$Tag.md"
 if (Test-Path -LiteralPath $notes) { $options.ReleaseNotes = $notes }
@@ -56,6 +63,8 @@ if ($env:WIN_SIGN_PFX -or $env:WIN_SIGN_PASSWORD) {
 }
 
 & "$PSScriptRoot/Build.ps1" -Installer -PublishLabel release @options
+$feed = Get-Content -LiteralPath "$PSScriptRoot/.artifacts/publish-release/installer/releases.win.json" -Raw | ConvertFrom-Json
+if (@($feed.Assets | Where-Object Type -eq 'Delta').Count -ne 1) { throw 'Missing Windows delta update.' }
 if ($env:VPK_SIGN_PARAMS) {
     $signature = Get-AuthenticodeSignature "$PSScriptRoot/.artifacts/publish-release/installer/LyricsAdapter-win-x64-Setup.exe"
     if ($signature.Status -ne 'Valid') { throw 'Installer signature verification failed.' }

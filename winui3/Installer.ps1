@@ -35,7 +35,8 @@ $stage = Join-Path $work 'app'
 $releases = Join-Path $work 'release'
 [void](New-Item -ItemType Directory -Path $stage, $releases)
 try {
-    foreach ($name in (Get-Content -LiteralPath $FileList -Encoding UTF8)) {
+    $payload = @(Get-Content -LiteralPath $FileList -Encoding UTF8)
+    foreach ($name in $payload) {
         if ([IO.Path]::IsPathRooted($name) -or $name -match '(^|[\\/])\.\.([\\/]|$)|\.(pfx|sqlite3?|log|pdb)$') {
             throw "Unexpected publish entry $name"
         }
@@ -76,6 +77,20 @@ try {
             throw "Package verification failed for $file"
         }
     }
+    # Verify the full update directly against the staged native files, independently of NSIS.
+    $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $releases $full[0].FileName))
+    try {
+        foreach ($name in $payload) {
+            $entry = $archive.GetEntry('lib/app/' + $name.Replace('\', '/'))
+            if (!$entry) { throw "Missing file in native update: $name" }
+            $stream = $entry.Open()
+            try {
+                if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath (Join-Path $stage $name)).Hash) {
+                    throw "Native update payload mismatch: $name"
+                }
+            } finally { $stream.Dispose() }
+        }
+    } finally { $archive.Dispose() }
     # The outer launcher runs on the inbox .NET Framework and only downloads
     # the Windows App Runtime if the real x64 bootstrap probe fails.
     $launcher = Join-Path $work 'LyricsAdapter-win-x64-Setup.exe'

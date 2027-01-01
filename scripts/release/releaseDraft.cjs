@@ -6,10 +6,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { version } = require('../../package.json');
-const { repository, tag, prerelease, manifestName, names, digest, fileInfo,
-  verifyManifest, verifyMacFiles } = require('./macReleaseManifest.cjs');
+const { repository, tag, prerelease, publicMacNames, digest, fileInfo, verifyMac } = require('./macReleaseManifest.cjs');
 
-const macNames = [...names, manifestName];
 const root = '/repos/' + repository;
 const releases = root + '/releases';
 
@@ -65,11 +63,7 @@ async function upload(api, draft, files, expected) {
   }
 }
 
-async function stage(api, sha, branch, dir, key, windows = []) {
-  const files = macNames.map(name => path.join(dir, name));
-  const info = verifyMacFiles(dir, key);
-  verifyManifest(fs.readFileSync(files.at(-1)), sha, info, key);
-  info.push(fileInfo(files.at(-1)));
+async function findOrCreateDraft(api, sha, branch) {
   const ref = await api(root + '/git/ref/heads/' + branch.split('/').map(encodeURIComponent).join('/'));
   if (ref.object.sha !== sha) throw new Error('Remote branch does not match the signed commit');
   await checkTag(api);
@@ -79,8 +73,9 @@ async function stage(api, sha, branch, dir, key, windows = []) {
     for (const item of batch.filter(item => item.tag_name === tag)) {
       if (draft) throw new Error('Multiple releases for ' + tag);
       checkDraft(item, sha, item.id);
-      if (!item.assets.some(asset => asset.name === manifestName)) {
-        throw new Error('Review the existing draft without a signed manifest before continuing');
+      // The first upload binds a resumed draft to the locally signed ZIP.
+      if (!item.assets.some(asset => asset.name === publicMacNames[0])) {
+        throw new Error('Review the existing draft without a signed ZIP before continuing');
       }
       draft = item;
     }
@@ -95,18 +90,7 @@ async function stage(api, sha, branch, dir, key, windows = []) {
   }
   checkDraft(draft, sha, draft.id);
   console.log('Draft ID: ' + draft.id);
-  // Upload the signed inventory first so an interrupted stage can be resumed.
-  const expected = [info.at(-1), ...info.slice(0, -1)];
-  // A failed publish may have uploaded some Windows files. Only resume
-  // with the exact same bytes, without accepting them as Mac artifacts.
-  const macAssets = assets => assets.filter(asset => macNames.includes(asset.name));
-  checkAssets(draft.assets, [...expected, ...windows], true);
-  await upload(api, { ...draft, assets: macAssets(draft.assets) }, files, expected);
-  const staged = await api(releases + '/' + draft.id);
-  checkDraft(staged, sha, draft.id);
-  checkAssets(staged.assets, [...expected, ...windows], true);
-  checkAssets(macAssets(staged.assets), expected);
-  return draft.id;
+  return draft;
 }
 
 async function readAsset(api, asset) {
@@ -116,53 +100,18 @@ async function readAsset(api, asset) {
   return bytes;
 }
 
-async function inspect(api, sha, id, downloadDir, expectedDigest, key, windows) {
-  await checkTag(api);
-  const draft = await api(releases + '/' + id);
-  checkDraft(draft, sha, id);
-  const assets = new Map(draft.assets.map(asset => [asset.name, asset]));
-  const signed = assets.get(manifestName);
-  if (!signed || signed.size > 16384 || (expectedDigest && expectedDigest !== signed.digest)) {
-    throw new Error('Missing or changed macOS release manifest');
-  }
-  const bytes = await readAsset(api, signed);
-  const files = names.map(name => {
-    const asset = assets.get(name);
-    if (!asset) throw new Error('Missing asset: ' + name);
-    return { name, size: asset.size, digest: asset.digest };
-  });
-  verifyManifest(bytes, sha, files, key);
-  // A retry of the final job may have uploaded a subset of its Windows files.
-  // Only accept those same bytes from the same run.
-  const mac = [...files, signed];
-  checkAssets(draft.assets.filter(asset => macNames.includes(asset.name)), mac);
-  if (draft.assets.length !== mac.length) {
-    if (!downloadDir && !windows) throw new Error('Expected only macOS assets before the Windows build');
-    checkAssets(draft.assets, [...mac, ...(windows ?? windowsFiles(path.dirname(downloadDir)).map(fileInfo))], true);
-  }
-  if (downloadDir) {
-    fs.mkdirSync(downloadDir);
-    for (const name of names) {
-      fs.writeFileSync(path.join(downloadDir, name), await readAsset(api, assets.get(name)), { flag: 'wx' });
-    }
-    fs.writeFileSync(path.join(downloadDir, manifestName), bytes, { flag: 'wx' });
-    verifyMacFiles(downloadDir, key);
-  }
-  return signed.digest;
-}
-
-const exe = 'release/LyricsAdapter-Setup-' + version + '.exe';
 const feed = 'desktop/installer/releases.win.json';
-const windowsInstallers = [exe, exe + '.blockmap', 'release/latest.yml',
-  'desktop/installer/LyricsAdapter-win-x64-Setup.exe', feed];
+const windowsInstallers = ['desktop/installer/LyricsAdapter-win-x64-Setup.exe', feed];
 const packagePath = type => `desktop/installer/LyricsAdapter.Desktop-${version}-${type.toLowerCase()}.nupkg`;
 const windowsPaths = [...windowsInstallers, packagePath('Full'), packagePath('Delta')];
 
 function windowsFiles(workspace = '.') {
-  require('./verifyReleaseArtifacts.cjs').verifyReleaseArtifacts(path.join(workspace, 'release'), 'win');
   const files = windowsInstallers.map(name => path.join(workspace, name));
   const { Assets: assets } = JSON.parse(fs.readFileSync(path.join(workspace, feed), 'utf8'));
-  if (assets.filter(asset => asset.Type === 'Full').length !== 1) throw new Error('Expected one full Velopack update');
+  if (!Array.isArray(assets) || assets.length !== 2 ||
+      !['Full', 'Delta'].every(type => assets.some(asset => asset.Type === type))) {
+    throw new Error('Expected one full and one delta Velopack update');
+  }
   for (const asset of assets) {
     if (asset.PackageId !== 'LyricsAdapter.Desktop' || asset.Version !== version ||
         !['Full', 'Delta'].includes(asset.Type) || asset.FileName !== path.basename(packagePath(asset.Type))) {
@@ -178,19 +127,28 @@ function windowsFiles(workspace = '.') {
   return files;
 }
 
-async function publish(api, sha, id, expectedDigest, workspace = '.', key, dir = path.join(workspace, 'release-mac')) {
-  const mac = verifyMacFiles(dir, key);
-  const signed = path.join(dir, manifestName);
-  verifyManifest(fs.readFileSync(signed), sha, mac, key);
-  if (fileInfo(signed).digest !== expectedDigest) throw new Error('Manifest changed since preflight');
-  mac.push(fileInfo(signed));
-  const files = windowsFiles(workspace);
-  const expected = [...mac, ...files.map(fileInfo)];
+// The signed inventory and appcast stay local. Only these native files can be uploaded.
+function releaseFiles(workspace, sha, key) {
+  const dir = path.join(workspace, 'signed-mac');
+  const mac = verifyMac(dir, sha, key);
+  const windows = windowsFiles(workspace);
+  return {
+    paths: [...publicMacNames.map(name => path.join(dir, name)), ...windows],
+    expected: [...mac.filter(file => publicMacNames.includes(file.name)), ...windows.map(fileInfo)],
+  };
+}
+
+async function publishLocal(api, { sha, branch }, workspace, key) {
+  const { paths, expected } = releaseFiles(workspace, sha, key);
+  const draft = await findOrCreateDraft(api, sha, branch);
+  const id = draft.id;
   const endpoint = releases + '/' + id;
-  const draft = await api(endpoint);
-  checkDraft(draft, sha, id);
-  checkAssets(draft.assets.filter(asset => macNames.includes(asset.name)), mac);
-  await upload(api, draft, files, expected);
+  await upload(api, draft, paths, expected);
+  const staged = await api(endpoint);
+  checkDraft(staged, sha, id);
+  checkAssets(staged.assets, expected);
+  // Compare the actual downloads to the verified inventory before making anything public.
+  for (const asset of staged.assets) await readAsset(api, asset);
   await checkTag(api);
   const ready = await api(endpoint);
   checkDraft(ready, sha, id);
@@ -202,13 +160,13 @@ async function publish(api, sha, id, expectedDigest, workspace = '.', key, dir =
   console.log('Published ' + published.html_url);
 }
 
-async function inventory(api, sha, branch, draftId, workspace = '.', key) {
-  const windows = windowsFiles(workspace).map(fileInfo);
-  const dir = path.join(workspace, 'signed-mac');
-  const id = draftId || await stage(api, sha, branch, dir, key, windows);
-  const expected = draftId ? undefined : fileInfo(path.join(dir, manifestName)).digest;
-  const hash = await inspect(api, sha, id, undefined, expected, key, windows);
-  return { id, hash };
+async function verifyPublished(api, sha, workspace, key) {
+  const live = await api(releases + '/tags/' + encodeURIComponent(tag));
+  if (live.draft !== false || live.tag_name !== tag || live.target_commitish !== sha ||
+      live.prerelease !== prerelease) throw new Error('Release not public at this commit.');
+  const { expected } = releaseFiles(workspace, sha, key);
+  checkAssets(live.assets, expected);
+  await readAsset(api, live.assets.find(asset => asset.name === publicMacNames[0]));
 }
 
-module.exports = { github, stage, inspect, inventory, publish, windowsFiles, windowsPaths, readAsset };
+module.exports = { github, publishLocal, verifyPublished, windowsFiles, windowsPaths };

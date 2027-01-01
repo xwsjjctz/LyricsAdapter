@@ -63,24 +63,24 @@ npm run winui:pack
 
 [Installer.ps1](Installer.ps1) 将与 SDK 同版本的 vpk 放入本地 `.artifacts`，只打包 MSBuild 当次发布清单列出的文件。版本来自仓库根目录的 `package.json`。本地可传入 `-PreviousPackage <前一版本的完整 nupkg>` 和 `-ReleaseNotes <说明.md>`。构建命令仅生成文件，不会创建 Release。
 
-[本地打包脚本](../scripts/release/buildWindowsRelease.ps1) 先调用 [Release.ps1](Release.ps1) 生成原生安装器、`releases.win.json`、完整包和可用的差分包，再打包 Windows x64 Electron 过渡版。首个原生版本提供完整包。后续版本优先下载符合通道条件并带 GitHub SHA-256 摘要的旧完整包作为差分基准，客户端无法使用差分时退回完整包。
+[本地打包脚本](../scripts/release/buildWindowsRelease.ps1) 调用 [Release.ps1](Release.ps1) 生成原生安装器、`releases.win.json`、完整包和差分包。发布时需要符合通道条件并带 GitHub SHA-256 摘要的旧完整包作为差分基准。首个正式版可用最近的 0.x 完整包，之后正式版只选正式版基准。无法生成差分时发包停止，已安装的客户端无法应用差分时会下载完整包。
 
 在 Mac 运行 `npm run release:build` 会触发 [Verify Windows](../.github/workflows/verify-windows.yml)，完成后由 Mac 自动下载和校验同一提交的两份 Windows 产物。也可以手动触发。
 
-[Verify Windows](../.github/workflows/verify-windows.yml) 会运行 WinUI 原生迁移测试，构建并解包核对过渡安装器、原生安装包与更新元数据。产物保存在 Actions 中，不会创建草稿、标签或公开版本。CI 不再运行 Electron 单元测试，也不安装历史版本做端到端升级演练。
+[Verify Windows](../.github/workflows/verify-windows.yml) 会运行 WinUI 原生迁移测试，核对原生安装器、完整包中的应用文件与更新元数据。产物保存在 Actions 中，不会创建草稿、标签或公开版本。CI 不再运行 Electron 单元测试，也不安装历史版本做端到端升级演练。
 
-如需改为 Windows 本机打包，按[双端发布流程](../docs/release.md#构建与发布边界)运行 `npm run release:win` 独立打包，将输出的 `.tar.gz` 文件和 SHA-256 交给同一提交的 Mac 校验并统一发布。已配置 SSH 联动时也可在 Windows 执行 `npm run release:build` 演练。取得发布授权后只在汇总机上运行 `npm run release:publish`。0.x Electron 用户会收到公开的预发布版本，不能用 Pre-release 做内部演练。启用智能应用控制的 Windows 可能拒绝执行未签名的程序，文件摘要校验不能代替代码签名。
+如需改为 Windows 本机打包，按[双端发布流程](../docs/release.md#构建与发布边界)运行 `npm run release:win` 独立打包，将输出的 `.tar.gz` 文件和 SHA-256 交给同一提交的 Mac 校验并统一发布。已配置 SSH 联动时也可在 Windows 执行 `npm run release:build` 演练。取得发布授权后只在汇总机上运行 `npm run release:publish`。0.x 原生版用户会收到公开的预发布版本，不能用 Pre-release 做内部演练。启用智能应用控制的 Windows 可能拒绝执行未签名的程序，文件摘要校验不能代替代码签名。
 
 ### Electron 自动切换
 
-过渡期保留 Electron 的 `latest.yml`、NSIS 安装器和 blockmap，供跳过多个版本的用户更新。打包脚本通过 `LYRICSADAPTER_TRANSITION=1` 将同版本原生安装器和文件摘要写入 NSIS 包。普通开发构建不执行切换。对外发布时版本号须高于已有版本。摘要用于损坏检测，当前构建未签名。
+需要迁移旧账户和插件时，先运行 [v0.8.2 的 LyricsAdapter-Setup-0.8.2.exe](https://github.com/xwsjjctz/LyricsAdapter/releases/download/v0.8.2/LyricsAdapter-Setup-0.8.2.exe)。迁移完成后从原生版更新。后续版本仅提供原生安装器和 Velopack 更新文件。
 
 1. 旧版按原有更新流程安装 NSIS 过渡版。下次启动先校验原生安装器，备份 `~/.la`、索引和封面。原生安装较新时继续打开 Electron。同版本预览包与发布文件不一致时尝试重新安装。安装后逐文件核对，再用匿名管道把账户和插件交给原生迁移进程。窗口显示当前阶段，安装和导入分别限时 5 分钟和 10 分钟。
 2. 在 `%LOCALAPPDATA%\LyricsAdapter.Backups\transition-<id>` 的暂存副本中合并。保留本地路径、已有原生歌单与标签、四个播放槽、兼容偏好、快捷键、歌单覆盖、插件及凭据。已有原生账户和同名插件优先，冲突账户的私有列表不会挂到其他账户。未映射字段和缓存保留在备份中。启用迁入的插件需要明确确认。
 3. 回读校验通过后替换原生数据目录，原目录保留在同一备份下的 `WinUI`。切换中断会在下次打开时检查恢复记录。成功后由 `electron-v1.json` 防止重复导入。旧入口等待原生窗口完成首次绘制后退出。再次打开旧入口会唤回已运行的原生窗口，后续更新交给 Velopack。
 4. 迁移或启动失败时回到 Electron。也可给原 Electron 程序加 `--electron` 手动回退。两端独立保存，之后的编辑不会双向同步。恢复旧原生库前退出两个程序，另存当前数据，再将备份中的 `WinUI` 放回 `%LOCALAPPDATA%\LyricsAdapter.WinUI3`。
 
-切换要求 Windows 10 版本 2004（内部版本 19041）或更高，旧系统继续使用 Electron。发布前 [VerifyTransition.ps1](VerifyTransition.ps1) 核对过渡包内的安装器与原生安装器，以及迁移清单与完整更新包内的每个应用文件。任务栏歌词在没有历史开关记录时默认开启，组件异常退出会自动重试。
+切换要求 Windows 10 版本 2004（内部版本 19041）或更高，旧系统继续使用 Electron。维护历史过渡包时，可用 [VerifyTransition.ps1](VerifyTransition.ps1) 核对过渡包内的安装器与原生安装器，以及迁移清单与完整更新包内的每个应用文件。任务栏歌词在没有历史开关记录时默认开启，组件异常退出会自动重试。
 
 在 Windows 上用 `dotnet run --project winui3/Tests/Migration -- --preview` 验证隔离迁移、冲突恢复及歌词时序。安装 FFmpeg 后，用 `dotnet run --project winui3/Tests/M4A -- --preview` 生成临时样本，验证系统播放、跳转、歌词、标签存储和本机回环分段读取。
 

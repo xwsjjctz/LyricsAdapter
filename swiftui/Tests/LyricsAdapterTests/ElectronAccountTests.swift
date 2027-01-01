@@ -166,14 +166,4 @@ final class ElectronAccountTests: XCTestCase {
         XCTAssertNil(try driveKeys.readClientSecret())
         XCTAssertTrue(keys.snapshot(pluginID: "qq").isEmpty)
     }
-
-    func testAssistantPinsVersionAndRejectsModifiedArchive() throws {
-        let hash = String(repeating: "a", count: 64)
-        XCTAssertNil(ElectronAssistant(version: "../0.8.0", digest: hash))
-        let assistant = try XCTUnwrap(ElectronAssistant(version: "0.8.0", digest: hash))
-        XCTAssertEqual(assistant.url.lastPathComponent, "LyricsAdapter-Migration-0.8.0-mac-arm64.zip")
-        let fake = root.appending(path: "fake.zip")
-        try Data("bad".utf8).write(to: fake)
-        XCTAssertThrowsError(try assistant.unpackAndRead(fake)) { XCTAssertEqual($0 as? PluginError, .checksum) }
-    }
 }

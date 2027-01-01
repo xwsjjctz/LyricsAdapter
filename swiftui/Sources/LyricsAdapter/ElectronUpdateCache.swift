@@ -17,7 +17,7 @@ enum ElectronUpdateCache {
     static func cleanAfterUpgrade() {
         let app = Bundle.main
         guard app.bundleIdentifier == "com.lyricsadapter.app",
-              app.object(forInfoDictionaryKey: "LAMigrationSHA256") != nil,
+              app.object(forInfoDictionaryKey: "SUPublicEDKey") != nil,
               let version = app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
               let info = try? app.bundleURL.resourceValues(forKeys: [.volumeIsReadOnlyKey]),
               info.volumeIsReadOnly == false else { return }
